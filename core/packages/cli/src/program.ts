@@ -44,6 +44,7 @@ import { digestCommand, parseWeek } from './commands/digest.js';
 import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAccept } from './commands/explain.js';
 // AU-20: `factory explain-feature <key> [--open]`.
 import { explainFeatureCommand } from './commands/explain-feature.js';
+import { githubRulesetsCommand } from './commands/github-rulesets.js';
 import { initCommand } from './commands/init.js';
 import { installAnyCommand } from './commands/install-ofs.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
@@ -534,7 +535,11 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .description(
       'Every effective .factory value, its origin file:line and the ceiling that bounds it (local, the service’s own spec code); --diff <ref> prints only what HEAD changes',
     )
-    .argument('[target]', 'only this path and below, e.g. agent/build or lanes.development', parseTarget)
+    .argument(
+      '[target]',
+      'only this path and below, e.g. agent/build or lanes.development; on an OFS tree: blueprint, operations, automations or deviations',
+      parseTarget,
+    )
     .option('--diff <ref>', 'compare HEAD with <ref> from their merge base, as a pull request shows it', parseRef)
     .option('--path <dir>', 'a repo root holding .factory/, or the .factory folder', '.')
     .option('--json', 'print the rows as JSON')
@@ -607,6 +612,22 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
         migrateCommand(deps, path, o),
       ),
     );
+
+  // plan-ofs WP8b (§7.1 row 45): the committed rulesets against a repository's, by the person's gh.
+  const github = program.command('github').description('GitHub settings kept as code (local, through your own gh)');
+  const rulesets = github
+    .command('rulesets')
+    .description('The committed rulesets (core/github/rulesets) against a repository’s live ones');
+  rulesets
+    .command('check')
+    .description('Exit 0 when every committed ruleset is live and nowhere weaker; 1 lists each drift')
+    .argument('<repo>', '<owner>/<name>')
+    .action(run(async (repo: string) => githubRulesetsCommand(deps, 'check', repo)));
+  rulesets
+    .command('apply')
+    .description('Create each committed ruleset the repository lacks and update each that differs (by name)')
+    .argument('<repo>', '<owner>/<name>')
+    .action(run(async (repo: string) => githubRulesetsCommand(deps, 'apply', repo)));
 
   program
     .command('start')

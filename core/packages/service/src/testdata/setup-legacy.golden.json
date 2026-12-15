@@ -1,0 +1,20 @@
+{
+  "setup": {
+    "code": 0,
+    "out": "\n==> 1. Service config (<ROOT>/home/.config/asf/service.yaml)\n   ok: written (0600)\n   ok: daily run cap: 250 (yours, in service.yaml)\n   to do: fix service.yaml (missing: file not found: <ROOT>/home/.config/asf/api-token)\n\n7461 api\n7462 mcp\n7463 postgres\n7461 block\n7462 block\n7463 block\ndefault\n   warning: the service refuses it: missing: file not found: <ROOT>/home/.config/asf/api-token\n",
+    "serviceYaml": "# Written by core/scripts/poc-setup.sh; run setup again to change it. It names files that hold\n# secrets and never holds a secret itself (plan §3). Read only by the service.\ncontrolRepo: \"owner/app\"\nowner:\n  login: \"owner\"\n  id: 42\ngithubApp:\n  appId: 123\n  clientId: \"Iv1.factoryclient00\"\n  privateKeyPath: \"<ROOT>/home/.config/asf/github-app.pem\"\nidentityApp:\n  clientId: \"Iv1.identityclient0\"\n  kind: \"github-app\"\npostgres:\n  url: \"postgresql://asf_svc@localhost:7463/asf?host=<ROOT>/home/.local/share/asf/pg/run\"\nvm:\n  sshTarget: \"asf-ctl@asf-vm\"\n  sshKeyPath: \"<ROOT>/home/.config/asf/vm_ed25519\"\n  sshConfigPath: \"<ROOT>/home/.config/asf/ssh_config\"\n  slots:\n    - sshTarget: \"asf-ctl@asf-2-vm\"\n      sshKeyPath: \"<ROOT>/home/.config/asf/vm_ed25519-2\"\nports:\n  api: 7461\n  mcp: 7462\ndailyRunCap: 250 # yours: setup keeps this line; delete it for the default (1000 local, 10 cloud)\nharnessBinaryPath: \"/opt/asf/harness/2.1.7/bin/claude\"\nextraUsageOffConfirmedAt: \"2026-12-01\"\napiTokenPath: \"<ROOT>/home/.config/asf/api-token\"\nslackApiTokenPath: \"<ROOT>/home/.config/asf/api-token-slack\"\nconsoleApiTokenPath: \"<ROOT>/home/.config/asf/api-token-console\"\n# The MCP door's authorization server (plan-v0.3 §3.6): the door only names it and checks each\n# bearer with GET /user; it issues nothing. mode: direct until spike S3-2 says otherwise.\noauth:\n  issuer: \"https://github.com/login/oauth\"\n  clientId: \"Iv1.identityclient0\"\n  mode: direct\ndeploy:\n  mode: local\n  clientWork: false\nrun:\n  maxLiveSteps: 2\n",
+    "state": [
+      "app-id",
+      "app-key-path",
+      "claude-version",
+      "client-id",
+      "control-repo",
+      "extra-usage-off",
+      "identity-client-id",
+      "owner-id",
+      "owner-login",
+      "vm-slots"
+    ]
+  },
+  "claims": "7461 api\n7462 mcp\n7463 postgres\n7461 block\n7462 block\n7463 block\ndefault\n"
+}

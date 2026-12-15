@@ -46,6 +46,8 @@ export {
 export type { CombinedAppGate, CombinedCeilings, CombinedPolicy } from './combine.js';
 export { autopilotFactoryFacts, autopilotOf, combinedOf, toCombined, treePolicy } from './combine.js';
 export { cronProblem } from './cron.js';
+export type { OfsDeviation } from './deviations.js';
+export { OFS_DEVIATIONS } from './deviations.js';
 export type { FactoryCode, FactoryDiagnostic, FactoryLayer, Severity } from './diagnostics.js';
 export { FACTORY_CODES, hasErrors, layerOf } from './diagnostics.js';
 export type {
@@ -111,6 +113,7 @@ export type {
   SetupStateRow,
 } from './migrate/convert.js';
 export { ConvertError, convertLegacy, SCAN_AGENT_STAGES } from './migrate/convert.js';
+export { hostOfServiceConfig } from './migrate/host-split.js';
 export type { ParityIgnore } from './migrate/parity.js';
 export {
   applyParityIgnores,
