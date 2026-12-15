@@ -550,6 +550,23 @@ describe('the app’s notes for a planning step', () => {
       expect((await notes(async (t) => t))?.given.given).toBe(2);
     });
 
+    it('only what goes in is sent to it: a note left out for room as its summary alone', async () => {
+      w = await world(
+        Object.fromEntries(
+          Array.from({ length: 8 }, (_, n) => [`context/n${n}.md`, `# N${n}\n\nNote ${n}. ${'x'.repeat(2_000)}`]),
+        ),
+      );
+      const sent: string[] = [];
+      const r = await notes(async (t) => {
+        sent.push(t);
+        return t;
+      });
+      expect(r?.given).toMatchObject({ given: 3, summarised: 5 });
+      expect(sent).toHaveLength(8);
+      expect(sent.filter((t) => t.includes('x'.repeat(2_000)))).toHaveLength(3);
+      expect(sent.filter((t) => t.includes(SUMMARY_LINE))).toHaveLength(5);
+    });
+
     it('a text it makes longer still fits the room, or is left out', async () => {
       w = await world({ 'context/product.md': 'p'.repeat(4_000), 'context/terms.md': 'Terms.' });
       const r = await notes(async (t) => t.replace(/p{2,}/u, 'q'.repeat(NOTES_MAX)));
@@ -572,7 +589,7 @@ describe('the app’s notes for a planning step', () => {
     w = await world(files);
     expect((await notes())?.text).toBe(golden);
     const template = readFileSync(TEMPLATE, 'utf8');
-    for (const line of [END, '----- NOTE <path> -----', '----- RECENT ANSWERS <path> -----']) {
+    for (const line of [END, '----- NOTE <path> -----', '----- RECENT ANSWERS <path> -----', SUMMARY_LINE]) {
       expect(template).toContain(`\`${line}\``);
     }
   });

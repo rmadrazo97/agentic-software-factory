@@ -59,17 +59,23 @@ describe('status of one item: the notes', () => {
     [{ off: 'no-place' }, 'notes: off (the pinned pack has no place for them)'],
     [{ off: 'unreadable' }, 'notes: unreadable'],
   ])('says per request what the notes did: %j', (data, text) => {
-    const s = { ...itemStatus({}), events: [row(data)] };
+    const knew = 'commit' in data ? { commit: COMMIT, notes: data.given, recent: data.recent } : undefined;
+    const s = { ...itemStatus({}), ...(knew ? { knew } : {}), events: [row(data)] };
     const out = renderItemHeader(s, NOW);
     expect(out).toContain(`\n${text}`);
     expect(out.match(/\nnotes: /gu)).toHaveLength(1);
   });
 
-  it('the newest row wins over `knew`, and a row it cannot read says nothing', () => {
+  it('only the newest plan’s row: a stale one, or one it cannot read, leaves `knew` to say it', () => {
     const knew = { commit: COMMIT, notes: 1, recent: 0 };
-    const two = { ...itemStatus({}), knew, events: [row({ off: 'unreadable' }, 1), row({ off: 'withheld' }, 2)] };
+    const two = { ...itemStatus({}), events: [row({ off: 'unreadable' }, 1), row({ off: 'withheld' }, 2)] };
     expect(renderItemHeader(two, NOW)).toContain('\nnotes: withheld (public issue repo)');
-    expect(renderItemHeader(two, NOW)).not.toContain('knew:');
+    // A newer plan knew notes: an `off` row on this page is an older plan's.
+    const stale = renderItemHeader({ ...two, knew }, NOW);
+    expect(stale).toContain('\nknew: 1 note and 0 recent ones');
+    expect(stale).not.toContain('notes:');
+    const older = { commit: 'b'.repeat(40), given: 4, recent: 0, characters: 9 };
+    expect(renderItemHeader({ ...itemStatus({}), knew, events: [row(older)] }, NOW)).not.toContain('notes:');
     const odd = { ...itemStatus({}), knew, events: [row({ off: 'later' })] };
     expect(renderItemHeader(odd, NOW)).toContain('\nknew: 1 note and 0 recent ones');
     expect(renderItemHeader(odd, NOW)).not.toContain('notes:');

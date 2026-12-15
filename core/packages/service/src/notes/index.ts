@@ -164,9 +164,7 @@ async function pickNotes(
       }
       if (f.content.text === '') continue; // blank: nothing to hand over
       if (!f.recent) {
-        const content = redact === null ? f.content : await redacted(f.content, redact, ctx.mask);
-        if ('leftOut' in content) skip(content.leftOut);
-        else if (content.text !== '') whole.push(content);
+        whole.push(f.content);
         continue;
       }
       const fits = (framed: string): boolean => {
@@ -189,9 +187,9 @@ async function pickNotes(
       given.recent.push(framed);
       usedRecent += framed.length;
     }
-    const picked = pickWhole(whole);
+    const picked = await redactedPick(pickWhole(whole), whole, redact, ctx.mask, skip);
     given.notes = picked.text;
-    if (picked.noRoom > 0) leftOut['no-room'] = (leftOut['no-room'] ?? 0) + picked.noRoom;
+    for (let n = 0; n < picked.noRoom; n++) skip('no-room');
     const all = [...given.notes, ...given.recent];
     const text = all.length === 0 ? '' : `${all.join('')}${NOTES_END}`;
     return {
@@ -220,12 +218,17 @@ export const SUMMARY_LINE = '(Left out for room: only its title and first senten
  * instead; a note too large on its own gives only those, wherever it is. A note is never cut in the
  * middle. Summaries that still do not fit are left out from the end and counted as `no-room`.
  */
-export function pickWhole(notes: readonly { path: string; text: string }[]): {
+export interface Picked {
+  /** Framed, in order: whole notes and summaries. */
   text: string[];
+  /** Per note of the input: how it goes in, or that it does not. */
+  as: ('whole' | 'summary' | 'none')[];
   whole: number;
   summarised: number;
   noRoom: number;
-} {
+}
+
+export function pickWhole(notes: readonly { path: string; text: string }[]): Picked {
   const full = notes.map((c) => frameOf(false, c));
   // A summary longer than its note is no summary: the note goes whole instead.
   const short = notes.map((c, i) => {
@@ -237,28 +240,84 @@ export function pickWhole(notes: readonly { path: string; text: string }[]): {
     full.reduce((sum, f, i) => sum + (i < k && !forced[i] ? f.length : (short[i] as string).length), 0);
   let k = notes.length;
   while (k > 0 && cost(k) > NOTES_MAX) k -= 1;
+  const as: Picked['as'] = [];
   const text: string[] = [];
   let used = 0;
-  let whole = 0;
-  let summarised = 0;
-  let noRoom = 0;
   full.forEach((f, i) => {
     const framed = i < k && !forced[i] ? f : (short[i] as string);
-    const asWhole = framed === f;
     if (used + framed.length > NOTES_MAX) {
-      noRoom += 1;
+      as.push('none');
       return;
     }
+    as.push(framed === f ? 'whole' : 'summary');
     text.push(framed);
     used += framed.length;
-    if (asWhole) whole += 1;
-    else summarised += 1;
   });
-  return { text, whole, summarised, noRoom };
+  return { text, as, ...countsOf(as) };
+}
+
+function countsOf(as: Picked['as']): Pick<Picked, 'whole' | 'summarised' | 'noRoom'> {
+  const n = (k: Picked['as'][number]) => as.filter((a) => a === k).length;
+  return { whole: n('whole'), summarised: n('summary'), noRoom: n('none') };
+}
+
+/**
+ * The pick once more after the redactor: only what goes in is sent to it, a summary as its own short
+ * text, so a long note left out costs no call. A text the redactor makes longer can push the last
+ * whole notes out to their summaries, then the last summaries out of the room.
+ */
+async function redactedPick(
+  plan: Picked,
+  notes: readonly { path: string; text: string }[],
+  redact: RedactText | null,
+  mask: Ctx['mask'],
+  skip: (why: NoteLeftOutReason) => void,
+): Promise<Picked> {
+  if (redact === null) return plan;
+  const done: { as: 'whole' | 'summary'; whole: { path: string; text: string } | null; framed: string }[] = [];
+  for (const [i, as] of plan.as.entries()) {
+    if (as === 'none') continue;
+    const note = notes[i] as { path: string; text: string };
+    const source = as === 'whole' ? note : { path: note.path, text: summaryTextOf(note) };
+    const c = await redacted(source, redact, mask);
+    if ('leftOut' in c) {
+      skip(c.leftOut);
+      continue;
+    }
+    done.push({ as, whole: as === 'whole' ? c : null, framed: frameOf(false, c) });
+  }
+  const size = (): number => done.reduce((sum, d) => sum + d.framed.length, 0);
+  let noRoom = plan.noRoom;
+  while (size() > NOTES_MAX) {
+    // The last whole note that can still be shortened gives its summary; with none left, the last one goes.
+    const last = done.findLastIndex((d) => d.whole !== null);
+    const d = done[last];
+    if (d?.whole) {
+      const sum = summaryOf(d.whole);
+      done[last] = sum.length < d.framed.length ? { as: 'summary', whole: null, framed: sum } : { ...d, whole: null };
+      continue;
+    }
+    done.pop();
+    noRoom += 1;
+  }
+  const whole = done.filter((d) => d.as === 'whole').length;
+  return {
+    text: done.map((d) => d.framed),
+    as: plan.as,
+    whole,
+    summarised: done.length - whole,
+    noRoom,
+  };
 }
 
 /** One note as its frame line, `SUMMARY_LINE`, its title and its first sentence: from its masked, checked text. */
 function summaryOf(c: { path: string; text: string }): string {
+  const clean = cleanNote(c.path, summaryTextOf(c));
+  return 'leftOut' in clean ? frameOf(false, { path: c.path, text: SUMMARY_LINE }) : frameOf(false, clean);
+}
+
+/** `SUMMARY_LINE`, the note's title and its first sentence, one to a line. */
+function summaryTextOf(c: { path: string; text: string }): string {
   const lines = c.text.replace(/^---\n[\s\S]*?\n---(?:\n|$)/u, '').split('\n');
   let title = '';
   const prose: string[] = [];
@@ -279,8 +338,7 @@ function summaryOf(c: { path: string; text: string }): string {
   const paragraph = prose.join(' ');
   const sentence = /^.*?[.!?](?=\s|$)/u.exec(paragraph)?.[0] ?? paragraph;
   const body = [cap(title, SUMMARY_TITLE_MAX), cap(sentence, SUMMARY_SENTENCE_MAX)].filter((t) => t !== '');
-  const clean = cleanNote(c.path, [SUMMARY_LINE, ...body].join('\n'));
-  return 'leftOut' in clean ? frameOf(false, { path: c.path, text: SUMMARY_LINE }) : frameOf(false, clean);
+  return [SUMMARY_LINE, ...body].join('\n');
 }
 
 /** `text` within `max` characters, cut at a space where there is one. */
