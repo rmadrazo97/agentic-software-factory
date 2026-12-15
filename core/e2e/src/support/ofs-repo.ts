@@ -21,6 +21,7 @@ import {
   checkXAsf,
   effectiveFromOfs,
   type FactoryDiagnostic,
+  type XAsfSchemaFile,
 } from '@asf/factory';
 import { type Diagnostic, loadOfsTree, memoryTreeFs, parseMarkdownResource, parseYamlResource } from '@asf/ofs';
 import { FakeForge } from '@asf/seams/fakes';
@@ -417,6 +418,21 @@ export function validateOfsTree(
   const factory = parseYamlResource('factory.yaml', tree['factory.yaml'] ?? '', 'asf', [])?.value;
   a.push(...checkXAsf('factory.x-asf.schema.json', factory?.['x-asf'], 'factory.yaml', 'x-asf'));
   a.push(...checkProfile('factory.schema.json', factory, 'factory.yaml'));
+  // A1 for the x-asf blocks inside factory.yaml (an absent block, or `networkPolicy: null`, has none).
+  const block = (schema: XAsfSchemaFile, value: unknown, at: string) => {
+    if (value !== undefined) a.push(...checkXAsf(schema, value, 'factory.yaml', at));
+  };
+  const xOf = (v: unknown): unknown => (v !== null && typeof v === 'object' ? (v as Obj)['x-asf'] : undefined);
+  const repos = Array.isArray(factory?.repositories) ? factory.repositories : [];
+  for (const [i, r] of repos.entries()) block('repository.x-asf.schema.json', xOf(r), `repositories[${i}].x-asf`);
+  const wd = factory?.workerDefaults as Obj | undefined;
+  block('worker-defaults.x-asf.schema.json', xOf(wd), 'workerDefaults.x-asf');
+  block('harness.x-asf.schema.json', xOf(wd?.harness), 'workerDefaults.harness.x-asf');
+  block('network.x-asf.schema.json', xOf(factory?.networkPolicy), 'networkPolicy.x-asf');
+  const integrations = Array.isArray(factory?.integrations) ? factory.integrations : [];
+  for (const [i, g] of integrations.entries()) {
+    block('integration.x-asf.schema.json', xOf(g), `integrations[${i}].x-asf`);
+  }
   const stages = ((factory?.blueprint as Obj | undefined)?.stages ?? {}) as Record<string, Obj>;
   for (const [name, s] of Object.entries(stages)) {
     a.push(...checkXAsf('stage.x-asf.schema.json', s['x-asf'], 'factory.yaml', `blueprint.stages.${name}.x-asf`));
