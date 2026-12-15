@@ -47,7 +47,7 @@ const plan = (packs: FetchedPack[], existing = new Map<string, Uint8Array>(), ol
   planInstall({ pins: packs.map((p) => p.pin), allow: BUILT_IN_PACKS_ALLOW, fetched: packs, oldLock, existing });
 
 describe('packs.allow (copied matcher, built-in list)', () => {
-  it('the built-in list is the official organisation and this repository', () => {
+  it('the built-in list is today\'s: the official organisation only', () => {
     expect(BUILT_IN_PACKS_ALLOW).toEqual([OFFICIAL_PACK_PREFIX]);
     expect(packsAllowOf(undefined)).toBe(BUILT_IN_PACKS_ALLOW);
     expect(packsAllowOf(['https://github.com/me/'])).toEqual(['https://github.com/me/']);
