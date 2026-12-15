@@ -23,7 +23,7 @@ import { packsAllowOf } from '../packs/allow.js';
 import { meterModeFor, routeChanged, runBudgetUsd } from './key-route.js';
 import { checkedModelKey, LeaseRefused, type ModelKeyReader, readModelKey } from './lease.js';
 import { levelsOn } from './level.js';
-import { laneOpenPrLimit, utcDayStart } from './limits.js';
+import { dailyRunCapOf, laneOpenPrLimit, utcDayStart } from './limits.js';
 
 export type StartCheckResult =
   | {
@@ -159,7 +159,7 @@ export async function runStartChecks(
   // A run resumed after `answer`, an accept or a requeue was counted by its first step (§3.1
   // step 3, §3.3): the cap neither counts nor stops it.
   const continued = (await ctx.store.listSteps({ runId: run.id })).length > 0;
-  if (!continued && (await dailyRunsUsed(ctx)) >= ctx.config.dailyRunCap) return refuse('daily-cap', ['daily-cap']);
+  if (!continued && (await dailyRunsUsed(ctx)) >= dailyRunCapOf(ctx)) return refuse('daily-cap', ['daily-cap']);
 
   // Invariant 8: `maxOpenPRs` bounds each app's changes in progress: its other live runs on the lane,
   // with or without a pull request, read from the database only. An ended run's open pull request
