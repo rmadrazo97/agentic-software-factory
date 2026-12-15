@@ -201,10 +201,21 @@ module.exports = {
       name: 'factory-npm-only-its-three',
       comment: 'plan-ofs WP2a: @asf/factory uses no npm package but ajv, ajv-formats and zod (tests: vitest too).',
       severity: 'error',
-      from: { path: '^packages/factory/', pathNot: TEST_CODE },
+      from: { path: '^packages/factory/', pathNot: [...TEST_CODE, '^packages/factory/src/write/'] },
       to: {
         dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'npm-no-pkg', 'npm-unknown'],
         pathNot: '(^|/)node_modules/(ajv|ajv-formats|zod)/',
+      },
+    },
+    {
+      name: 'factory-writer-npm-only-its-four',
+      comment:
+        'plan-ofs WP7c (§7.6, §11): the settings writer edits with the yaml Document API (comments and order kept), so `write/` may use yaml too; nothing else.',
+      severity: 'error',
+      from: { path: '^packages/factory/src/write/', pathNot: TEST_CODE },
+      to: {
+        dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'npm-no-pkg', 'npm-unknown'],
+        pathNot: '(^|/)node_modules/(ajv|ajv-formats|zod|yaml)/',
       },
     },
     {

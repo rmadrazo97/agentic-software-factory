@@ -1481,6 +1481,13 @@ them.
   request yourself. It may not exceed `ceilings.maxOpenPRs` in `.factory/policies/local.yaml`
   (raise both in one pull request if you need more). The service uses the number at the default
   branch's head, from its next tick; slots and statuses follow.
+- **Roll back the service after an emergency stop went into code (OFS installs).** Once a stop
+  pull request is merged and applied, the service drops the emergency flag: the stop is held by
+  `x-asf.operations.paused` (or `pausedApps`) alone. A release from before WP7a reads only the
+  flag and does not know that key, so it runs again. A `factory pause` given to the newer service
+  does not stick (it drops the flag again while the code holds the stop), and two versions on one
+  database undo each other. So stop the newer service first, start the older one, and run
+  `factory pause` (or `factory kill --app <app>`) on it; check `factory status` says paused.
 
 - **On an OFS install** (§0), settings are lines in `.factory/factory.yaml`. Change them by a pull
   request you merge, or let the factory open one: `factory settings propose dailyRunCap=500

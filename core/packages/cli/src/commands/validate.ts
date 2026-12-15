@@ -5,10 +5,12 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, join, posix, resolve } from 'node:path';
 import { FACTORY_FILES, formatSpecProblem, type Repo } from '@asf/api';
+import { loadFactory } from '@asf/factory';
 import { repoFromRemote } from '../app.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line } from '../render.js';
+import { isOfsFactoryYaml, readOfsTree } from './install-ofs.js';
 
 /** The largest file `validate` reads (spec refuses anything over its own, smaller, limit). */
 export const MAX_TREE_FILE_BYTES = 1024 * 1024;
@@ -69,16 +71,43 @@ export async function readFactoryTree(
   return { mode: 'factory', files };
 }
 
+/** Whether `root/.factory/factory.yaml` is a plain file holding an OFS tree's root (`schemaVersion`). */
+export async function isOfsRoot(root: string): Promise<boolean> {
+  const p = join(root, '.factory', 'factory.yaml');
+  if ((await kind(join(root, '.factory'))) !== 'dir' || (await kind(p)) !== 'file') return false;
+  const st = await lstat(p);
+  if (st.size > MAX_TREE_FILE_BYTES) return false;
+  return isOfsFactoryYaml(await readFile(p, 'utf8'));
+}
+
 /** `validate [path]`: a repo root holding `.factory/`, the `.factory` folder itself, or a pack folder. Exit 0 valid, 1 refused, 2 error. */
 export async function validateCommand(deps: CliDeps, path: string | undefined): Promise<ExitCode> {
   let root = resolve(deps.cwd, path ?? '.');
   if (basename(root) === '.factory' && (await kind(join(root, '.factory'))) !== 'dir') root = resolve(root, '..');
   if ((await kind(root)) !== 'dir') throw new CliError(`${root} is not a folder`);
 
-  const { mode, files } = await readFactoryTree(root);
   const commit = (await deps.readHead(root)) ?? NO_COMMIT;
   const origin = await deps.readOrigin(root);
   const controlRepo: Repo = (origin ? repoFromRemote(origin) : null) ?? { owner: 'local', name: 'local' };
+  // plan-ofs WP8b: an OFS tree is checked as profile 1 by the service's own reader (O1-O5, A1-A4;
+  // no host half: the CLI has none), as apply checks it. Its vendored files nest deeper than a
+  // legacy tree, so it is read as install reads it.
+  if (await isOfsRoot(root)) {
+    const r = loadFactory({ files: await readOfsTree(root), commit, controlRepo });
+    if (!r.ok) {
+      for (const p of r.problems) deps.io.out(line(formatSpecProblem(p)));
+      const n = r.problems.length;
+      deps.io.err(`${root}: refused, ${n} problem${n === 1 ? '' : 's'}`);
+      return EXIT.refused;
+    }
+    for (const n of r.loaded.notices) deps.io.out(line(formatSpecProblem(n)));
+    const apps = Object.keys(r.loaded.config.apps);
+    deps.io.out(
+      `${root}: valid (OFS profile 1; ${apps.length} app${apps.length === 1 ? '' : 's'}: ${apps.map(line).join(', ') || 'none'}; harness ${line(r.loaded.config.runner.harness.version)}${r.loaded.lock ? '' : '; no factory.lock'})`,
+    );
+    return EXIT.ok;
+  }
+  const { mode, files } = await readFactoryTree(root);
 
   const validate = await deps.loadValidator();
   const report = validate(files, { commit, controlRepo });

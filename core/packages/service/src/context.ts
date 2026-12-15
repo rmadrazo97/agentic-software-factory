@@ -237,6 +237,12 @@ export interface AppliedConfig {
   refresh(): Promise<{ applied: boolean; commit: string; problems: SpecProblem[] }>;
   /** Problems of the last failed commit, for `config` and `status`. */
   lastProblems(): SpecProblem[];
+  /**
+   * plan-ofs WP7a (§7.1a): the applied `x-asf.operations` of the current OFS version (`{}` when it
+   * sets none); null on a legacy install, whose readers use the service config as before. Optional
+   * so a test's stub config need not have it (absent reads as legacy).
+   */
+  operations?(): Readonly<Record<string, unknown>> | null;
 }
 
 // ---- HTTP ----

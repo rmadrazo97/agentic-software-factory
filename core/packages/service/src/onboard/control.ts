@@ -54,6 +54,7 @@ import {
   HISTORY_SCAN_LIMITS,
   verifySkillPath,
 } from './constants.js';
+import { type OnboardOfsDeps, publishOnboardingOfs } from './control-ofs.js';
 import { draftFiles } from './drafts.js';
 import { canonicalRepoUrl, safePath } from './estimate.js';
 import { onboardGateGaps } from './gaps.js';
@@ -146,6 +147,11 @@ export interface ControlPublisherDeps {
   scratchRoot?: string;
   /** v0.8 3.5 (V8-7): the history gate, levels 3 and 4 and step 5's drafts. Absent: v0.5's publisher. */
   v08?: OnboardV08Deps;
+  /**
+   * plan-ofs WP7c (§7.6): onboarding on the settings writer, used only while the applied tree is
+   * OFS (`control-ofs.ts`). Absent, or a legacy tree: the legacy render below, unchanged.
+   */
+  ofs?: OnboardOfsDeps;
 }
 
 /** What the v0.8 part of the publisher reads besides `ControlPublisherDeps`. */
@@ -203,6 +209,16 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
         );
       }
       const level: OnboardLevelV08 = v08 ? v08.assessment.level : report.level;
+
+      // plan-ofs WP7c: an OFS tree takes the writer path; every check above has run.
+      if (deps.ofs && deps.ofs.format() === 'ofs') {
+        return publishOfs(
+          deps,
+          deps.ofs,
+          { runId, run, item, repo, report, reviews, level, declared, treeHits, v08 },
+          refuse,
+        );
+      }
 
       const control = deps.config.controlRepo;
       const draftPaths = [HANDOVER_PATH, CONVENTIONS_SKILL_PATH, verifySkillPath(run.app)];
@@ -332,6 +348,67 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       }
     },
   };
+}
+
+/** plan-ofs WP7c: the OFS path (`control-ofs.ts`), from the facts the shared checks above found. */
+async function publishOfs(
+  deps: ControlPublisherDeps,
+  ofs: OnboardOfsDeps,
+  f: {
+    runId: string;
+    run: Run;
+    item: WorkItem;
+    repo: Repo;
+    report: OnboardReport;
+    reviews: AppReviews;
+    level: OnboardLevelV08;
+    declared: ReturnType<typeof repoFixtures>;
+    treeHits: ScanFindingLike[];
+    v08: V08Facts | null;
+  },
+  refuse: (check: OnboardRefusal, runId: string) => OnboardRefused,
+): Promise<{ pr: Pr }> {
+  const { run, item, repo, report, v08 } = f;
+  const serviceGaps = await onboardGateGaps(deps.forge, repo);
+  const { pr } = await publishOnboardingOfs(ofs, {
+    controlRepo: deps.config.controlRepo,
+    run: { id: run.id, app: run.app },
+    itemKey: item.key,
+    repo,
+    level: f.level,
+    report,
+    reviews: f.reviews,
+    serviceGaps,
+    ...(f.declared ? { secretScan: { ...f.declared, hits: fixtureHits(f.treeHits), paths: f.treeHits } } : {}),
+    v08: v08 ? { assessment: v08.assessment, history: v08.history } : null,
+    commitMessage: commitMessage(item.key, run.id, run.app),
+    title: prTitle(item.key, run.app),
+    bodyOf: (paths) =>
+      prBody({
+        key: item.key,
+        runId: run.id,
+        app: run.app,
+        repo,
+        report,
+        paths,
+        serviceGaps,
+        reviews: f.reviews,
+        ...(f.declared ? { fixtureHits: f.treeHits } : {}),
+        ...(v08
+          ? {
+              v08: { assessment: v08.assessment, history: v08.history, scan: v08.scan, licenceCheck: v08.licenceCheck },
+            }
+          : {}),
+      }),
+    refuse: (check) => refuse(check, f.runId),
+    ensureRunning: () => ensureStillRunning(deps, f.runId, refuse),
+    ...(deps.log ? { log: deps.log } : {}),
+  });
+  const stored = await deps.store.updateRun(run.id, { controlPrNumber: pr.number });
+  if (stored.controlPrNumber !== pr.number)
+    deps.log?.warn('onboard.control_pr_unrecorded', { runId: run.id, pr: pr.number });
+  deps.log?.info('onboard.control_published', { runId: run.id, pr: pr.number, level: f.level, format: 'ofs' });
+  return { pr };
 }
 
 interface V08Facts {

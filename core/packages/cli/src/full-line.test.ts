@@ -500,10 +500,14 @@ describe('one catalogue (inv-28)', () => {
       'init',
       // plan-ofs WP6c: `migrate` rewrites the checkout's .factory/ and host.yaml, locally (no service action, S22).
       'migrate',
+      // plan-ofs WP8b: `github rulesets check|apply` compares the committed rulesets with a repo's,
+      // through the person's own gh (no service action).
+      'github',
     ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), shown in the help.
     // V1 plan, item 7: `undo` (`UNDO_ACTION`), the CLI's only, on no list of the catalogue.
-    const optional = ['ask', 'undo'];
+    // plan-ofs WP7b: `operations`; WP7c: `settings` (`settings propose`). Optional actions, served only on an OFS install.
+    const optional = ['ask', 'undo', 'operations', 'settings'];
     expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(
       [...local, ...optional].sort(),
     );

@@ -264,7 +264,7 @@ export function toStep(r: Row): RunStep {
 }
 
 export function toFactoryState(r: Row): FactoryState {
-  return {
+  const state: FactoryState = {
     controlRepo: decodeRepo(strOrNull(r.control_repo)),
     appliedCommit: strOrNull(r.applied_commit),
     lastFailedCommit: strOrNull(r.last_failed_commit),
@@ -272,6 +272,32 @@ export function toFactoryState(r: Row): FactoryState {
     pauseReason: strOrNull(r.pause_reason),
     modelMap: (r.model_map ?? {}) as Record<string, string>,
     ...launchStateFields(r),
+  };
+  // plan-ofs WP7a (§7.4): an OFS install's effective pause. A legacy row has no `code_operations`
+  // (NULL), so it returns above unchanged: `paused` is the flag alone.
+  if (r.code_operations === null || r.code_operations === undefined) return state;
+  const ops = operationsOf(r.code_operations);
+  const emergency = state.paused;
+  return {
+    ...state,
+    paused: emergency || ops.codePaused,
+    pauseReason: emergency ? state.pauseReason : ops.codePaused ? 'code' : null,
+    operations: { emergency, ...ops },
+  };
+}
+
+/**
+ * The applied code's stop (fail closed): `paused` is anything but absent or `false`; an operations
+ * block that is not an object (never stored by apply) reads as paused.
+ */
+function operationsOf(raw: unknown): { codePaused: boolean; codePausedApps: string[] } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { codePaused: true, codePausedApps: [] };
+  const o = raw as { paused?: unknown; pausedApps?: unknown };
+  const codePaused = o.paused !== undefined && o.paused !== false;
+  const apps = Array.isArray(o.pausedApps) ? o.pausedApps.filter((a): a is string => typeof a === 'string') : [];
+  return {
+    codePaused: codePaused || (o.pausedApps !== undefined && !Array.isArray(o.pausedApps)),
+    codePausedApps: apps,
   };
 }
 

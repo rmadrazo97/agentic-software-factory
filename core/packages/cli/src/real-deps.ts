@@ -103,6 +103,31 @@ async function upScriptPath(env: Readonly<Record<string, string | undefined>>): 
   return null;
 }
 
+/** WP8b: the person's own `gh`, no shell, no prompt, no pager; JSON on stdin when given. */
+function runGh(
+  env: Readonly<Record<string, string | undefined>>,
+  args: readonly string[],
+  input?: string,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((res) => {
+    const child = spawn('gh', [...args], {
+      env: { ...env, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      stdout += d;
+    });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => {
+      stderr += d;
+    });
+    child.on('error', () => res({ code: 127, stdout, stderr: 'gh not found' }));
+    child.on('close', (code) => res({ code: code ?? 1, stdout, stderr }));
+    child.stdin.end(input ?? '');
+  });
+}
+
 export function realDeps(): CliDeps {
   const env = process.env;
   return {
@@ -134,6 +159,7 @@ export function realDeps(): CliDeps {
       };
     },
     git: makeGit(env),
+    gh: (args, input) => runGh(env, args, input), // WP8b
     loadLauncher: async () => factoryStart,
     runScript: (path, args) =>
       new Promise((res) => {

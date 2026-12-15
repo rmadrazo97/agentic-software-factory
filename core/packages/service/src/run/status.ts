@@ -43,7 +43,7 @@ import { mergeWaitOf } from '../review/merge-wait.js';
 import { takenBackBy } from '../undo/taken-back.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
-import { laneOpenPrLimit } from './limits.js';
+import { dailyRunCapOf, laneOpenPrLimit } from './limits.js';
 import { openQuestions } from './parked.js';
 import { refusalsOf } from './refusals.js';
 
@@ -147,7 +147,7 @@ async function factoryStatus(
     health: await health(ctx),
     paused: state.paused,
     pauseReason: state.pauseReason,
-    dailyRuns: { used, cap: ctx.config.dailyRunCap },
+    dailyRuns: { used, cap: dailyRunCapOf(ctx) },
     liveStep:
       running && liveItem
         ? { key: liveItem.key, kind: running.kind, startedAt: running.startedAt.toISOString() }
@@ -281,8 +281,8 @@ async function itemStatus(
 
 /**
  * What the item's newest planning step knew: the notes it was handed, as counts at a commit. Only that
- * step's own `notes.given` row counts (triage writes it on the step, and none when it had no notes to
- * give: withheld, unreadable, or a pack with no place for them), so a plan made again without notes
+ * step's own `notes.given` row counts (triage writes it on the step; one that says why it got none,
+ * `off`, gives nothing here), so a plan made again without notes
  * never shows what an older plan knew. A planning step that still runs has made no plan yet.
  */
 async function knewOf(
@@ -295,7 +295,8 @@ async function knewOf(
     .reduce<RunStep | null>((a, s) => (a === null || s.seq > a.seq ? s : a), null);
   if (planned === null) return {};
   const row = await ctx.store.latestItemLog({ workItemId: item.id, event: 'notes.given', stepId: planned.id });
-  if (row?.event !== 'notes.given') return {};
+  // A step that got none (`off`) knew nothing: only the reason is logged, and `status`'s events carry it.
+  if (row?.event !== 'notes.given' || 'off' in row.data) return {};
   const { commit, given, recent, leftOut } = row.data;
   return { knew: { commit, notes: given, recent, ...(leftOut ? { leftOut } : {}) } };
 }

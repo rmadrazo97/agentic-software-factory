@@ -288,3 +288,103 @@ export function slotsProblem(liveSteps: unknown, host: Pick<HostConfig, 'vm'>): 
     'create the slot VMs (scripts/poc-setup.sh --slots <n>) and bind them in host.yaml, or lower liveSteps',
   );
 }
+
+/** plan-ofs WP7b: the app notices as last read, and when (null: not read yet). */
+export interface AppDriftRead {
+  notices: readonly DriftNotice[];
+  checkedAt: string | null;
+  /** The last read failed (after `checkedAt`, if any): when. Null: the last read succeeded, or none ran. */
+  failedAt: string | null;
+}
+
+/**
+ * plan-ofs WP7b: the `operations` action's app drift read. Read only while the action is served (the
+ * same gate: the applied tree is OFS, `operations()` non-null) and a config is applied; null
+ * otherwise. Unlike `logAppDrift` a failure is not swallowed: it is logged (`drift.unreadable`) and
+ * thrown, so the cache shows it. Each notice is logged once per process (`logged`).
+ */
+export function operationsDriftRead(
+  factory: {
+    operations?(): Readonly<Record<string, unknown>> | null;
+    current(): Pick<EffectiveConfig, 'apps' | 'policy'> | null;
+  },
+  forge: Pick<Forge, 'installation' | 'defaultBranch' | 'branchRules'>,
+  controlRepo: Repo,
+  log: Pick<ServiceLogger, 'warn'>,
+  logged: Set<string> = new Set(),
+): Promise<DriftNotice[]> | null {
+  const applied = factory.current();
+  if ((factory.operations?.() ?? null) === null || applied === null) return null;
+  return appDriftNotices(forge, applied, controlRepo).then(
+    (notices) => {
+      for (const n of notices) {
+        const key = JSON.stringify([n.check, n.app, n.reason]);
+        if (logged.has(key)) continue;
+        logged.add(key);
+        log.warn('drift.notice', { check: n.check, app: n.app, reason: n.reason });
+      }
+      return notices;
+    },
+    (e: unknown) => {
+      log.warn('drift.unreadable', { error: e instanceof Error ? e.name : 'unknown' });
+      throw e;
+    },
+  );
+}
+
+/**
+ * plan-ofs WP7b: keeps the last app drift notices for the `operations` action, so a call never reads
+ * the forge itself. `refresh` runs `read` (one at a time; a null run, such as a legacy install, leaves
+ * nothing read). `current` answers the last result and starts a background refresh when it is older
+ * than `maxAgeMs` or was never read; after a failed read, not before `failureBackoffMs` (so a broken
+ * forge is not read on every call). A failed read keeps the last result and records when it failed.
+ * Never throws.
+ */
+export class AppDriftCache {
+  private last: { notices: DriftNotice[]; at: Date } | null = null;
+  private failedAt: Date | null = null;
+  private running: Promise<void> | null = null;
+
+  constructor(
+    private readonly read: () => Promise<DriftNotice[]> | null,
+    private readonly now: () => Date,
+    private readonly maxAgeMs = 15 * 60_000,
+    private readonly failureBackoffMs = 60_000,
+  ) {}
+
+  refresh(): Promise<void> {
+    if (this.running) return this.running;
+    const run = (async () => {
+      try {
+        const p = this.read();
+        if (p === null) return;
+        const notices = await p;
+        this.last = { notices, at: this.now() };
+        this.failedAt = null;
+      } catch {
+        // The last result is kept; the failure is shown, and retried after the backoff.
+        this.failedAt = this.now();
+      }
+    })().finally(() => {
+      this.running = null;
+    });
+    this.running = run;
+    return run;
+  }
+
+  current(): AppDriftRead {
+    const now = this.now().getTime();
+    const last = this.last;
+    const failed = this.failedAt;
+    const due =
+      failed !== null
+        ? now - failed.getTime() >= this.failureBackoffMs
+        : last === null || now - last.at.getTime() >= this.maxAgeMs;
+    if (due) void this.refresh();
+    return {
+      notices: last?.notices ?? [],
+      checkedAt: last ? last.at.toISOString() : null,
+      failedAt: failed ? failed.toISOString() : null,
+    };
+  }
+}

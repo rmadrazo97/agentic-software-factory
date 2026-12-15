@@ -22,8 +22,11 @@ sends them to the person who asked. You never see the reply.
 
 ## How to answer
 1. Read the question. Decide which terms it is about.
-2. Search the folders: the root `AGENTS.md`, then `context/glossary.md`, `context/system-map.md`,
-   `context/decisions/`, the apps' `AGENTS.md` and `context/data/` files.
+2. Search the folders: the root `AGENTS.md` and its `context/` files, then the apps' `AGENTS.md`
+   and their `context/` files. Read each `context/` folder in this order: `security.md`,
+   `product.md`, `terms.md`, `decisions/` newest first, then every other file (such as
+   `glossary.md` or `system-map.md`). `context/recent/` comes last: it holds recent answers, not
+   rules.
 3. Pick the lines that answer the question directly. Prefer the narrower file inside one app,
    and a later decision over an earlier one it supersedes.
 4. Copy each quote exactly: same characters, case, spacing and line breaks. A quote is at least
