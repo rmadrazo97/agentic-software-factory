@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   type AppReviews,
+  type BriefOnboardApp,
   ciRunnerLabelsFor,
   controlBranch,
   type EffectiveConfig,
@@ -253,6 +254,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
         serviceGaps,
         ...(reviews === 'optional' ? { reviews } : {}),
         ...(declared ? { secretScan: { ...declared, hits: fixtureHits(treeHits), paths: treeHits } } : {}),
+        ...(v08?.onboardApp ? { onboardApp: v08.onboardApp } : {}),
       });
       if (!rendered.ok) {
         deps.log?.warn('onboard.render_problems', { runId, problems: rendered.problems.length });
@@ -384,6 +386,7 @@ async function publishOfs(
     serviceGaps,
     ...(f.declared ? { secretScan: { ...f.declared, hits: fixtureHits(f.treeHits), paths: f.treeHits } } : {}),
     v08: v08 ? { assessment: v08.assessment, history: v08.history } : null,
+    ...(v08?.onboardApp ? { onboardApp: v08.onboardApp } : {}),
     commitMessage: commitMessage(item.key, run.id, run.app),
     title: prTitle(item.key, run.app),
     bodyOf: (paths) =>
@@ -420,6 +423,8 @@ interface V08Facts {
   licenceCheck: boolean | null;
   history: HistoryAggregates | null;
   scan: Extract<HistoryScan, { ok: true }> & { state: 'clean' | 'acknowledged' };
+  /** The accepted estimate's colour and related apps for the new entry. Null: none. */
+  onboardApp: BriefOnboardApp | null;
 }
 
 /**
@@ -453,8 +458,11 @@ async function v08Facts(
   }
   if (!scan.ok) throw refuse('unreadable', runId);
   let acceptance: readonly string[] | null = null;
+  let onboardApp: BriefOnboardApp | null = null;
   try {
-    acceptance = (await v.store.getAcceptedBrief(i.itemId))?.body.acceptance ?? null;
+    const accepted = (await v.store.getAcceptedBrief(i.itemId))?.body;
+    acceptance = accepted?.acceptance ?? null;
+    onboardApp = accepted?.onboardApp ?? null;
   } catch {
     throw refuse('unreadable', runId);
   }
@@ -509,7 +517,7 @@ async function v08Facts(
   });
   if (!assessment.ok) throw refuse('no-level', runId);
   deps.log?.info('onboard.level_assessed', { runId, level: assessment.level, failed: assessment.failed.length });
-  return { assessment, licenceCheck: facts.licenceCheck ?? null, history, scan: { ...scan, state } };
+  return { assessment, licenceCheck: facts.licenceCheck ?? null, history, scan: { ...scan, state }, onboardApp };
 }
 
 /**

@@ -146,6 +146,8 @@ export type TrackerAcceptRefusal =
   | 'undo'
   // The issue does not show what the plan took for granted.
   | 'assumptions'
+  // An onboarding's colour and related apps (an onboarding is refused as `onboarding` first).
+  | 'onboardApp'
   | 'questions'
   | 'private'
   // AU fixes S-L3: status comments are on and this draft version was not announced on the issue yet.

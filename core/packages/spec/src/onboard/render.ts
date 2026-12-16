@@ -1,7 +1,8 @@
 // `SpecApi.renderOnboarding` (plan-v0.3 §3.4 step 4, invariant 26): the control-repo pull request
 // of an onboarding run, written by the service from validated fields only. The agent writes
 // nothing under `.factory/`. Three files:
-// - `factory.yaml` with one new `apps.<app>: { repo }` entry (comments and layout kept);
+// - `factory.yaml` with one new `apps.<app>: { repo }` entry (comments and layout kept), plus the
+//   accepted estimate's `display` and `related` when it set them;
 // - the local policy with `apps.<app>.triggers`: `LEVEL_TRIGGERS[level]` (api), never more: levels 1
 //   and 2 `[request]`, (v0.8) levels 3 and 4 `request` and the three event kinds;
 // - `onboardingReportPath(app)`: fixed headings and numbers; the report's free text (`command`,
@@ -25,6 +26,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { OnboardGapCode, OnboardingRender, OnboardLevelV08, OnboardReport, SpecProblem } from '@asf/api';
 import {
+  APP_COLORS,
   APP_REVIEWS,
   FIXTURE_PATHS_IN_REPORT,
   findHiddenText,
@@ -352,6 +354,21 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
     );
   }
 
+  const shown = i.onboardApp;
+  if (
+    shown !== undefined &&
+    ((shown.display?.color !== undefined && !(APP_COLORS as readonly string[]).includes(shown.display.color)) ||
+      (shown.related ?? []).some((a) => !/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(a)) ||
+      new Set(shown.related ?? []).size !== (shown.related ?? []).length)
+  ) {
+    return refuse(
+      'onboard.input-invalid',
+      reportFile,
+      'the colour or related apps are malformed',
+      'Run onboarding again.',
+    );
+  }
+
   const decode = (b: Buffer) => {
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(b);
@@ -366,7 +383,12 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
   }
   // Flow text from validated parts only: a DNS-label name, GitHub owner and repo characters, and
   // the fixed trigger list of the level.
-  const factory = addApp(factoryBefore, i.app, `{ repo: ${repoUrl} }`);
+  // The accepted estimate's colour (one of APP_COLORS) and related apps (DNS labels; validate checks
+  // they are listed), checked above.
+  const color = i.onboardApp?.display?.color;
+  const related = i.onboardApp?.related ?? [];
+  const extra = `${color !== undefined ? `, display: { color: ${color} }` : ''}${related.length > 0 ? `, related: [${related.join(', ')}]` : ''}`;
+  const factory = addApp(factoryBefore, i.app, `{ repo: ${repoUrl}${extra} }`);
   const reviewsOptional = i.reviews === 'optional';
   // Level 1 (no test baseline) marks the app `untested`: auto-accept and auto-merge refuse it.
   const untested = i.level === 1;

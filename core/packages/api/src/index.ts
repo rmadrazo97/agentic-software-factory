@@ -1,5 +1,7 @@
 export * from './accept.js';
 export * from './actions.js';
+// An app's colour and its related apps, as code.
+export * from './app-display.js';
 // AU-8 (issues 14, 29): skills in tiers.
 export * from './app-skills.js';
 export * from './ask.js';

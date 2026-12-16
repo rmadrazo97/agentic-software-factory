@@ -358,3 +358,41 @@ describe('renderOnboarding: an add-on pack skill already listed by another app',
     expect(refusedRules({ factoryYaml })).toContain('app-skill.pack');
   });
 });
+
+// The accepted estimate's colour and related apps (`onboardApp`) land on the new app's entry.
+describe('renderOnboarding: the colour and related apps', () => {
+  it('writes both on the new entry, and the tree validates', () => {
+    const files = rendered({ onboardApp: { display: { color: 'teal' }, related: ['my-app'] } });
+    const factory = files['.factory/factory.yaml'] as string;
+    expect(factory).toContain(
+      'shop: { repo: https://github.com/octocat/shop, display: { color: teal }, related: [my-app] }',
+    );
+    const report = validateFactory(
+      new Map([
+        ['.factory/factory.yaml', Buffer.from(factory)],
+        ['.factory/policies/local.yaml', Buffer.from(files['.factory/policies/local.yaml'] as string)],
+        ['.factory/models.yaml', MODELS],
+      ]),
+      { commit: 'c'.repeat(40), controlRepo: { owner: 'octocat', name: 'control' } },
+    );
+    expect(report.problems).toEqual([]);
+    const after = parse(factory) as { spec: { apps: Record<string, unknown> } };
+    expect(after.spec.apps.shop).toEqual({
+      repo: 'https://github.com/octocat/shop',
+      display: { color: 'teal' },
+      related: ['my-app'],
+    });
+  });
+
+  it('refuses a related app that is not listed', () => {
+    expect(refusedRules({ onboardApp: { related: ['nope'] } })).toContain('app-related');
+  });
+
+  it.each([
+    ['a colour not on the list', { display: { color: 'mauve' } }],
+    ['a related name that is not a DNS label', { related: ['My App'] }],
+    ['a related app twice', { related: ['my-app', 'my-app'] }],
+  ])('refuses %s', (_name, onboardApp) => {
+    expect(refusedRules({ onboardApp } as Partial<OnboardingRender>)).toContain('onboard.input-invalid');
+  });
+});

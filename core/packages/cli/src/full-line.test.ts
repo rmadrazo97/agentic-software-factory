@@ -212,6 +212,37 @@ describe('factory onboard', () => {
     expect(t.stdout()).toContain('Read and accept it in your terminal: factory accept ASF-12');
   });
 
+  it('sends --color and --related as the app’s display colour and related apps', async () => {
+    t.server.on('onboard', () => ({ key: 'ASF-12', state: 'triaged' }));
+    expect(
+      await t.run(
+        'onboard',
+        'https://github.com/owner/shop',
+        '--name',
+        'shop',
+        '--color',
+        'rose',
+        '--related',
+        'web, api',
+      ),
+    ).toBe(0);
+    expect(t.server.callsOf('onboard')[0]?.body).toEqual({
+      repo: 'https://github.com/owner/shop',
+      name: 'shop',
+      display: { color: 'rose' },
+      related: ['web', 'api'],
+    });
+  });
+
+  it('refuses a colour not in the list, or related apps that are not app names or repeat; sends nothing', async () => {
+    const base = ['onboard', 'https://github.com/owner/shop', '--name', 'shop'];
+    expect(await t.run(...base, '--color', 'pink')).toBe(2);
+    expect(await t.run(...base, '--related', 'Web')).toBe(2);
+    expect(await t.run(...base, '--related', 'web,web')).toBe(2);
+    expect(await t.run(...base, '--related', ',')).toBe(2);
+    expect(t.server.calls).toHaveLength(0);
+  });
+
   it('needs an https GitHub URL and a valid --name; sends nothing otherwise', async () => {
     expect(await t.run('onboard', 'https://github.com/owner/shop')).toBe(2);
     expect(await t.run('onboard', 'git@github.com:owner/shop.git', '--name', 'shop')).toBe(2);

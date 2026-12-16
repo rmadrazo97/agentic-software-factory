@@ -275,6 +275,8 @@ const repositoryXAsfRows: ProfileRow[] = [
   e('apps.*.maxParallelRuns', VERBATIM),
   e('apps.*.skills[]', 'attachable skill refs (§6.7)'),
   e('apps.*.tracker', VERBATIM),
+  i('apps.*.display.color', "the app's colour in the doors; text for people, it decides nothing"),
+  e('apps.*.related[]', 'listed apps, never the app itself, each once; two-way in meaning'),
   e('apps.*.toolchains.node', VERBATIM),
   e('apps.*.toolchains.rust', VERBATIM),
   e('apps.*.toolchains.rustComponents[]', VERBATIM),

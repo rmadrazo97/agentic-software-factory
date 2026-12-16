@@ -455,10 +455,10 @@ describe('GH-107: the config pack view carries packs.core git and path', () => {
     commit: 'a'.repeat(40),
     contentHash: `sha256:${'b'.repeat(64)}`,
   };
-  const viewOf = (pack: LockedPack | null) => {
+  const viewOf = (pack: LockedPack | null, apps: Record<string, unknown> = {}) => {
     const applied = {
       commit: 'c'.repeat(40),
-      apps: {},
+      apps,
       runner: { harness: { type: 'claude-code', version: '1.0.0' }, model: 'tier/t', maxTurns: 1, timeoutMinutes: 1 },
       models: { provider: 'anthropic', plan: 'seat', tiers: {} },
       lane: { maxOpenPRs: 1 },
@@ -502,5 +502,22 @@ describe('GH-107: the config pack view carries packs.core git and path', () => {
 
   it('no applied pack: null, as before', async () => {
     expect((await viewOf(null)).pack).toBeNull();
+  });
+
+  it('each app’s colour, and its related apps both ways; neither key when unset', async () => {
+    const repo = (name: string) => ({ owner: 'owner', name });
+    const out = await viewOf(null, {
+      web: { repo: repo('web'), display: { color: 'blue' }, related: ['api'] },
+      api: { repo: repo('api') },
+      docs: { repo: repo('docs') },
+    });
+    expect(ConfigViewSchema.parse(out).apps).toEqual(out.apps);
+    const by = Object.fromEntries(out.apps.map((a) => [a.name, a]));
+    expect(by.web?.display).toEqual({ color: 'blue' });
+    expect(by.web?.related).toEqual(['api']);
+    // Listed on one side only: the other side reads it too.
+    expect(by.api?.related).toEqual(['web']);
+    expect(Object.hasOwn(by.api ?? {}, 'display')).toBe(false);
+    expect(Object.hasOwn(by.docs ?? {}, 'related')).toBe(false);
   });
 });

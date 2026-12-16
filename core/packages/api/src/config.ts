@@ -2,6 +2,7 @@
 // files at the control repo's protected head, and what the service enforces. Only the
 // `enforced` leaves of the subset table appear here; a refused leaf never loads.
 import { z } from 'zod';
+import { type AppDisplay, AppDisplaySchema } from './app-display.js';
 // AU-8 (issue 14): an app's attached skills.
 import type { EffectiveAppSkill } from './app-skills.js';
 // AU-1: standing accept rules in the effective policy.
@@ -30,7 +31,7 @@ import {
   MODEL_ROUTES,
   TIERS,
 } from './states.js';
-import type { OnboardGapCode, OnboardLevelV08, OnboardReport } from './steps.js';
+import type { BriefOnboardApp, OnboardGapCode, OnboardLevelV08, OnboardReport } from './steps.js';
 // AU-7: `apps.<n>.toolchains` (internal only: no served schema carries it, inv-X-1).
 import type { AppToolchains } from './toolchains.js';
 
@@ -504,6 +505,13 @@ export interface EffectiveConfig {
       skills?: EffectiveAppSkill[];
       /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */
       tracker?: 'issues';
+      /** `apps.<n>.display`: how people see the app (its colour). Text for people. Absent: none set. */
+      display?: AppDisplay;
+      /**
+       * `apps.<n>.related`, as written: other listed apps that share context for planning. Two-way
+       * in meaning (`relatedApps` reads both sides). Absent: none listed on this side.
+       */
+      related?: string[];
     }
   >;
   /**
@@ -586,6 +594,11 @@ export interface OnboardingRender {
   report: OnboardReport;
   /** The item key, for the report's heading. */
   key: string;
+  /**
+   * The accepted estimate's colour and related apps (`BriefBody.onboardApp`), written into the new
+   * `apps.<app>` entry. Absent: none written.
+   */
+  onboardApp?: BriefOnboardApp;
   /**
    * v0.5 3.4 step 4: the gate gaps the service computed itself (never the agent's report), rendered
    * beside `report.gaps` as fixed lines. Absent: none computed (a caller before v0.5).
@@ -732,7 +745,10 @@ export const ConfigViewSchema = z
     lastFailedCommit: ShaSchema.nullable(),
     /** Problems of the last failed commit (the service keeps the last valid version). */
     problems: z.array(SpecProblemSchema),
-    /** v0.3: each app's allowed triggers (absent from an older service). `path`: its root in the repo, when it has one. */
+    /**
+     * v0.3: each app's allowed triggers (absent from an older service). `path`: its root in the repo,
+     * when it has one. `display` and `related`: its colour and related apps, when set.
+     */
     apps: z.array(
       z
         .object({
@@ -741,6 +757,13 @@ export const ConfigViewSchema = z
           url: z.url(),
           triggers: z.array(z.string()).optional(),
           path: z.string().min(1).optional(),
+          /** `apps.<n>.display`: the app's colour. Absent: none set (the console picks one), or an older service. */
+          display: AppDisplaySchema.optional(),
+          /**
+           * The apps related to this one, both ways (`relatedApps`): those it lists and those that
+           * list it, sorted. Absent: none, or an older service.
+           */
+          related: z.array(AppNameSchema).optional(),
         })
         .strict(),
     ),

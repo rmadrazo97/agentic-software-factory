@@ -8,6 +8,7 @@
 // - `autoMergeKept` (`x-asf.policy.mergeTiers.autoMerge` unchanged, the app not in it), `triggersKept`
 //   (inv-77: exactly the level's triggers, no other app moved), `reviewsKept` (decision 75) and
 //   `untested` exactly at level 1;
+// - the accepted estimate's colour and related apps, exactly (`ofsOnboardAppKept`);
 // - inv-26: exactly one app added; the report and drafts free of hidden text; under 400 lines.
 // `HANDOVER.md` (outside `.factory/`) is not written on this path: §7.6's allowlist does not list it.
 // The pull request goes through the generalised control-PR path (`settings/control-pr.ts`), on the
@@ -15,6 +16,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   type AppReviews,
+  type BriefOnboardApp,
   controlBranch,
   type FactoryFormat,
   LEVEL_TRIGGERS,
@@ -66,6 +68,8 @@ export interface OfsOnboardInput {
     assessment: Extract<Assessment, { ok: true }>;
     history: Parameters<typeof draftFiles>[0]['facts']['history'];
   } | null;
+  /** The accepted estimate's colour and related apps, written into the new entry. Absent: none. */
+  onboardApp?: BriefOnboardApp;
   commitMessage: string;
   title: string;
   /** The pull request body, from the full repo paths of its files (the legacy `prBody`). */
@@ -172,6 +176,18 @@ export function ofsReviewsKept(after: string, app: string, reviews: AppReviews):
   return reviews === 'optional' ? entry.reviews === 'optional' : !Object.hasOwn(entry, 'reviews');
 }
 
+/** The new app has exactly the accepted colour and related apps (absent when the estimate set none). */
+export function ofsOnboardAppKept(after: string, app: string, want: BriefOnboardApp | undefined): boolean {
+  const entry = appsOf(after)?.[app];
+  if (!isRecord(entry)) return false;
+  const color = want?.display?.color;
+  const display = color === undefined ? undefined : { color };
+  const related = want?.related?.length ? want.related : undefined;
+  const same = (key: string, v: unknown) =>
+    v === undefined ? !Object.hasOwn(entry, key) : isDeepStrictEqual(entry[key], v);
+  return same('display', display) && same('related', related);
+}
+
 /** Tree path (`skills/...`) of a legacy draft path (`.factory/skills/...`); null outside `.factory/`. */
 function treePath(full: string): string | null {
   return full.startsWith(OFS_TREE_PREFIX) ? full.slice(OFS_TREE_PREFIX.length) : null;
@@ -226,6 +242,8 @@ export async function publishOnboardingOfs(deps: OnboardOfsDeps, i: OfsOnboardIn
       ...(i.serviceGaps !== undefined ? { serviceGaps: i.serviceGaps } : {}),
       ...(i.reviews === 'optional' ? { reviews: i.reviews } : {}),
       ...(i.secretScan ? { secretScan: i.secretScan } : {}),
+      ...(i.onboardApp?.display ? { display: i.onboardApp.display } : {}),
+      ...(i.onboardApp?.related ? { related: i.onboardApp.related } : {}),
       ...(Object.keys(drafts).length > 0 ? { drafts } : {}),
     },
   ]);
@@ -243,6 +261,7 @@ export async function publishOnboardingOfs(deps: OnboardOfsDeps, i: OfsOnboardIn
   if (!ofsTriggersKept(before, after, i.run.app, i.level)) throw i.refuse('render');
   if (!ofsReviewsKept(after, i.run.app, i.reviews)) throw i.refuse('render');
   if (!ofsUntestedKept(after, i.run.app, i.level === 1)) throw i.refuse('render');
+  if (!ofsOnboardAppKept(after, i.run.app, i.onboardApp)) throw i.refuse('render');
   const reportText = files[`${OFS_TREE_PREFIX}${onboardingReportFile(i.run.app)}`] ?? '';
   if (hasHiddenText(reportText)) throw i.refuse('hidden-text');
   const service = Object.entries(files)

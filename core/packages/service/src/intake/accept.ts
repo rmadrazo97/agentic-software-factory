@@ -124,6 +124,8 @@ const SHOWS: Readonly<Record<OptionalBriefField, Readonly<Record<AcceptPlace, bo
   undo: { cli: true, page: false, console: false, chat: false, issue: false },
   // GH-193: the console lists them above its Accept.
   assumptions: { cli: true, page: false, console: true, chat: false, issue: false },
+  // An onboarding's colour and related apps: only the CLI shows them (onboarding is accepted there).
+  onboardApp: { cli: true, page: false, console: false, chat: false, issue: false },
 };
 
 /** The first part of this brief that `place` does not show, or null when it shows them all. */

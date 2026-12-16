@@ -11,6 +11,7 @@
 // `Authorization: Bearer <api token>` and `x-asf-door: <kind>`; 200 carries the output,
 // anything else the `ApiErrorBody`. Outputs are already masked by the service.
 import { z } from 'zod';
+import { AppDisplaySchema, AppRelatedSchema } from './app-display.js';
 import { AskInputSchema, AskReplySchema } from './ask.js';
 import {
   ChatLinkCodeInputSchema,
@@ -1528,11 +1529,23 @@ export const ACTIONS = {
    * (repo, name, file and commit counts, the Runner's limits): the estimate. The item waits in
    * `triaged` on route `onboard` for `factory accept`. Refusals: `repo-not-installed`,
    * `app-exists` (`V03_ACTION_ERRORS`).
+   *
+   * Optional `display` (the app's colour) and `related` (listed apps that share context for
+   * planning) ride on the estimate's brief (`onboardApp`), so accepting it approves them, and are
+   * written into the new app's entry. A `related` app the factory does not list is refused
+   * (`invalid-input`).
    */
   onboard: action({
     name: 'onboard',
     summary: 'Propose onboarding a repo as a new app (an estimate to accept)',
-    input: z.object({ repo: OnboardRepoUrlSchema, name: AppNameSchema }).strict(),
+    input: z
+      .object({
+        repo: OnboardRepoUrlSchema,
+        name: AppNameSchema,
+        display: AppDisplaySchema.optional(),
+        related: AppRelatedSchema.optional(),
+      })
+      .strict(),
     output: z.object({ key: WorkItemKeySchema, state: z.literal('triaged') }).strict(),
     doors: ALL_DOORS,
     path: '/v1/onboard',

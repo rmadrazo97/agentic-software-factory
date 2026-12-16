@@ -444,7 +444,8 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
       repositories.push(entry);
     }
     const out: Obj = {};
-    for (const f of ['path', 'maxParallelRuns', 'skills', 'tracker', 'toolchains']) put(out, f, clone(a[f]));
+    for (const f of ['path', 'maxParallelRuns', 'skills', 'tracker', 'toolchains', 'display', 'related'])
+      put(out, f, clone(a[f]));
     const gate = objOf(policyApps[app]);
     for (const f of ['triggers', 'readers', 'credentials', 'reviews', 'untested']) put(out, f, clone(gate[f]));
     for (const c of Array.isArray(gate.credentials) ? (gate.credentials as string[]) : []) {

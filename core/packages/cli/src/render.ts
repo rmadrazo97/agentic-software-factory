@@ -102,7 +102,17 @@ export function renderBrief(key: string, b: BriefView): string {
   // GH-121 spec 2: the outside sources the work reads, so the person accepts them knowingly.
   if (b.network) out.push('', ...networkLines(b.network));
   if (b.undo) out.push('', ...undoLines(b.undo));
+  if (b.onboardApp) out.push('', ...onboardAppLines(b.onboardApp));
   return out.join('\n');
+}
+
+/** What an onboarding also writes into the new app's entry: its colour and related apps. */
+function onboardAppLines(o: NonNullable<BriefView['onboardApp']>): string[] {
+  return [
+    'The new app also gets',
+    ...(o.display?.color !== undefined ? [`  colour: ${o.display.color}`] : []),
+    ...(o.related?.length ? [`  related apps: ${o.related.map(line).join(', ')}`] : []),
+  ];
 }
 
 /** What the plan took for granted instead of asking, as its own block. */
@@ -719,6 +729,14 @@ export function renderConfig(c: ConfigView, now: Date = new Date(), local: Confi
   for (const a of c.apps) {
     const triggers = a.triggers ? `  triggers: ${a.triggers.map(line).join(', ') || 'none'}` : '';
     out.push(`  ${line(a.name).padEnd(16)} ${a.repo.owner}/${a.repo.name}  ${line(a.url)}${triggers}`);
+    // The app's colour and its related apps (both ways), when set.
+    if (a.display?.color !== undefined || a.related?.length) {
+      const parts = [
+        ...(a.display?.color !== undefined ? [`colour: ${a.display.color}`] : []),
+        ...(a.related?.length ? [`related: ${a.related.map(line).join(', ')}`] : []),
+      ];
+      out.push(`  ${''.padEnd(16)} ${parts.join('  ')}`);
+    }
     // AU-7: the app's declared VM toolchains (absent: none declared, or not the PoC VM).
     const t = local.toolchainApps?.find((x) => x.name === a.name)?.toolchains;
     if (t) out.push(`  ${''.padEnd(16)} toolchains: ${renderToolchains(t)}`);

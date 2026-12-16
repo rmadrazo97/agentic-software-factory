@@ -492,6 +492,23 @@ describe('addApp (§7.6 onboarding on the writer; S24, inv-26)', () => {
     expect(r.files[0]?.after).toContain('reviews: optional');
   });
 
+  it('writes the accepted colour and related apps into the entry; absent, neither key', () => {
+    const r = ok(propose([edit({ display: { color: 'amber' }, related: ['web', 'console'] })]));
+    expect(r.loaded.config.apps.shop?.display).toEqual({ color: 'amber' });
+    expect(r.loaded.config.apps.shop?.related).toEqual(['web', 'console']);
+    expect(r.files[0]?.after).toContain('related: [web, console]');
+    const none = ok(propose([edit()])).loaded.config.apps.shop ?? {};
+    expect(Object.hasOwn(none, 'display')).toBe(false);
+    expect(Object.hasOwn(none, 'related')).toBe(false);
+  });
+
+  it('refuses a related app the factory does not list, itself, twice, or a colour not in the list', () => {
+    expect(rules(propose([edit({ related: ['ghost'] })]))).toEqual(['guardrail.app-related']);
+    expect(rules(propose([edit({ related: ['shop'] })]))).toEqual(['guardrail.app-related']);
+    expect(rules(propose([edit({ related: ['web', 'web'] })]))).toEqual(['onboard.input-invalid']);
+    expect(rules(propose([edit({ display: { color: 'pink' as 'blue' } })]))).toEqual(['onboard.input-invalid']);
+  });
+
   it('level 1 marks the app untested (no auto-accept, no auto-merge); other levels do not', () => {
     const one = ok(
       propose([edit({ level: 1, report: { ...report, level: 1 } as OnboardReport, reviews: 'optional' })]),

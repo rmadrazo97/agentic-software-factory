@@ -275,6 +275,8 @@ export function fromOfs(tree: OfsTree | AsfView, opts: FromOfsOptions): Effectiv
             ...(f.toolchains !== undefined ? { toolchains: structuredClone(f.toolchains) } : {}),
             ...appSkillsOf(v, app.name),
             ...(f.tracker !== undefined ? { tracker: f.tracker } : {}),
+            ...(f.display !== undefined ? { display: structuredClone(f.display) } : {}),
+            ...(Array.isArray(f.related) ? { related: [...(f.related as string[])] } : {}),
           },
         ];
       }),

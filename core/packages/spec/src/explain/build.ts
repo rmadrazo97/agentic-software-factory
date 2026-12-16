@@ -255,6 +255,8 @@ function addFactoryRows(
     }
     rows.add(`apps.${name}.path`, app.path, at('apps', name, 'path'));
     rows.add(`apps.${name}.environment`, app.environment, at('apps', name, 'environment'));
+    rows.add(`apps.${name}.display.color`, app.display?.color, at('apps', name, 'display', 'color'));
+    rows.add(`apps.${name}.related`, app.related, at('apps', name, 'related'));
     // AU-8 (issue 14): the effective skills of each step kind (`appSkillRefsFor`), spec.skills first;
     // the origin is the app's own list, or spec.skills when it has none.
     const skillsAt = app.skills?.length ? at('apps', name, 'skills') : at('skills');
