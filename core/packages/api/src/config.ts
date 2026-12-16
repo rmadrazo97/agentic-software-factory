@@ -2,7 +2,7 @@
 // files at the control repo's protected head, and what the service enforces. Only the
 // `enforced` leaves of the subset table appear here; a refused leaf never loads.
 import { z } from 'zod';
-import { type AppDisplay, AppDisplaySchema, AppRelatedSchema } from './app-display.js';
+import { type AppDisplay, AppDisplaySchema } from './app-display.js';
 // AU-8 (issue 14): an app's attached skills.
 import type { EffectiveAppSkill } from './app-skills.js';
 // AU-1: standing accept rules in the effective policy.
@@ -763,7 +763,7 @@ export const ConfigViewSchema = z
            * The apps related to this one, both ways (`relatedApps`): those it lists and those that
            * list it, sorted. Absent: none, or an older service.
            */
-          related: AppRelatedSchema.optional(),
+          related: z.array(AppNameSchema).optional(),
         })
         .strict(),
     ),

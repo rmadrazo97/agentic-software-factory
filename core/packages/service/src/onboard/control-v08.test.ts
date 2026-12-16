@@ -22,6 +22,7 @@ import { FAKE_DEFAULT_RULES, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ControlPublisher } from '../context.js';
 import { checkoutTar } from '../publish/checkout.js';
+import { ofsControlFiles } from '../settings/testing/ofs-tree.js';
 import { CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
 import { createControlPublisher, OnboardRefused } from './control.js';
 import { onboardStepFacts } from './gate.js';
@@ -218,6 +219,36 @@ describe('ControlPublisher, v0.8', () => {
     onboardApp = { display: { color: 'orange' }, related: ['core'] };
     await publisher.publishOnboarding(RUN_ID, report());
     expect(renders[0]?.onboardApp).toEqual(onboardApp);
+  });
+
+  it('on an OFS control repo (the wiring: v08 and ofs both), the entry gets them', async () => {
+    const ofsControl: Repo = { owner: 'owner', name: 'ofs-control' };
+    await forge.addRepo(ofsControl, { ...ofsControlFiles(), 'README.md': '# control\n' });
+    current = run({ appCommit: await shopRepo({ 'package.json': '{}' }) });
+    onboardApp = { display: { color: 'orange' }, related: ['web'] };
+    const both = createControlPublisher({
+      config: { controlRepo: ofsControl },
+      store: {
+        getRun: async (id) => (id === current.id ? current : null),
+        getWorkItem: async (id) => (id === item.id ? item : null),
+        updateRun: async () => current,
+      },
+      forge,
+      factory: { current: () => appliedConfig(ofsControl) },
+      spec: { renderOnboarding: fakeRender },
+      v08: {
+        store: { getAcceptedBrief: async () => ({ body: { acceptance, onboardApp } }) as unknown as Brief },
+        forge,
+        owner: OWNER,
+        now: () => new Date('2026-12-01T00:00:00Z'),
+      },
+      ofs: { format: () => 'ofs', forge },
+    });
+    const { pr } = await both.publishOnboarding(RUN_ID, report());
+    const yaml = (
+      await git(['show', `refs/heads/${pr.headRef}:.factory/factory.yaml`], { gitDir: forge.originDir(ofsControl) })
+    ).stdout;
+    expect(yaml).toContain('          display:\n            color: orange\n          related: [web]\n');
   });
 
   it('without them in the accepted estimate the render gets none', async () => {
