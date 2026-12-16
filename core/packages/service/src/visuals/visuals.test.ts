@@ -97,7 +97,10 @@ describe('checkVisuals (pure)', () => {
 });
 
 describe('itemVisuals: hidden like the brief', () => {
-  const view = (over: { pinned: boolean; origin?: 'agent'; requesterId?: number | null; private?: boolean }) =>
+  const view = (
+    over: { pinned: boolean; origin?: 'agent'; requesterId?: number | null; private?: boolean },
+    door: 'cli' | 'slack' | 'console' = 'slack',
+  ) =>
     itemVisuals(
       {
         factory: { current: () => (over.pinned ? { addOnPacks: { visual: PIN } } : {}) },
@@ -118,7 +121,7 @@ describe('itemVisuals: hidden like the brief', () => {
         },
       } as unknown as Parameters<typeof itemVisuals>[0],
       'ASF-7',
-      'slack',
+      door,
     );
 
   it('not pinned: not found, as on a default install', async () => {
@@ -131,6 +134,13 @@ describe('itemVisuals: hidden like the brief', () => {
 
   it('a private agent item: never on the Slack door', async () => {
     expect((await view({ pinned: true, origin: 'agent', private: true })).visuals).toEqual([]);
+  });
+
+  // The console door (2026-12-16): an owner's door, as `status` (`agentBriefs`): the CLI and the console.
+  it('a private agent item: shown on the CLI and the console, as the brief is', async () => {
+    for (const door of ['cli', 'console'] as const) {
+      expect((await view({ pinned: true, origin: 'agent', private: true }, door)).visuals, door).toHaveLength(1);
+    }
   });
 
   // AU-20 review M1: the explain record is served by AU-20's routes alone (code at Build only), so
