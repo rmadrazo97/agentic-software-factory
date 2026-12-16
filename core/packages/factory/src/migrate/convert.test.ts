@@ -136,6 +136,23 @@ describe('convertLegacy: factory.yaml (§5.1, §5.2, §5.5)', () => {
     });
   });
 
+  it('keeps an app colour and its related apps', () => {
+    const t = tree((d) => {
+      spec(d).apps = {
+        'my-app': { repo: '.', display: { color: 'teal' }, related: ['web'] },
+        web: { repo: 'https://github.com/octo-owner/web' },
+      };
+      pspec(d).apps = { 'my-app': { triggers: ['request'] }, web: {} };
+    });
+    const repos = convert(t).tree.factory.repositories as Obj[];
+    const mine = repos.find((r) => r.name === 'my-app') as Obj;
+    expect(((mine['x-asf'] as Obj).apps as Obj)['my-app']).toEqual({
+      display: { color: 'teal' },
+      related: ['web'],
+      triggers: ['request'],
+    });
+  });
+
   it('groups apps by repository, case-insensitively, in factory.yaml order', () => {
     const t = tree((d) => {
       spec(d).apps = {
