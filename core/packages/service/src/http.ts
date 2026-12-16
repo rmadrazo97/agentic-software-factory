@@ -27,6 +27,7 @@ import {
   actionInputSchema,
   assertDoorHolds,
   CONSOLE_ACTIONS,
+  CONSOLE_SIGNED_IN_ACTIONS,
   type DoorKind,
   doorHolds,
   type ExplainView, // AU-20
@@ -38,6 +39,7 @@ import {
   ItemVisualsViewSchema,
   LOOPBACK_HOST,
   mask,
+  OPTIONAL_ACTION_NAMES,
   OPTIONAL_ACTIONS,
   type OptionalActionInput,
   type OptionalActionName,
@@ -82,9 +84,14 @@ import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
+/**
+ * The console door (2026-12-16): the `GET` routes the console's token reaches, the item's explain
+ * page and view (AU-20) and its visuals (AU-19). `/healthz` and every other `GET` stay refused.
+ */
+const CONSOLE_GET_PATH = /^\/v1\/items\/[^/]+\/(?:explain|explain\.json|visuals|visuals\/[^/]+)$/;
 type HttpDoor = Extract<Caller['door'], 'cli' | 'slack' | 'console'>;
-/** The doors that read the item routes (visuals, explain); the console holds none of them. */
-type ReadDoor = Exclude<HttpDoor, 'console'>;
+/** The doors that read the item routes (visuals, explain); the console door (2026-12-16) too. */
+type ReadDoor = HttpDoor;
 
 /**
  * v1.x (wave 1): the handler of an optional action (`OPTIONAL_ACTIONS`), given the call's `Caller`
@@ -198,9 +205,10 @@ export interface HttpApiOptions {
   slackTeamApiToken?: string | null;
   /**
    * GH-115 part 2: the web console server's own token (`LOCAL_FILES.consoleApiToken`). Only it
-   * gives door `console`, which reaches `CONSOLE_ACTIONS` only (status, needsYou, accept; GH-115
-   * part 3: adjust, cancel, answer). Null or
-   * absent: nothing passes as `console`. Equal to any other door's token: refused at start.
+   * gives door `console`, which reaches `CONSOLE_ACTIONS` and the optional actions whose doors list
+   * `console` only (status, needsYou, accept; GH-115 part 3: adjust, cancel, answer; the console
+   * door of 2026-12-16: the reads, run control and onboard, and the explain and visuals GET routes).
+   * Null or absent: nothing passes as `console`. Equal to any other door's token: refused at start.
    */
   consoleApiToken?: string | null;
   owner: { login: string; id: number };
@@ -376,16 +384,24 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // GH-115 part 5: the chat decision routes, only when they are bound.
     ...(o.team?.decisions ? TEAM_CHAT_DECISION_NAMES.map((n) => TEAM_CHAT_DECISION_ACTIONS[n].path as string) : []),
   ]);
-  /** GH-115 part 2: the only paths the console's token reaches (`CONSOLE_ACTIONS` and `ask`, all `POST`). */
+  /**
+   * GH-115 part 2: the only `POST` paths the console's token reaches: `CONSOLE_ACTIONS` and the
+   * optional actions whose doors list `console` (`ask`; the console door of 2026-12-16: the optional
+   * reads). `settingsPropose` only while it is served (`consoleReaches`).
+   */
   const consolePaths = new Set<string>([
     ...CONSOLE_ACTIONS.map((n) => ACTIONS[n].path as string),
-    OPTIONAL_ACTIONS.ask.path,
+    ...OPTIONAL_ACTION_NAMES.filter(
+      (n) => n !== 'settingsPropose' && (OPTIONAL_ACTIONS[n].doors as readonly string[]).includes('console'),
+    ).map((n) => OPTIONAL_ACTIONS[n].path as string),
   ]);
   /** plan-ofs WP7c: `settingsPropose` is served now (its handler bound and the applied tree OFS). */
   const settingsServed = (): boolean => o.optional?.settingsPropose !== undefined && o.settingsOn?.() === true;
   /** WP7c: the console's token reaches `settingsPropose` only while it is served. */
   const consoleReaches = (path: string): boolean =>
     consolePaths.has(path) || (path === OPTIONAL_ACTIONS.settingsPropose.path && settingsServed());
+  /** The console door (2026-12-16): the only `GET` paths the console's token reaches (AU-19, AU-20). */
+  const consoleReads = (path: string): boolean => CONSOLE_GET_PATH.test(path);
   const teamCalls = new WeakSet<FastifyRequest>();
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
 
@@ -394,7 +410,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
    * token), or a refusal. A forge outage on a stop action falls back to the owner's token (stopping
    * never waits on the forge); on any other action it refuses `unavailable`.
    */
-  async function userOf(token: string | undefined, name: HttpActionName): Promise<VerifiedUser | null> {
+  async function userOf(token: string | undefined, name: HttpActionName, door: HttpDoor): Promise<VerifiedUser | null> {
     if (token === undefined) return null;
     if (!o.verifyUser) throw new ApiError('unavailable', 'person sign-in is not wired on this door', 'user-token');
     try {
@@ -407,7 +423,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
       if (code === 'bad-token')
         throw new ApiError('unauthorized', 'the user token was refused; sign in again', 'user-token');
-      if (STOP_ACTIONS.includes(name)) {
+      // The console door (2026-12-16): the console's token is no person's credential: no fallback.
+      if (STOP_ACTIONS.includes(name) && door !== 'console') {
         o.log.warn('http.user_unverified_stop', { action: name });
         return null;
       }
@@ -422,6 +439,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     user: VerifiedUser | null,
     extra: Pick<Caller, 'sessionUserId'> = {},
   ): Promise<Caller> {
+    // The console door (2026-12-16): a console call that changes state names its signed-in person.
+    if (door === 'console' && user === null && (CONSOLE_SIGNED_IN_ACTIONS as readonly string[]).includes(name)) {
+      o.log.info('http.person_refused', { action: name, door, rule: 'sign-in-again' });
+      throw new ApiError('refused', `sign in on the console to ${name}`, 'sign-in-again');
+    }
     const base: Caller = { door, owner: { ...o.owner }, actor: actorOf(door), ...extra };
     // `accept` binds its own person from its `userToken` (intake/accept.ts), whatever door token sent it.
     if (!o.authorizeCall || name === 'accept') return base;
@@ -470,8 +492,13 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       }
       teamCalls.add(req);
     }
-    // GH-115 part 2: the console's token reaches its own actions only, before any body is read.
-    if (found.door === 'console' && (req.method !== 'POST' || !consoleReaches((req.url ?? '').split('?')[0] ?? ''))) {
+    // GH-115 part 2: the console's token reaches its own actions only, before any body is read. The
+    // console door (2026-12-16): and the item's explain and visuals pages, read with `GET`.
+    const path = (req.url ?? '').split('?')[0] ?? '';
+    if (
+      found.door === 'console' &&
+      !(req.method === 'POST' ? consoleReaches(path) : req.method === 'GET' && consoleReads(path))
+    ) {
       o.log.warn('http.door_refused', { action: 'console-only', door: found.door });
       return send(reply, 'forbidden', 'the console door holds no such action', 'door');
     }
@@ -512,15 +539,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const readVisuals = o.visuals;
     const visualsOf = async (req: FastifyRequest, reply: FastifyReply): Promise<ItemVisualsView | FastifyReply> => {
       const door = doorByRequest.get(req);
-      if (door === undefined || door === 'console' || teamCalls.has(req))
-        return send(reply, 'forbidden', 'unknown door', 'door');
+      if (door === undefined || teamCalls.has(req)) return send(reply, 'forbidden', 'unknown door', 'door');
       const key = (req.params as { key?: unknown }).key;
       if (!WorkItemKeySchema.safeParse(key).success)
         return send(reply, 'invalid-input', 'invalid input: key', 'schema');
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        await callerFor(door, 'status', await userOf(userToken, 'status'));
+        await callerFor(door, 'status', await userOf(userToken, 'status', door));
         const view = ItemVisualsViewSchema.safeParse(await readVisuals(key as string, door));
         if (!view.success) {
           o.log.error('http.bad_output', { action: 'visuals' });
@@ -573,15 +599,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const readExplain = o.explain;
     const explainOf = async (req: FastifyRequest, reply: FastifyReply): Promise<ExplainView | FastifyReply> => {
       const door = doorByRequest.get(req);
-      if (door === undefined || door === 'console' || teamCalls.has(req))
-        return send(reply, 'forbidden', 'unknown door', 'door');
+      if (door === undefined || teamCalls.has(req)) return send(reply, 'forbidden', 'unknown door', 'door');
       const key = (req.params as { key?: unknown }).key;
       if (!WorkItemKeySchema.safeParse(key).success)
         return send(reply, 'invalid-input', 'invalid input: key', 'schema');
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const caller = await callerFor(door, 'status', await userOf(userToken, 'status'));
+        const caller = await callerFor(door, 'status', await userOf(userToken, 'status', door));
         const view = ExplainViewSchema.safeParse(await readExplain(key as string, door));
         if (!view.success) {
           o.log.error('http.bad_output', { action: 'explain' });
@@ -647,7 +672,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const called = await callerFor(door, name, await userOf(userToken, name));
+        const called = await callerFor(door, name, await userOf(userToken, name, door));
         // AU-1: the CLI's agent-session marker, an honesty signal read on `request` only.
         const caller =
           name === 'request' && req.headers[AGENT_SHELL_HEADER] === '1' ? { ...called, agentShell: true } : called;
@@ -959,7 +984,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         const agentShell = req.headers[AGENT_SHELL_HEADER] !== undefined;
         const out = teamCall
           ? await runOptional(name, door, req.body, null, {}, true)
-          : await runOptional(name, door, req.body, await userOf(userToken, 'status'), {}, false, agentShell);
+          : await runOptional(name, door, req.body, await userOf(userToken, 'status', door), {}, false, agentShell);
         o.log.info('http.ok', { action: name, door });
         return reply.code(200).type('application/json').send(out);
       } catch (e) {

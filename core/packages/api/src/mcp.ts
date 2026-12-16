@@ -225,6 +225,11 @@ export interface McpDoorOptions {
   ) => Promise<OptionalActionOutput<'operations'>>;
   /** Whether `operations` is served now (the applied tree is OFS); false: the tool is not listed. */
   operationsOn?: () => boolean;
+  /**
+   * Decision 93: the `slots` tool's handler (the service's optional action, in process), to an owner
+   * on `/mcp` only. Absent (one sandbox slot): the tool is not listed (X-1).
+   */
+  slots?: (input: OptionalActionInput<'slots'>, caller: InvokeCaller) => Promise<OptionalActionOutput<'slots'>>;
 }
 
 // ---- v0.6 (plan-v0.6 §3.4, §5; request ahead-v06-seatbox 2): the four sandbox tools ----

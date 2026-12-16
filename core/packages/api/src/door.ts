@@ -74,7 +74,8 @@ export type DoorIdentity =
   | { kind: 'cli' }
   | { kind: 'slack'; pin: SlackPin }
   | { kind: 'mcp' }
-  // GH-115 part 2: the console server (its own token; status, needsYou and accept only).
+  // GH-115 part 2: the console server (its own token; `CONSOLE_ACTIONS` only, and the optional
+  // actions whose doors list it).
   | { kind: 'console' };
 
 /**

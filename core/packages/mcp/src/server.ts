@@ -229,6 +229,11 @@ function operationsServed(deps: DoorDeps): boolean {
   return !!deps.operations && deps.operationsOn?.() === true;
 }
 
+/** Decision 93: `slots` is wired (the service serves it with more than one sandbox slot). */
+function slotsServed(deps: DoorDeps): boolean {
+  return !!deps.slots;
+}
+
 /** The tool a call names. `raise` and the sandbox tools check the step themselves, so they are not "unknown". */
 function calledTool(
   principal: Principal,
@@ -252,6 +257,7 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
     askServed(deps),
     operationsServed(deps),
     settingsServed(deps),
+    slotsServed(deps),
   );
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -268,6 +274,7 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
             askServed(deps),
             operationsServed(deps),
             settingsServed(deps),
+            slotsServed(deps),
           )
         : tools;
     return {
@@ -383,6 +390,7 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     ...(opts.settingsOn ? { settingsOn: opts.settingsOn } : {}),
     operations: opts.operations ?? null,
     ...(opts.operationsOn ? { operationsOn: opts.operationsOn } : {}),
+    slots: opts.slots ?? null,
     onAuth: safeOnAuth(opts.onAuth),
     onRunCall: safeOnRunCall(opts.onRunCall),
     ...oauthDeps(opts),

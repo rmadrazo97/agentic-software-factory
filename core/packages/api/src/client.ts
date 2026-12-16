@@ -233,6 +233,33 @@ export interface ConsoleApiClient {
     input: OptionalActionInput<'settingsPropose'>,
     userToken: string,
   ): Promise<OptionalActionOutput<'settingsPropose'>>;
+  // ---- the console door (2026-12-16): reads, run control and onboarding ----
+  // A read works with the console's token alone; given the person's `userToken`, it runs at their level.
+  /** `config { refresh: true }` re-reads the applied control repo: the console's Sync button. */
+  config(input: ActionInput<'config'>, userToken?: string): Promise<ActionOutput<'config'>>;
+  digest(input: ActionInput<'digest'>, userToken?: string): Promise<ActionOutput<'digest'>>;
+  /** Optional reads: each answers `not-found` where the service does not serve it. */
+  learnSuggestions(
+    input: OptionalActionInput<'learnSuggestions'>,
+    userToken?: string,
+  ): Promise<OptionalActionOutput<'learnSuggestions'>>;
+  vmToolchains(
+    input: OptionalActionInput<'vmToolchains'>,
+    userToken?: string,
+  ): Promise<OptionalActionOutput<'vmToolchains'>>;
+  slots(input: OptionalActionInput<'slots'>, userToken?: string): Promise<OptionalActionOutput<'slots'>>;
+  operations(input: OptionalActionInput<'operations'>, userToken?: string): Promise<OptionalActionOutput<'operations'>>;
+  /** AU-20: the item's explainer page; code excerpts at the person's level (Build or above). */
+  explainPage(key: string, userToken?: string): Promise<string>;
+  // Run control and onboarding (`CONSOLE_SIGNED_IN_ACTIONS`): as the signed-in person (`userToken`,
+  // their GitHub token), at their level. Without one the service refuses (`sign-in-again`).
+  request(input: ActionInput<'request'>, userToken: string): Promise<ActionOutput<'request'>>;
+  retry(input: ActionInput<'retry'>, userToken: string): Promise<ActionOutput<'retry'>>;
+  close(input: ActionInput<'close'>, userToken: string): Promise<ActionOutput<'close'>>;
+  pause(input: ActionInput<'pause'>, userToken: string): Promise<ActionOutput<'pause'>>;
+  resume(input: ActionInput<'resume'>, userToken: string): Promise<ActionOutput<'resume'>>;
+  kill(input: ActionInput<'kill'>, userToken: string): Promise<ActionOutput<'kill'>>;
+  onboard(input: ActionInput<'onboard'>, userToken: string): Promise<ActionOutput<'onboard'>>;
 }
 
 /** GH-115 part 3: a console decision's input: the nonce, the user token and the sign-in time, required. */
@@ -250,13 +277,22 @@ type ConsoleAdjust = z.infer<(typeof ACTIONS)['adjust']['consoleInput']>;
 
 /**
  * GH-115 part 2: the console server's client. `apiToken` is the console's own token
- * (`LOCAL_FILES.consoleApiToken`), never the CLI's. Only `ask` and `settingsPropose` send the user-token header: the owner's
- * GitHub proof travels in the decision's body (`accept`, `adjust`, `cancel`, `answer`).
+ * (`LOCAL_FILES.consoleApiToken`), never the CLI's. `ask`, `settingsPropose`, the run control
+ * actions, `onboard` and any read given one send the user-token header: the owner's GitHub proof
+ * for a decision travels in its body (`accept`, `adjust`, `cancel`, `answer`).
  */
 export function createConsoleApiClient(
   o: Omit<ApiClientOptions, 'door' | 'userToken' | 'agentShell'>,
 ): ConsoleApiClient {
   const c = createApiClient({ ...o, door: { kind: 'console' } });
+  /** The client of one person (`userToken`), or the console's token alone. */
+  const as = (userToken?: string): ApiClient =>
+    userToken ? createApiClient({ ...o, door: { kind: 'console' }, userToken }) : c;
+  /** An optional action of the client; every one is set by `createApiClient`. */
+  const optional = <T>(f: T | undefined): T => {
+    if (!f) throw new Error('an optional action is not in this client');
+    return f;
+  };
   return {
     status: (input) => c.status(input),
     needsYou: (input) => c.needsYou(input),
@@ -270,5 +306,19 @@ export function createConsoleApiClient(
       if (!client.settingsPropose) throw new Error('settingsPropose is not in this client');
       return client.settingsPropose(input);
     },
+    config: (input, userToken) => as(userToken).config(input),
+    digest: (input, userToken) => as(userToken).digest(input),
+    learnSuggestions: (input, userToken) => optional(as(userToken).learnSuggestions)(input),
+    vmToolchains: (input, userToken) => optional(as(userToken).vmToolchains)(input),
+    slots: (input, userToken) => optional(as(userToken).slots)(input),
+    operations: (input, userToken) => optional(as(userToken).operations)(input),
+    explainPage: (key, userToken) => optional(as(userToken).explainPage)(key),
+    request: (input, userToken) => as(userToken).request(input),
+    retry: (input, userToken) => as(userToken).retry(input),
+    close: (input, userToken) => as(userToken).close(input),
+    pause: (input, userToken) => as(userToken).pause(input),
+    resume: (input, userToken) => as(userToken).resume(input),
+    kill: (input, userToken) => as(userToken).kill(input),
+    onboard: (input, userToken) => as(userToken).onboard(input),
   };
 }

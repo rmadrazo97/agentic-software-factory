@@ -100,7 +100,7 @@ export async function recordVisuals(
 export async function itemVisuals(
   ctx: Pick<ServiceContext, 'visuals' | 'store' | 'factory'>,
   key: string,
-  door: 'cli' | 'slack' | 'mcp',
+  door: 'cli' | 'slack' | 'mcp' | 'console',
 ): Promise<ItemVisualsView> {
   const all = await storedItemVisuals(ctx, key, door);
   return { key: all.key, visuals: all.visuals.filter((v) => v.kind !== 'explain' && v.name !== EXPLAIN_VISUAL_NAME) };
@@ -110,11 +110,14 @@ export async function itemVisuals(
 export async function storedItemVisuals(
   ctx: Pick<ServiceContext, 'visuals' | 'store' | 'factory'>,
   key: string,
-  door: 'cli' | 'slack' | 'mcp',
+  door: 'cli' | 'slack' | 'mcp' | 'console',
 ): Promise<{ key: string; visuals: StoredVisual[] }> {
   if (!ctx.factory.current()?.addOnPacks?.visual) throw new ApiError('not-found', 'no such action');
   const item = await ctx.store.getWorkItemByKey(key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
-  if (!mayShowBrief(item, door === 'cli') || !ctx.visuals) return { key: item.key, visuals: [] };
+  // As `status`: the owner's doors (the CLI and the console) show an agent item's visuals.
+  if (!mayShowBrief(item, door === 'cli' || door === 'console') || !ctx.visuals) {
+    return { key: item.key, visuals: [] };
+  }
   return { key: item.key, visuals: await ctx.visuals.list(item.id) };
 }

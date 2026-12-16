@@ -5,10 +5,14 @@ import {
   ACTIONS,
   CLI_ONLY_ACTIONS,
   CONSOLE_ACTIONS,
+  CONSOLE_SIGNED_IN_ACTIONS,
   doorHolds,
   HTTP_ACTION_NAMES,
   MCP_ACTION_NAMES,
   MCP_SESSION_ACTION_NAMES,
+  OPTIONAL_ACTIONS,
+  OWNER_DECISION_ACTIONS,
+  UNDO_ACTION,
 } from './actions.js';
 import { briefSha256, canonicalJson } from './canonical.js';
 import { createApiClient } from './client.js';
@@ -58,7 +62,7 @@ describe('catalogue', () => {
   });
   it('invariant 28: every action but the CLI-only ones is on all three doors, with an MCP tool and an HTTP path', () => {
     for (const n of ACTION_NAMES.filter((x) => !(CLI_ONLY_ACTIONS as readonly string[]).includes(x))) {
-      // GH-115 part 2: the console door holds `CONSOLE_ACTIONS` (status and needsYou here) and nothing else.
+      // GH-115 part 2: the console door holds `CONSOLE_ACTIONS` and nothing else (never replay or getStepInput).
       const want = (CONSOLE_ACTIONS as readonly string[]).includes(n)
         ? ['cli', 'console', 'mcp', 'slack']
         : ['cli', 'mcp', 'slack'];
@@ -68,6 +72,24 @@ describe('catalogue', () => {
     }
     expect(doorHolds('mcp', 'getStepInput')).toBe(true);
     expect(ACTIONS.getStepInput.path).toBe('/v1/step-input');
+  });
+  it('the console door (2026-12-16): reads, run control and onboard; never takeover, replay, getStepInput or undo', () => {
+    for (const n of ['takeover', 'replay', 'getStepInput'] as const) expect(doorHolds('console', n), n).toBe(false);
+    expect(UNDO_ACTION.doors).toEqual(['cli']);
+    // Every console action that changes state either names its signed-in person or carries its proof.
+    const proofed: readonly string[] = ['accept', ...OWNER_DECISION_ACTIONS];
+    for (const n of CONSOLE_ACTIONS) {
+      const signedIn = (CONSOLE_SIGNED_IN_ACTIONS as readonly string[]).includes(n);
+      expect(ACTIONS[n].mutates && !proofed.includes(n), n).toBe(signedIn);
+    }
+    for (const n of ['learnSuggestions', 'vmToolchains', 'slots', 'operations'] as const) {
+      expect(OPTIONAL_ACTIONS[n].doors, n).toContain('console');
+      expect(OPTIONAL_ACTIONS[n].mutates, n).toBe(false);
+    }
+    // The MCP `slots` tool, a read; no MCP accept, adjust or cancel.
+    expect(OPTIONAL_ACTIONS.slots).toMatchObject({ mcpTool: 'slots', mutates: false });
+    expect(OPTIONAL_ACTIONS.slots.doors).toContain('mcp');
+    for (const n of ['accept', 'adjust', 'cancel'] as const) expect(ACTIONS[n].mcpTool, n).toBeNull();
   });
   it('has unique MCP tool names, and none is the hand-over tool', () => {
     const tools = MCP_ACTION_NAMES.map((n) => ACTIONS[n].mcpTool);

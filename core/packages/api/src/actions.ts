@@ -985,7 +985,8 @@ export const DIGEST_CLAIM_DOOR = 'slack' as const satisfies DoorKind;
 const ALL_DOORS = ['cli', 'slack', 'mcp'] as const satisfies readonly DoorKind[];
 /**
  * GH-115 part 2: the doors of the actions the console door holds (`CONSOLE_ACTIONS`): every door
- * plus `console`. The console server holds `status`, `needsYou` and `accept` only.
+ * plus `console`. The console door (2026-12-16) also holds the reads `config` and `digest`, the run
+ * control actions and `onboard`.
  */
 const ALL_DOORS_AND_CONSOLE = ['cli', 'slack', 'mcp', 'console'] as const satisfies readonly DoorKind[];
 
@@ -1063,7 +1064,7 @@ export const ACTIONS = {
      * (`Tracker.url`), absent while no tracker is wired. Never a title.
      */
     output: z.object({ key: WorkItemKeySchema, state: z.literal('created'), url: url.optional() }).strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/request',
     mcpTool: 'request',
     mutates: true,
@@ -1401,7 +1402,7 @@ export const ACTIONS = {
         killedLiveStep: z.boolean(),
       })
       .strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/kill',
     mcpTool: 'kill',
     mutates: true,
@@ -1412,7 +1413,7 @@ export const ACTIONS = {
     summary: 'Stop starting runs',
     input: z.object({}).strict(),
     output: z.object({ paused: z.literal(true) }).strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/pause',
     mcpTool: 'pause',
     mutates: true,
@@ -1426,7 +1427,7 @@ export const ACTIONS = {
     summary: 'Start runs again (resume --app: one killed app only)',
     input: z.union([z.object({}).strict(), z.object({ app: AppNameSchema }).strict()]),
     output: z.object({ paused: z.boolean() }).strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/resume',
     mcpTool: 'resume',
     mutates: true,
@@ -1451,7 +1452,7 @@ export const ACTIONS = {
       z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.enum(['queued', 'waiting']) }).strict(),
       z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
     ]),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/retry',
     mcpTool: 'retry',
     mutates: true,
@@ -1465,7 +1466,7 @@ export const ACTIONS = {
     summary: 'Applied .factory configuration',
     input: z.object({ refresh: z.boolean().optional() }).strict(),
     output: ConfigViewSchema,
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/config',
     mcpTool: 'config',
     mutates: false,
@@ -1547,7 +1548,7 @@ export const ACTIONS = {
       })
       .strict(),
     output: z.object({ key: WorkItemKeySchema, state: z.literal('triaged') }).strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/onboard',
     mcpTool: 'onboard',
     mutates: true,
@@ -1589,7 +1590,7 @@ export const ACTIONS = {
       /** Set only with `claimPost`: true the one time this call wrote `digest.posted`. */
       claimed: z.boolean().optional(),
     }).strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/digest',
     mcpTool: 'digest',
     mutates: false,
@@ -1607,7 +1608,7 @@ export const ACTIONS = {
     output: z
       .object({ key: WorkItemKeySchema, state: z.literal('cancelled'), reason: z.enum(PERSON_CLOSE_REASONS) })
       .strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/close',
     mcpTool: 'close',
     mutates: true,
@@ -1899,15 +1900,52 @@ export type TeamChatDecisionOutput<N extends TeamChatDecisionName> = z.infer<
  * 2026-12-12): `accept` moves to the doors the owner turns on in `decisionDoors`, each door in its
  * own later change; until then it stays here and nothing changes. GH-115 part 3: `adjust` and
  * `cancel` are held by the CLI and the console only, with no MCP tool, until parts 4 and 5; no MCP
- * or Slack door reaches them.
+ * or Slack door reaches them. So this list is "no MCP or Slack door": the console holds `accept`,
+ * `adjust` and `cancel` too (`CONSOLE_ACTIONS`), never `takeover`.
  */
 export const CLI_ONLY_ACTIONS = ['accept', 'takeover', 'adjust', 'cancel'] as const;
 /**
  * GH-115 part 2: the actions the `console` door holds. Part 3 adds the decisions `adjust`, `cancel`
- * and `answer`. It also holds the optional action `ask`. Every other action refuses the console's
- * token (`forbidden`, rule `door`).
+ * and `answer`. The console door (2026-12-16) adds the reads `config` (its `refresh` is the
+ * console's Sync button) and `digest`, the run control actions and `onboard`
+ * (`CONSOLE_SIGNED_IN_ACTIONS`). It also holds the optional actions `ask`, `settingsPropose` and the
+ * optional reads (`learnSuggestions`, `vmToolchains`, `slots`, `operations`). Every other action
+ * refuses the console's token (`forbidden`, rule `door`): `takeover`, `replay`, `getStepInput` and
+ * `undo` stay off it.
  */
-export const CONSOLE_ACTIONS = ['status', 'needsYou', 'accept', 'adjust', 'cancel', 'answer'] as const;
+export const CONSOLE_ACTIONS = [
+  'status',
+  'needsYou',
+  'accept',
+  'adjust',
+  'cancel',
+  'answer',
+  'config',
+  'digest',
+  'request',
+  'retry',
+  'close',
+  'pause',
+  'resume',
+  'kill',
+  'onboard',
+] as const;
+/**
+ * The console door (2026-12-16): the console actions that change state and carry no proof in their
+ * body. On the console each needs the signed-in person's GitHub user token (`USER_TOKEN_HEADER`)
+ * and runs at that person's level; without one it is refused (`refused`, rule `sign-in-again`). The
+ * console token alone is no person, so a forge outage never lets it stop the factory as the owner.
+ * `accept`, `adjust`, `cancel` and `answer` carry their own proof in the body (GH-115 parts 2, 3).
+ */
+export const CONSOLE_SIGNED_IN_ACTIONS = [
+  'request',
+  'retry',
+  'close',
+  'pause',
+  'resume',
+  'kill',
+  'onboard',
+] as const satisfies readonly (typeof CONSOLE_ACTIONS)[number][];
 /**
  * GH-115 part 3: the owner's decisions besides `accept`. On the CLI and the console they are owner
  * only, checked by their handlers (`not-owner`); a refusal logs `decision.refused { action, check }`.
@@ -2155,46 +2193,47 @@ export const OPTIONAL_ACTIONS = {
   // ---- AU-17: rule suggestions ("you accepted N <route> items on <app> in 30 days with no changes
   // requested: add a standing rule?"). Served only while `policy.spec.learn: true` is applied; off,
   // the route answers as an unbound one (`not-found`, "no such action"). Read-only; a suggestion is
-  // never applied by the service. ----
+  // never applied by the service. The console door (2026-12-16) reads it too. ----
   learnSuggestions: action({
     name: 'learnSuggestions',
     summary: 'Standing accept rules the owner might add, from the last 30 days of accepts',
     input: LearnSuggestionsInputSchema,
     output: LearnSuggestionsOutputSchema,
-    doors: ['cli', 'slack'],
+    doors: ['cli', 'slack', 'console'],
     path: '/v1/learn/suggestions',
     mcpTool: null,
     mutates: false,
   }),
   /**
    * AU-7 (plan-autonomy §3; issue #5): the PoC VM's toolchains, the applied apps' declarations and
-   * the VM's manifest as last probed. `cli` door only, served only on the PoC VM adapter; read only
-   * (the install is `factory vm toolchain sync`, on the host). Its own action: `status` and
-   * `config` do not grow (inv-X-1).
+   * the VM's manifest as last probed. `cli` and `console` doors, served only on the PoC VM adapter;
+   * read only (the install is `factory vm toolchain sync`, on the host). Its own action: `status`
+   * and `config` do not grow (inv-X-1).
    */
   vmToolchains: action({
     name: 'vmToolchains',
     summary: "The PoC VM's toolchains: what the apps declare and what the VM holds",
     input: z.object({}).strict(),
     output: VmToolchainsViewSchema,
-    doors: ['cli'],
+    doors: ['cli', 'console'],
     path: '/v1/vm/toolchains',
     mcpTool: null,
     mutates: false,
   }),
   /**
    * Decision 93: each sandbox slot (one Lima VM each), its VM, toolchains, seat login and live
-   * step. `cli` door only, served only with more than one slot; read only. Its own action:
-   * `status` does not grow (inv-X-1).
+   * step. Served only with more than one slot; read only. Its own action: `status` does not grow
+   * (inv-X-1). The console door (2026-12-16): also on the console and as the MCP `slots` tool (an
+   * owner on `/mcp` only).
    */
   slots: action({
     name: 'slots',
     summary: 'Each sandbox slot: its VM, toolchains, login and live step',
     input: z.object({}).strict(),
     output: SlotsViewSchema,
-    doors: ['cli'],
+    doors: ['cli', 'mcp', 'console'],
     path: '/v1/slots',
-    mcpTool: null,
+    mcpTool: 'slots',
     mutates: false,
   }),
   /**
@@ -2217,14 +2256,14 @@ export const OPTIONAL_ACTIONS = {
    * plan-ofs WP7b (§7.5): the effective operations, the emergency flags and their stop/resume PRs,
    * drift and `restart-needed`. Served only while the applied tree is OFS; on a legacy install the
    * route answers as an unbound one. Read only. Its own action: `status`, `config` and the digest do
-   * not grow (inv-X-1).
+   * not grow (inv-X-1). The console door (2026-12-16) reads it too.
    */
   operations: action({
     name: 'operations',
     summary: 'Operations as code: effective pause, emergency stops and their PRs, drift, restart-needed',
     input: z.object({}).strict(),
     output: OperationsViewSchema,
-    doors: ['cli', 'mcp'],
+    doors: ['cli', 'mcp', 'console'],
     path: '/v1/operations',
     mcpTool: 'operations',
     mutates: false,

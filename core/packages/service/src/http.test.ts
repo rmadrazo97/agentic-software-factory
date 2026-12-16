@@ -667,15 +667,20 @@ describe('the console door (GH-115 part 2)', () => {
     expect(calls.map((x) => x.caller.door)).toEqual(['console', 'cli']);
   });
 
-  it('the console door holds status, needsYou and accept only', async () => {
-    const r = await post('/v1/pause', CONSOLE_TOKEN, {}, { [DOOR_HEADER]: 'cli' });
-    expect(r.status).toBe(403);
-    expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
-    expect((await post('/v1/request', CONSOLE_TOKEN, { app: 'my-app', text: 'x' })).status).toBe(403);
+  it('the console door never holds replay, takeover or getStepInput, whatever x-asf-door says', async () => {
+    for (const [path, body] of [
+      ['/v1/replay', { runner: 'next' }],
+      ['/v1/takeover', { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001' }],
+      ['/v1/step-input', { key: 'ASF-1' }],
+    ] as const) {
+      const r = await post(path, CONSOLE_TOKEN, body, { [DOOR_HEADER]: 'cli' });
+      expect(r.status, path).toBe(403);
+      expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+    }
     expect(calls).toEqual([]);
   });
 
-  it('GH-115 part 3: the console door reaches adjust, cancel and answer as door console; never kill or close', async () => {
+  it('GH-115 part 3: the console door reaches adjust, cancel and answer as door console; kill or close need a sign-in', async () => {
     const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
     expect(
       (await post('/v1/adjust', CONSOLE_TOKEN, { key: 'ASF-1', mode: 'triage', version: 1, note: 'n', ...proof }))
@@ -690,10 +695,13 @@ describe('the console door (GH-115 part 2)', () => {
       ['cancel', 'console', 'owner:4242@console'],
       ['answer', 'console', 'owner:4242@console'],
     ]);
-    for (const path of ['/v1/kill', '/v1/close']) {
-      const r = await post(path, CONSOLE_TOKEN, { key: 'ASF-1', reason: 'later' });
-      expect(r.status, path).toBe(403);
-      expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+    // The console door (2026-12-16): kill and close are held, but never on the console's token alone.
+    for (const [path, body] of [
+      ['/v1/kill', { key: 'ASF-1' }],
+      ['/v1/close', { key: 'ASF-1', reason: 'later' }],
+    ] as const) {
+      const r = await post(path, CONSOLE_TOKEN, body);
+      expect(r.json.error, path).toMatchObject({ code: 'refused', rule: 'sign-in-again' });
     }
     expect(calls).toHaveLength(3);
   });
@@ -799,5 +807,249 @@ describe('the console door (GH-115 part 2)', () => {
       HttpSetupError,
     );
     expect(() => createHttpApi({ ...base, consoleApiToken: CONSOLE_TOKEN })).not.toThrow();
+  });
+});
+
+// The console door (2026-12-16; docs/console-v2/console-door.md): the reads, run control and
+// onboarding. Reads take the console's token alone; every state-changing call names its signed-in
+// person (`x-asf-user-token`) and runs at that person's level. Undo, replay and takeover stay off it.
+describe('the console door: reads, run control and onboard (2026-12-16)', () => {
+  const CONSOLE_TOKEN = 'C'.repeat(48);
+  const ANA = { login: 'ana', id: 7 };
+  const BEA = { login: 'bea', id: 8 };
+  const LEVELS: Record<number, 'propose' | 'build' | 'ship'> = {
+    [OWNER.id]: 'ship',
+    [ANA.id]: 'propose',
+    [BEA.id]: 'build',
+  };
+  const NEED: Partial<Record<HttpActionName, 'propose' | 'build' | 'ship'>> = {
+    retry: 'build',
+    close: 'build',
+    pause: 'build',
+    resume: 'build',
+    kill: 'build',
+    onboard: 'build',
+    replay: 'ship',
+  };
+  const RANK = { propose: 1, build: 2, ship: 3 } as const;
+  const opaque = (id: number) => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`;
+  const OPERATIONS = {
+    appliedCommit: 'a'.repeat(40),
+    operations: {
+      paused: true,
+      pauseReason: 'code',
+      pausedApps: [],
+      dailyRunCap: 10,
+      liveSteps: 1,
+      sessionPollSeconds: 60,
+    },
+    code: { paused: true },
+    scopes: [],
+    restartNeeded: ['host.yaml'],
+    drift: { checkedAt: null, items: [] },
+  };
+  let con: HttpApi;
+  let conUrl: string;
+  let forgeDown: boolean;
+  let ofs: boolean;
+  let learn: boolean;
+  let optionalCalls: { name: string; door: string; actor: string }[];
+
+  beforeEach(async () => {
+    forgeDown = false;
+    ofs = true;
+    learn = true;
+    optionalCalls = [];
+    const seen =
+      <T>(name: string, out: T) =>
+      async (_input: unknown, caller: Caller) => {
+        optionalCalls.push({ name, door: caller.door, actor: caller.actor });
+        return out as never;
+      };
+    con = createHttpApi({
+      apiToken: TOKEN,
+      consoleApiToken: CONSOLE_TOKEN,
+      owner: OWNER,
+      log: quiet,
+      verifyUser: async (t) => {
+        if (forgeDown) throw Object.assign(new Error('down'), { code: 'unavailable' });
+        if (t === 'ghu_ana') return ANA;
+        if (t === 'ghu_bea') return BEA;
+        throw Object.assign(new Error('bad'), { code: 'bad-token' });
+      },
+      authorizeCall: async (who, action) => {
+        const held = LEVELS[who.forgeId];
+        if (!held) return { ok: false, rule: 'not-a-member' };
+        if (RANK[held] < RANK[NEED[action] ?? 'propose']) return { ok: false, rule: 'level-too-low' };
+        return { ok: true, person: { opaqueId: opaque(who.forgeId), level: held } };
+      },
+      optional: {
+        slots: seen('slots', { slots: [] }),
+        vmToolchains: seen('vmToolchains', { appliedCommit: null, apps: [], check: null }),
+        learnSuggestions: seen('learnSuggestions', { suggestions: [] }),
+        operations: seen('operations', OPERATIONS),
+      },
+      operationsOn: () => ofs,
+      learnOn: () => learn,
+      visuals: async (key, door) => {
+        optionalCalls.push({ name: 'visuals', door, actor: '' });
+        return { key, visuals: [] };
+      },
+    });
+    registerAll(con);
+    next.kill = async () => ({ cancelled: [], paused: false, killedLiveStep: false });
+    next.close = async () => ({ key: 'ASF-1', state: 'cancelled', reason: 'later' });
+    next.onboard = async () => ({ key: 'ASF-2', state: 'triaged' });
+    // The config and digest views are large; reaching the handler is what is checked here.
+    next.config = async () => {
+      throw new ApiError('not-found', 'stub');
+    };
+    next.digest = async () => {
+      throw new ApiError('not-found', 'stub');
+    };
+    conUrl = await con.listen(0);
+  });
+  afterEach(async () => {
+    await con.close();
+  });
+
+  const post = async (path: string, body: unknown, userToken?: string) => {
+    const res = await fetch(`${conUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${CONSOLE_TOKEN}`,
+        ...(userToken ? { 'x-asf-user-token': userToken } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: (await res.json()) as { error?: { code: string; rule?: string } } };
+  };
+  const console_ = () => createConsoleApiClient({ baseUrl: conUrl, apiToken: CONSOLE_TOKEN });
+
+  const MUTATIONS = [
+    ['/v1/request', 'request', { app: 'web', text: 'Add a flag' }],
+    ['/v1/retry', 'retry', { key: 'ASF-1' }],
+    ['/v1/close', 'close', { key: 'ASF-1', reason: 'later' }],
+    ['/v1/pause', 'pause', {}],
+    ['/v1/resume', 'resume', {}],
+    ['/v1/kill', 'kill', { key: 'ASF-1' }],
+    ['/v1/onboard', 'onboard', { repo: 'https://github.com/octo/web', name: 'web' }],
+  ] as const;
+
+  it('each run control action and onboard runs as the signed-in person, at their level, as door console', async () => {
+    for (const [path, name, body] of MUTATIONS) {
+      const r = await post(path, body, 'ghu_bea');
+      expect(r.status, path).toBe(200);
+      expect(calls.at(-1)?.name).toBe(name);
+      expect(calls.at(-1)?.caller).toMatchObject({
+        door: 'console',
+        actor: `person:${opaque(BEA.id)}@console`,
+        person: { level: 'build' },
+      });
+    }
+    expect(calls).toHaveLength(MUTATIONS.length);
+  });
+
+  it('the console client sends the person’s token on each one', async () => {
+    const c = console_();
+    await c.request({ app: 'web', text: 'x' }, 'ghu_ana');
+    await c.retry({ key: 'ASF-1' }, 'ghu_bea');
+    await c.close({ key: 'ASF-1', reason: 'later' }, 'ghu_bea');
+    await c.pause({}, 'ghu_bea');
+    await c.resume({ app: 'web' }, 'ghu_bea');
+    await c.kill({ all: true }, 'ghu_bea');
+    await c.onboard({ repo: 'https://github.com/octo/web', name: 'web' }, 'ghu_bea');
+    expect(calls.map((x) => [x.name, x.caller.actor])).toEqual([
+      ['request', `person:${opaque(ANA.id)}@console`],
+      ...['retry', 'close', 'pause', 'resume', 'kill', 'onboard'].map((n) => [n, `person:${opaque(BEA.id)}@console`]),
+    ]);
+  });
+
+  it('without a user token each is refused sign-in-again, and no handler is called', async () => {
+    for (const [path, , body] of MUTATIONS) {
+      const r = await post(path, body);
+      expect(r.json.error, path).toMatchObject({ code: 'refused', rule: 'sign-in-again' });
+    }
+    // The client too: an empty token is no token.
+    await expect(console_().kill({ key: 'ASF-1' }, '')).rejects.toMatchObject({ rule: 'sign-in-again' });
+    expect(calls).toEqual([]);
+  });
+
+  it('a person below the level is refused; a bad token is refused; the forge down never makes it the owner', async () => {
+    const low = await post('/v1/kill', { key: 'ASF-1' }, 'ghu_ana');
+    expect(low.json.error).toMatchObject({ code: 'refused', rule: 'level-too-low' });
+    const bad = await post('/v1/pause', {}, 'ghu_wrong');
+    expect(bad.json.error).toMatchObject({ code: 'unauthorized', rule: 'user-token' });
+    forgeDown = true;
+    // On the CLI a stop action falls back to the owner's token; the console's token is no person.
+    for (const [path, body] of [
+      ['/v1/kill', { key: 'ASF-1' }],
+      ['/v1/pause', {}],
+    ] as const) {
+      const r = await post(path, body, 'ghu_bea');
+      expect(r.json.error, path).toMatchObject({ code: 'unavailable' });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('the reads work with the console token alone: config (its refresh is Sync) and digest', async () => {
+    expect((await post('/v1/config', { refresh: true })).json.error).toMatchObject({ code: 'not-found' });
+    expect((await post('/v1/digest', {})).json.error).toMatchObject({ code: 'not-found' });
+    expect(calls.map((x) => [x.name, x.caller.door, x.input])).toEqual([
+      ['config', 'console', { refresh: true }],
+      ['digest', 'console', {}],
+    ]);
+    // With a person's token, a read runs as that person.
+    await post('/v1/config', {}, 'ghu_ana');
+    expect(calls.at(-1)?.caller.actor).toBe(`person:${opaque(ANA.id)}@console`);
+  });
+
+  // The console's token alone reads at the owner's level (as `status` and `needsYou` always have).
+  it('the optional reads: slots, vm toolchains, learn suggestions and operations; off is not found', async () => {
+    const c = console_();
+    expect(await c.slots({})).toEqual({ slots: [] });
+    expect(await c.vmToolchains({})).toEqual({ appliedCommit: null, apps: [], check: null });
+    expect(await c.learnSuggestions({})).toEqual({ suggestions: [] });
+    expect(await c.operations({}, 'ghu_ana')).toEqual(OPERATIONS);
+    expect(optionalCalls).toEqual([
+      { name: 'slots', door: 'console', actor: `person:${opaque(OWNER.id)}@console` },
+      { name: 'vmToolchains', door: 'console', actor: `person:${opaque(OWNER.id)}@console` },
+      { name: 'learnSuggestions', door: 'console', actor: `person:${opaque(OWNER.id)}@console` },
+      { name: 'operations', door: 'console', actor: `person:${opaque(ANA.id)}@console` },
+    ]);
+    ofs = false;
+    learn = false;
+    expect((await post('/v1/operations', {})).json.error).toMatchObject({ code: 'not-found' });
+    expect((await post('/v1/learn/suggestions', {})).json.error).toMatchObject({ code: 'not-found' });
+    expect(optionalCalls).toHaveLength(4);
+  });
+
+  it('the item’s visuals are read with GET; any other GET stays refused', async () => {
+    const get = (path: string) => fetch(`${conUrl}${path}`, { headers: { authorization: `Bearer ${CONSOLE_TOKEN}` } });
+    const v = await get('/v1/items/ASF-1/visuals');
+    expect(v.status).toBe(200);
+    expect(await v.json()).toEqual({ key: 'ASF-1', visuals: [] });
+    expect(optionalCalls).toEqual([{ name: 'visuals', door: 'console', actor: '' }]);
+    for (const path of ['/healthz', '/v1/items/ASF-1/other', '/v1/items/ASF-1/visuals/a/b']) {
+      const r = await get(path);
+      expect(r.status, path).toBe(403);
+    }
+  });
+
+  it('still refused on the console: replay, takeover, getStepInput and undo, with or without a sign-in', async () => {
+    for (const [path, body] of [
+      ['/v1/replay', { runner: 'next' }],
+      ['/v1/takeover', { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001' }],
+      ['/v1/step-input', { key: 'ASF-1' }],
+      ['/v1/undo', { app: 'web' }],
+    ] as const) {
+      for (const token of [undefined, 'ghu_bea']) {
+        const r = await post(path, body, token);
+        expect(r.status, path).toBe(403);
+        expect(r.json.error, path).toMatchObject({ code: 'forbidden', rule: 'door' });
+      }
+    }
+    expect(calls).toEqual([]);
   });
 });

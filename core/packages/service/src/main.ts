@@ -984,6 +984,8 @@ export async function startService(
         // plan-ofs WP7b: the `operations` tool, listed only while the applied tree is OFS.
         operations: (input, caller) => api.invokeOptional('operations', input, caller),
         operationsOn,
+        // Decision 93: the `slots` tool, listed only with more than one sandbox slot.
+        ...(slotsServed ? { slots: (input, caller) => api.invokeOptional('slots', input, caller) } : {}),
         // v1.x ACC: the hand-over links the accept page while it is bound (read at each call).
         ...(config.deploy?.accept ? { acceptLink: (key: string) => acceptPage?.link(key) ?? null } : {}),
         ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),

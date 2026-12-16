@@ -13,7 +13,7 @@ This page is the contract between asf-gui and the service. The design is
 |---|---|
 | `settingsPropose` action | Built (#206, WP7c) |
 | Emergency stop and its stop and resume PRs | Built (#208, WP7a) |
-| `operations` read action | Built (#213, WP7b). Doors: CLI and MCP, not the console |
+| `operations` read action | Built (#213, WP7b). Doors: CLI, MCP and, since the console door of 2026-12-16, the console ([console-door.md](console-door.md)) |
 | Explain rows with OFS origins | CLI only (#210, WP8b). No served action |
 | `factory install --frozen` required check | Not built yet (#210, owner question 4) |
 
@@ -27,7 +27,8 @@ This page is the contract between asf-gui and the service. The design is
 - **The console only proposes.** It never approves its own pull requests (owner question 4,
   default "no").
 - **Pause, kill and resume stay instant.** They are the existing actions with unchanged schemas.
-  On an OFS install the service also carries the stop into code by a pull request (see below).
+  On an OFS install the service also carries the stop into code by a pull request (see below). The
+  console holds them too, with the signed-in person's token ([console-door.md](console-door.md)).
 
 ## `settingsPropose`
 
@@ -160,7 +161,7 @@ and levels. On an OFS install:
 |---|---|
 | Kind | Optional action (`OPTIONAL_ACTIONS.operations`), read only |
 | Route | `POST /v1/operations`, input `{}` |
-| Doors | `cli` (`factory operations [--json]`) and `mcp` (tool `operations`). **Not the console** |
+| Doors | `cli` (`factory operations [--json]`), `mcp` (tool `operations`) and `console` (with its token alone) |
 | Level | The level `status` needs |
 | Served | Only while the applied tree is OFS. A legacy install answers as an unbound route |
 
@@ -179,8 +180,9 @@ A PR here is `{number, url, state: open|merged|closed}`. `status`, the digest an
 their schemas. On an OFS install, `factory status` adds lines from this answer: `restart      needed: <keys>`,
 `stop PR pending`, `emergency stop not in code` and the resume PR.
 
-For asf-gui: the console door does not hold `operations`. The console server can show it only by
-another route the owner decides on (owner question in the WP8c pull request).
+For asf-gui: the console door holds `operations` (owner decision 2026-12-16). The client method is
+`createConsoleApiClient(options).operations({}, userToken?)`. What else the console holds, and why,
+is in [console-door.md](console-door.md).
 
 ## Explain rows with OFS origins
 
