@@ -9,14 +9,21 @@
 //   too. Visibility is asked every time and an unreadable answer gives no notes.
 // - A plan never waits for its notes. Whatever fails here (the forge, git, the redactor, time) gives no
 //   notes and one warning, and the planning step goes on without them.
+//
+// An app may have linked apps (`apps.<app>.related`, on either side). Its planning step then also gets
+// their notes that stay true, and each one's `AGENTS.md` title and first sentence, after its own and in
+// the same room: its own come first, and a linked app's are the first to be summarised or left out.
+// They are read the same way as the app's own, and a linked app that cannot be read is skipped alone.
 import {
   contextRefusal,
   isRecentNotePath,
   type NoteLeftOutReason,
   type NotesOffReason,
   type NotesReadSchema,
+  type NotesRelated,
   parseRecentNotePath,
   type Repo,
+  relatedApps,
   TEXT_TTL_DAYS,
   type WorkItem,
 } from '@asf/api';
@@ -25,7 +32,15 @@ import type { ServiceContext } from '../context.js';
 import { appTrackerRefs } from '../items/app-trackers.js';
 import { appRootOf, contextReviewScopeOf, denyFor, outsideAppPaths } from '../mounts.js';
 import { NOTES_END, noteLine, recentLine } from './frame.js';
-import { cleanNote, NOTES_MAX, type NoteFile, RECENT_MAX, RECENT_MAX_FILES, readNotes } from './read.js';
+import {
+  cleanNote,
+  NOTES_MAX,
+  type NoteFile,
+  RECENT_MAX,
+  RECENT_MAX_FILES,
+  readAgentsFile,
+  readNotes,
+} from './read.js';
 
 export { neutraliseNoteFrames } from './frame.js';
 
@@ -35,6 +50,11 @@ export const RECENT_NOTE_DAYS = TEXT_TTL_DAYS;
 export const NOTES_DEADLINE_MS = 60_000;
 /** Commits whose notes are kept in memory, the one unused longest going first *(ours)*. */
 export const NOTES_CACHE_MAX = 16;
+/**
+ * How long the linked apps' notes may take, all together, at most *(ours)*: and never more than half
+ * the time left, so a slow linked app costs only its own notes and never the app's.
+ */
+export const LINKED_NOTES_DEADLINE_MS = 20_000;
 
 const DAY_MS = 86_400_000;
 
@@ -97,7 +117,8 @@ export async function notesOrWhyNot(
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new NotesFailed('time')), deadlineMs);
     });
-    return await Promise.race([pickNotes(ctx, item, redact), late]);
+    const until = Date.now() + deadlineMs;
+    return await Promise.race([pickNotes(ctx, item, redact, until), late]);
   } catch (e) {
     // Never the error's own text: git and the forge name paths and repositories in it.
     ctx.log.warn('intake.triage.notes-unavailable', {
@@ -114,6 +135,7 @@ async function pickNotes(
   ctx: Ctx,
   item: Pick<WorkItem, 'key' | 'app' | 'trackerId'>,
   redact: RedactText | null,
+  until: number,
 ): Promise<TriageNotes | NotesOff> {
   const config = ctx.factory.current();
   const app = config && Object.hasOwn(config.apps, item.app) ? config.apps[item.app] : undefined;
@@ -127,7 +149,7 @@ async function pickNotes(
     const { sha } = await ctx.forge.defaultBranch(repo);
     return { commit: sha, gitDir: (await ctx.forge.mirrorCommit(repo, sha)).gitDir };
   });
-  return part('read', async () => {
+  const own = await part('read', async () => {
     const root = appRootOf(config, item.app);
     const files = await cachedNotes(ctx, { repo, commit, gitDir, root });
     // From here on, nothing is cached: the deny list, the app roots and the day change on their own.
@@ -190,21 +212,176 @@ async function pickNotes(
     const picked = await redactedPick(pickWhole(whole), whole, redact, ctx.mask, skip);
     given.notes = picked.text;
     for (let n = 0; n < picked.noRoom; n++) skip('no-room');
-    const all = [...given.notes, ...given.recent];
-    const text = all.length === 0 ? '' : `${all.join('')}${NOTES_END}`;
-    return {
-      text,
-      given: {
-        commit,
-        given: picked.whole,
-        recent: given.recent.length,
-        ...(picked.summarised > 0 ? { summarised: picked.summarised } : {}),
-        characters: text.length,
-        ...(Object.keys(leftOut).length > 0 ? { leftOut } : {}),
-      },
+    return { picked, recent: given.recent, leftOut, root };
+  });
+  const linked = await linkedNotes(ctx, item, { repo, root: own.root }, redact, own.picked.used, until);
+  // All of the app's own first, its recent answers too; then the linked apps'.
+  const all = [...own.picked.text, ...own.recent, ...linked.text];
+  const text = all.length === 0 ? '' : `${all.join('')}${NOTES_END}`;
+  return {
+    text,
+    given: {
+      commit,
+      given: own.picked.whole,
+      recent: own.recent.length,
+      ...(own.picked.summarised > 0 ? { summarised: own.picked.summarised } : {}),
+      characters: text.length,
+      ...(Object.keys(own.leftOut).length > 0 ? { leftOut: own.leftOut } : {}),
+      ...(linked.related.length > 0 ? { related: linked.related } : {}),
+    },
+  };
+}
+
+// ---- linked apps ----
+
+/** A linked app's notes as read, before the room is shared out; or why it gives none. */
+type LinkedRead = { app: string; commit: string; notes: { path: string; text: string }[] } | NotesRelated;
+
+/**
+ * The notes of `item`'s linked apps, framed, in the room `used` leaves: app by app in name order, each
+ * after all of the app's own. Never throws: a linked app that fails gives nothing and one warning, and
+ * when the time is up they all give nothing and the app's own notes go on alone.
+ */
+async function linkedNotes(
+  ctx: Ctx,
+  item: Pick<WorkItem, 'key' | 'app' | 'trackerId'>,
+  own: { repo: Repo; root: string },
+  redact: RedactText | null,
+  used: number,
+  until: number,
+): Promise<{ text: string[]; related: NotesRelated[] }> {
+  const config = ctx.factory.current();
+  if (!config) return { text: [], related: [] };
+  const names = relatedApps(config.apps, item.app).filter((name) => {
+    const a = Object.hasOwn(config.apps, name) ? config.apps[name] : undefined;
+    // An app at the same root of the same repository has the same notes: they are given once.
+    return a !== undefined && !(sameRepo(a.repo, own.repo) && appRootOf(config, name) === own.root);
+  });
+  if (names.length === 0) return { text: [], related: [] };
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => {
+      const ms = Math.max(0, Math.min(LINKED_NOTES_DEADLINE_MS, (until - Date.now()) / 2));
+      timer = setTimeout(() => reject(new NotesFailed('time')), ms);
+    });
+    const work = async (): Promise<{ text: string[]; related: NotesRelated[] }> => {
+      const reads = await Promise.all(names.map((name) => readLinked(ctx, item, own.repo, name)));
+      const text: string[] = [];
+      const related: NotesRelated[] = [];
+      let room = used;
+      for (const r of reads) {
+        if (!('notes' in r)) {
+          related.push(r);
+          continue;
+        }
+        let picked: Picked;
+        try {
+          // Left out here is not counted: `leftOut` is the app's own notes.
+          picked = await redactedPick(pickWhole(r.notes, room), r.notes, redact, ctx.mask, () => {}, room);
+        } catch (e) {
+          linkedSkipped(ctx, item, r.app, e);
+          related.push({ app: r.app, off: 'unreadable' });
+          continue;
+        }
+        text.push(...picked.text);
+        related.push({
+          app: r.app,
+          commit: r.commit,
+          given: picked.whole,
+          ...(picked.summarised > 0 ? { summarised: picked.summarised } : {}),
+          characters: picked.used - room,
+        });
+        room = picked.used;
+      }
+      return { text, related };
     };
+    return await Promise.race([work(), late]);
+  } catch (e) {
+    linkedSkipped(ctx, item, null, e);
+    return { text: [], related: names.map((app) => ({ app, off: 'unreadable' as const })) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** One linked app's notes that stay true, its `AGENTS.md` lines first, each path labelled with the app. */
+async function readLinked(
+  ctx: Ctx,
+  item: Pick<WorkItem, 'key' | 'app' | 'trackerId'>,
+  ownRepo: Repo,
+  name: string,
+): Promise<LinkedRead> {
+  try {
+    const config = ctx.factory.current();
+    const app = config && Object.hasOwn(config.apps, name) ? config.apps[name] : undefined;
+    if (!config || !app) throw new NotesFailed('read');
+    const repo: Repo = app.repo;
+    if (!(await part('visibility', () => mayGiveLinked(ctx, item, ownRepo, repo)))) {
+      ctx.log.info('intake.triage.notes-linked-withheld', { key: item.key, app: name });
+      return { app: name, off: 'withheld' };
+    }
+    const { commit, gitDir } = await part('commit', async () => {
+      const { sha } = await ctx.forge.defaultBranch(repo);
+      return { commit: sha, gitDir: (await ctx.forge.mirrorCommit(repo, sha)).gitDir };
+    });
+    return await part('read', async () => {
+      const root = appRootOf(config, name);
+      const files = await cachedNotes(ctx, { repo, commit, gitDir, root });
+      const agents = await cachedAgents(ctx, { repo, commit, gitDir, root });
+      const deny = denyFor(config, repo);
+      const scope = contextReviewScopeOf(config, repo);
+      const notOurs = new Set(
+        outsideAppPaths(
+          config,
+          repo,
+          [name],
+          files.map((f) => f.path),
+        ),
+      );
+      const today = dayOf(ctx.clock.now());
+      const notes: { path: string; text: string }[] = [];
+      // Data context stays with the app that owns the data and its own runs (docs/context, "Data context").
+      const data = `${root === '' ? '' : `${root}/`}context/data/`;
+      for (const f of [...(agents === null ? [] : [agents]), ...files]) {
+        if (f.recent || notOurs.has(f.path) || f.path.startsWith(data)) continue;
+        if (refusalOf(f, { deny, scope, root, today, oldest: today }) !== null) continue;
+        if ('leftOut' in f.content || f.content.text === '') continue;
+        const content = f === agents ? agentsLinesOf(f.content) : f.content;
+        if (content === null) continue;
+        notes.push({ path: linkedPath(name, content.path), text: content.text });
+      }
+      return { app: name, commit, notes };
+    });
+  } catch (e) {
+    linkedSkipped(ctx, item, name, e);
+    return { app: name, off: 'unreadable' };
+  }
+}
+
+/** The path in a linked app's frame line: the app's name before it, so two apps' notes never read as one. */
+export const linkedPath = (app: string, path: string): string => `[linked app ${app}] ${path}`;
+
+/** An `AGENTS.md` as its title and first sentence, or null when it has neither. */
+function agentsLinesOf(c: { path: string; text: string }): { path: string; text: string } | null {
+  const body = titleAndSentenceOf(c);
+  if (body.length === 0) return null;
+  const clean = cleanNote(c.path, body.join('\n'));
+  return 'leftOut' in clean ? null : clean;
+}
+
+/** Why a linked app gave nothing, as a warning: which part, never the error's own text. */
+function linkedSkipped(ctx: Ctx, item: Pick<WorkItem, 'key'>, app: string | null, e: unknown): void {
+  ctx.log.warn('intake.triage.notes-linked-skipped', {
+    key: item.key,
+    ...(app === null ? {} : { app }),
+    why: e instanceof NotesFailed ? e.why : 'read',
   });
 }
+
+const sameRepo = (a: Repo, b: Repo): boolean =>
+  a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase();
+
+// ---- end linked apps ----
 
 /** A summary's title and first sentence, at most *(ours)*: a summary is a pointer, not the note. */
 const SUMMARY_TITLE_MAX = 120;
@@ -226,12 +403,15 @@ export interface Picked {
   whole: number;
   summarised: number;
   noRoom: number;
+  /** The room used once these are in: `from` and their characters. */
+  used: number;
 }
 
-export function pickWhole(notes: readonly { path: string; text: string }[]): Picked {
+/** `from`: the room already used by notes before these (a linked app's come after the app's own). */
+export function pickWhole(notes: readonly { path: string; text: string }[], from = 0): Picked {
   const as: Picked['as'] = [];
   const text: string[] = [];
-  let used = 0;
+  let used = from;
   for (const c of notes) {
     const full = frameOf(false, c);
     const short = summaryOf(c);
@@ -244,7 +424,7 @@ export function pickWhole(notes: readonly { path: string; text: string }[]): Pic
     text.push(framed);
     used += framed.length;
   }
-  return { text, as, ...countsOf(as) };
+  return { text, as, ...countsOf(as), used };
 }
 
 function countsOf(as: Picked['as']): Pick<Picked, 'whole' | 'summarised' | 'noRoom'> {
@@ -263,11 +443,12 @@ async function redactedPick(
   redact: RedactText | null,
   mask: Ctx['mask'],
   skip: (why: NoteLeftOutReason) => void,
+  from = 0,
 ): Promise<Picked> {
   if (redact === null) return plan;
   const as: Picked['as'] = [];
   const text: string[] = [];
-  let used = 0;
+  let used = from;
   const fits = (framed: string): boolean => used + framed.length <= NOTES_MAX;
   for (const note of notes) {
     let framed: string | null = null;
@@ -307,7 +488,7 @@ async function redactedPick(
     text.push(framed);
     used += framed.length;
   }
-  return { text, as, ...countsOf(as) };
+  return { text, as, ...countsOf(as), used };
 }
 
 /** One note as its frame line, `SUMMARY_LINE`, its title and its first sentence: from its masked, checked text. */
@@ -318,6 +499,11 @@ function summaryOf(c: { path: string; text: string }): string {
 
 /** `SUMMARY_LINE`, the note's title and its first sentence, one to a line. */
 function summaryTextOf(c: { path: string; text: string }): string {
+  return [SUMMARY_LINE, ...titleAndSentenceOf(c)].join('\n');
+}
+
+/** The note's title and its first sentence, those it has. */
+function titleAndSentenceOf(c: { path: string; text: string }): string[] {
   const lines = c.text
     .replace(/\r\n?/gu, '\n')
     .replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/u, '')
@@ -346,8 +532,7 @@ function summaryTextOf(c: { path: string; text: string }): string {
   }
   const paragraph = prose.join(' ');
   const sentence = firstSentence(paragraph);
-  const body = [cap(title, SUMMARY_TITLE_MAX), cap(sentence, SUMMARY_SENTENCE_MAX)].filter((t) => t !== '');
-  return [SUMMARY_LINE, ...body].join('\n');
+  return [cap(title, SUMMARY_TITLE_MAX), cap(sentence, SUMMARY_SENTENCE_MAX)].filter((t) => t !== '');
 }
 
 /** Up to the first `.`, `!` or `?` before a space or the end; not the dots of "e.g." or "i.e.". */
@@ -420,12 +605,7 @@ async function redacted(
  * installation too, and only its repository read is conditional.
  */
 async function mayGive(ctx: Ctx, item: Pick<WorkItem, 'key' | 'trackerId'>, app: Repo): Promise<boolean> {
-  const isPrivate = async (r: Repo): Promise<boolean> => {
-    const answer: unknown = (await ctx.forge.installation(r)).private;
-    if (typeof answer !== 'boolean') throw new NotesFailed('visibility');
-    return answer;
-  };
-  if (!(await isPrivate(app))) return true;
+  if (!(await isPrivate(ctx, app))) return true;
   if (item.trackerId === undefined || item.trackerId === null) return true;
   // Not `trackerKeyOf`, which answers the item's own key when the store fails: here that is a guess.
   const key = (await ctx.store.itemRef(item.key))?.trackerKey ?? item.key;
@@ -434,32 +614,65 @@ async function mayGive(ctx: Ctx, item: Pick<WorkItem, 'key' | 'trackerId'>, app:
   const own = appTrackerRefs(ctx.factory.current(), ctx.tracker.keyPrefix, base).find((r) => r.keyPrefix === prefix);
   const issues = own?.repo ?? (prefix === ctx.tracker.keyPrefix ? base : undefined);
   if (issues === undefined) throw new NotesFailed('visibility');
-  return isPrivate(issues);
+  return isPrivate(ctx, issues);
+}
+
+/**
+ * The same for a linked app's notes. They may also reach the app's own repository (its plan, its pull
+ * request), so a private linked app gives them only when that repository is private too.
+ */
+async function mayGiveLinked(
+  ctx: Ctx,
+  item: Pick<WorkItem, 'key' | 'trackerId'>,
+  own: Repo,
+  linked: Repo,
+): Promise<boolean> {
+  if (!(await isPrivate(ctx, linked))) return true;
+  if (!(await isPrivate(ctx, own))) return false;
+  return mayGive(ctx, item, linked);
+}
+
+/** Whether `r` is private, as the forge says it plainly; anything else throws. */
+async function isPrivate(ctx: Ctx, r: Repo): Promise<boolean> {
+  const answer: unknown = (await ctx.forge.installation(r)).private;
+  if (typeof answer !== 'boolean') throw new NotesFailed('visibility');
+  return answer;
 }
 
 // ---- the cache: one commit's notes never change; what may be handed over does ----
 
-const caches = new WeakMap<object, Map<string, NoteFile[]>>();
+const caches = new WeakMap<object, Map<string, NoteFile[] | NoteFile | null>>();
 
-async function cachedNotes(
+type At = { repo: Repo; commit: string; gitDir: string; root: string };
+
+async function cached<T extends NoteFile[] | NoteFile | null>(
   ctx: Ctx,
-  i: { repo: Repo; commit: string; gitDir: string; root: string },
-): Promise<NoteFile[]> {
+  what: 'notes' | 'agents',
+  i: At,
+  read: () => Promise<T>,
+): Promise<T> {
   let cache = caches.get(ctx.store);
   if (cache === undefined) {
     cache = new Map();
     caches.set(ctx.store, cache);
   }
-  const key = `${i.repo.owner}/${i.repo.name}`.toLowerCase().concat('\n', i.commit, '\n', i.root);
-  const hit = cache.get(key);
+  const key = `${i.repo.owner}/${i.repo.name}`.toLowerCase().concat('\n', i.commit, '\n', i.root, '\n', what);
   // A failed read throws and is not kept, so the next planning step asks again.
-  const files =
-    hit ?? (await readNotes({ ...i, mask: ctx.mask, isRecent: (path) => isRecentNotePath(path, [i.root]) }));
+  const value = cache.has(key) ? (cache.get(key) as T) : await read();
   cache.delete(key);
-  cache.set(key, files);
+  cache.set(key, value);
   for (const old of cache.keys()) {
     if (cache.size <= NOTES_CACHE_MAX) break;
     cache.delete(old);
   }
-  return files;
+  return value;
 }
+
+const cachedNotes = (ctx: Ctx, i: At): Promise<NoteFile[]> =>
+  cached(ctx, 'notes', i, () =>
+    readNotes({ ...i, mask: ctx.mask, isRecent: (path) => isRecentNotePath(path, [i.root]) }),
+  );
+
+/** A linked app's `AGENTS.md`, kept as its notes are. */
+const cachedAgents = (ctx: Ctx, i: At): Promise<NoteFile | null> =>
+  cached(ctx, 'agents', i, () => readAgentsFile({ ...i, mask: ctx.mask }));

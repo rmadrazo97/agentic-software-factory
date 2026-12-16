@@ -77,6 +77,17 @@ v1 is a **file convention, not a pack**: no client has named the need (I-033 sta
 - Drafted from migrations and models, or a schema-only export a person commits. Runs never connect to a client database (identity 5).
 - **Deferred until a client names it:** the `data-context` pack (a drafting skill, pinned like any pack) and NVIDIA Auto Ontology, whose ingestion endpoints have no authentication [S-246].
 
+## Linked apps in planning
+Apps that list each other as `related` (factory-as-code; one side is enough) share context for planning. When the factory gives an app's notes to its planning step (triage), it also gives each linked app's long-lived context:
+
+- **What.** The title and first sentence of the linked app's `AGENTS.md`, and its notes that stay true under `context/`. Never its `context/recent/` answers and never its `context/data/` files: those stay with the app's own runs.
+- **Labelled.** Each frame line names the app: `----- NOTE [linked app <app>] <path> -----`.
+- **Same room.** One budget of 8,000 characters for all of it. The item's own notes go first and are picked as before; the linked apps' come after, in name order, and are the first to be summarised (title and first sentence) or left out.
+- **Same access.** A linked app is read as the factory reads it for its own runs: the head of its protected branch, its own app root and its own `dataBoundaries.deny`. A private linked app gives nothing when the app's own repository or the item's issue is public. A linked app that cannot be read in time is skipped alone, with a warning that says which part failed; the app's own notes still go.
+- **Recorded.** The `notes.given` row lists each linked app with its commit and counts, or why it gave none (`related`). `factory status` says, for example, `notes: 1 given (0 recent) + 2 from linked apps`.
+
+Build, fix and verify steps get no notes, linked or not.
+
 ## If we leave
 Everything is Markdown in the client's repos, read natively by any coding agent. `ask` and the review lane stop with the service; the staleness script is plain git, in the core pack, and runs by hand or in the client's CI.
 

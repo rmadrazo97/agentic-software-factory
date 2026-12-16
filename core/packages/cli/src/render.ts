@@ -18,6 +18,7 @@ import {
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
   NotesGivenSchema,
+  type NotesRelated,
   noChangeLine,
   notesPutBackLine,
   type OpenItemRow,
@@ -416,14 +417,32 @@ export function notesLine(events: readonly RunLogEntryWire[], knew: ItemStatus['
   const out = Object.entries(d.leftOut ?? {}).map(([why, n]) => `${n} ${why}`);
   const left = out.length > 0 ? ` (left out: ${out.join(', ')})` : '';
   const summarised = d.summarised ?? 0;
+  const linked = linkedNotesWords(d.related);
   if (d.given + d.recent + summarised === 0) {
+    if (linked !== '') return `notes: none of this app's${linked} at ${d.commit.slice(0, 12)}${left}`;
     return out.length > 0 ? `notes: none given at ${d.commit.slice(0, 12)}${left}` : 'notes: none in this app yet';
   }
   const parts = [
     `${d.given + d.recent} given (${d.recent} recent)`,
     ...(summarised > 0 ? [`${summarised} summarised`] : []),
   ];
-  return `notes: ${parts.join(', ')} at ${d.commit.slice(0, 12)}${left}`;
+  return `notes: ${parts.join(', ')}${linked} at ${d.commit.slice(0, 12)}${left}`;
+}
+
+/**
+ * ` + 2 from linked apps`: the notes the linked apps gave, whole or summarised (an `AGENTS.md` is one);
+ * empty when none gave any. Those that gave none for a reason are named after it.
+ */
+function linkedNotesWords(related: readonly NotesRelated[] | undefined): string {
+  if (related === undefined) return '';
+  let n = 0;
+  const off: string[] = [];
+  for (const r of related) {
+    if ('off' in r) off.push(`${r.app} ${r.off}`);
+    else n += r.given + (r.summarised ?? 0);
+  }
+  const given = n > 0 ? ` + ${n} from linked apps` : '';
+  return off.length > 0 ? `${given} (linked: ${off.join(', ')})` : given;
 }
 
 /** What became of the answers the owner asked to remember, in one line. */

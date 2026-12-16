@@ -55,6 +55,32 @@ describe('status of one item: the notes', () => {
       { commit: COMMIT, given: 0, recent: 0, characters: 0, leftOut: { denied: 2 } },
       'notes: none given at aaaaaaaaaaaa (left out: 2 denied)',
     ],
+    [
+      {
+        commit: COMMIT,
+        given: 1,
+        recent: 0,
+        characters: 900,
+        related: [
+          { app: 'api', commit: COMMIT, given: 1, summarised: 1, characters: 500 },
+          { app: 'site', commit: COMMIT, given: 0, characters: 0 },
+        ],
+      },
+      'notes: 1 given (0 recent) + 2 from linked apps at aaaaaaaaaaaa',
+    ],
+    [
+      {
+        commit: COMMIT,
+        given: 0,
+        recent: 0,
+        characters: 300,
+        related: [
+          { app: 'api', commit: COMMIT, given: 2, characters: 300 },
+          { app: 'site', off: 'withheld' },
+        ],
+      },
+      "notes: none of this app's + 2 from linked apps (linked: site withheld) at aaaaaaaaaaaa",
+    ],
     [{ off: 'withheld' }, 'notes: withheld (public issue repo)'],
     [{ off: 'no-place' }, 'notes: off (the pinned pack has no place for them)'],
     [{ off: 'unreadable' }, 'notes: unreadable'],
