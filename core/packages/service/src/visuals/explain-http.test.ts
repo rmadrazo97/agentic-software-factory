@@ -20,6 +20,7 @@ import { createHttpApi, type HttpApi } from '../http.js';
 import { explainViewer, renderExplainPage, withoutCode } from './explain.js';
 
 const TOKEN = 'T'.repeat(48);
+const CONSOLE_TOKEN = 'C'.repeat(48);
 const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
 const NASTY = '</script><img src=x onerror="window.pwned=1">';
 
@@ -156,6 +157,7 @@ describe('GET /v1/items/<key>/explain[.json]: code excerpts at Build or above on
     asked.length = 0;
     api = createHttpApi({
       apiToken: TOKEN,
+      consoleApiToken: CONSOLE_TOKEN,
       owner: { login: 'octo', id: 4242 },
       log: quiet,
       explain: async () => VIEW,
@@ -213,6 +215,23 @@ describe('GET /v1/items/<key>/explain[.json]: code excerpts at Build or above on
     const res = await get(`${url}/v1/items/ASF-3/explain.json`, as('ghu_stranger'));
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(await res.text()).not.toContain('Pay now');
+  });
+
+  it('the console door (2026-12-16) reads it at the signed-in person’s level; its token alone reads as the owner', async () => {
+    const url = await servePeople();
+    const con = (token?: string) => ({
+      authorization: `Bearer ${CONSOLE_TOKEN}`,
+      ...(token ? { [USER_TOKEN_HEADER]: token } : {}),
+    });
+    const propose = await get(`${url}/v1/items/ASF-3/explain.json`, con('ghu_propose'));
+    expect(propose.status).toBe(200);
+    expect(await propose.json()).toEqual(withoutCode(VIEW));
+    expect(await (await get(`${url}/v1/items/ASF-3/explain`, con('ghu_build'))).text()).toBe(renderExplainPage(VIEW));
+    expect(await (await get(`${url}/v1/items/ASF-3/explain.json`, con())).json()).toEqual(VIEW);
+    // Any other `GET` stays off the console door.
+    const health = await get(`${url}/healthz`, con());
+    expect(health.status).toBe(403);
+    expect(((await health.json()) as { error: { rule: string } }).error.rule).toBe('door');
   });
 });
 

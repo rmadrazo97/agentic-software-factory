@@ -97,6 +97,8 @@ export interface CallDeps {
   /** plan-ofs WP7b: `McpDoorOptions.operations`; absent or null: no `operations` tool. */
   operations?: McpDoorOptions['operations'] | null;
   operationsOn?: McpDoorOptions['operationsOn'];
+  /** Decision 93: `McpDoorOptions.slots`; absent or null: no `slots` tool. */
+  slots?: McpDoorOptions['slots'] | null;
 }
 
 /**
@@ -251,6 +253,15 @@ export async function callTool(
     if (!parsed.success) return invalidInput();
     const caller = invokeCaller(principal, endpoint);
     return guarded(() => operations(parsed.data, caller));
+  }
+  if (tool.kind === 'slots') {
+    // Decision 93: an owner session on `/mcp`, with the service's `slots` wired (more than one slot).
+    const slots = deps.slots;
+    if (principal.kind !== 'owner' || endpoint !== 'mcp' || !slots) return refused('malformed');
+    const parsed = OPTIONAL_ACTIONS.slots.input.safeParse(args ?? {});
+    if (!parsed.success) return invalidInput();
+    const caller = invokeCaller(principal, endpoint);
+    return guarded(() => slots(parsed.data, caller));
   }
   if (tool.kind === 'raise') {
     // Only a run token on `/mcp` with a sink wired; anything else never reaches the sink.

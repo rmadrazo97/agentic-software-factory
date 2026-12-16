@@ -293,7 +293,7 @@ export async function recordExplain(
 export async function itemExplain(
   ctx: Pick<ServiceContext, 'visuals' | 'store' | 'factory' | 'log'>,
   key: string,
-  door: 'cli' | 'slack' | 'mcp',
+  door: 'cli' | 'slack' | 'mcp' | 'console',
 ): Promise<ExplainView> {
   const view = await storedItemVisuals(ctx, key, door);
   const v = view.visuals.find((x) => x.name === EXPLAIN_VISUAL_NAME && x.kind === 'explain');

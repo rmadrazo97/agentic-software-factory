@@ -47,8 +47,24 @@ describe('GH-115 part 2: the console door kind', () => {
     expect(accepted.safeParse({ ...row, signedInAt: 'yesterday' }).success).toBe(false);
   });
 
-  it('the console holds status, needsYou and accept (GH-115 part 3: adjust, cancel, answer); a nonce lives 10 minutes', () => {
-    expect([...CONSOLE_ACTIONS]).toEqual(['status', 'needsYou', 'accept', 'adjust', 'cancel', 'answer']);
+  it('the console holds status, needsYou and accept (GH-115 part 3: adjust, cancel, answer; 2026-12-16: reads, run control, onboard); a nonce lives 10 minutes', () => {
+    expect([...CONSOLE_ACTIONS]).toEqual([
+      'status',
+      'needsYou',
+      'accept',
+      'adjust',
+      'cancel',
+      'answer',
+      'config',
+      'digest',
+      'request',
+      'retry',
+      'close',
+      'pause',
+      'resume',
+      'kill',
+      'onboard',
+    ]);
     expect(DECISION_NONCE_TTL_MS).toBe(10 * 60 * 1000);
     expect(DecisionNonceSchema.safeParse('A'.repeat(43)).success).toBe(true);
     expect(DecisionNonceSchema.safeParse('A'.repeat(42)).success).toBe(false);
