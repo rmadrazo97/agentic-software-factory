@@ -247,7 +247,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "config": {
       "input": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
-      "output": "f0ff624041ddb3a889adbce9582e6eb9309d2a0bbd37715327ba9bcff4e4928c",
+      "output": "64efe7298095f19dd9f4880d5f8c209a1b6fa94dd84e18924704eb7b8df7b904",
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
@@ -266,7 +266,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
       "output": "54ba9a42c728a4dcdf2ab645f21b0a665ba9302fe0a7ce8a1a0bcacc7cadcfbb",
     },
     "onboard": {
-      "input": "44b9a2787af96364fcec01c78a1329afbc71e32cb7013a7b08a84187798ab29e",
+      "input": "f4a63bc490472c0e76cb6d6b5fecbf5c85011b28a36981bb392552c328ca1d07",
       "output": "73caa6138cb8bf66b3adabb3f12f5c997f6dbf8a24a604f10f05da8f1a72373f",
     },
     "pause": {
@@ -291,7 +291,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "366e887582f3f01433772eb43d8c5f82667f58963eec5e2f8c129cf7a96fdd78",
+      "output": "6764641e255ecd13b49a4a73f86b4a4b3b3e48f061833eeadd3084cf96bcde74",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
@@ -307,7 +307,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     "get_step_input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
     "kill": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
     "needs_you": "452564cb8eaec35e5ca78a946f13da61558e48ffe9ae1e67201b3e4d7a962c20",
-    "onboard": "44b9a2787af96364fcec01c78a1329afbc71e32cb7013a7b08a84187798ab29e",
+    "onboard": "f4a63bc490472c0e76cb6d6b5fecbf5c85011b28a36981bb392552c328ca1d07",
     "pause": "32062bdb9024160d3b9816f12ba2f337808ee107449f8bf08d55b0026944f51e",
     "raise": "9c6edee6334d052faad62c658080ec79e0261d87e4b3c4573fea460365ebbe11",
     "replay": "7a75b03a180f5eb6b259327f4ae8bf50f6dbbe958fb94e0f18ffeae57d639ccc",
