@@ -708,19 +708,39 @@ describe('the app’s notes for a planning step', () => {
       ]);
     });
 
-    it('a slow linked app costs only its own notes', async () => {
+    it('a slow linked app costs only its own notes, never another linked app’s or the app’s', async () => {
+      const SHOP: Repo = { owner: 'o', name: 'shop' };
       w = await world({ 'context/product.md': 'Prices in euros.' });
       const l = linked();
       await l.add();
-      w.set({ apps: l.apps });
+      await forge.addRepo(SHOP, { 'context/product.md': 'Shop hours.' });
+      w.set({ apps: { ...l.apps, web: { repo: APP, related: ['api', 'shop'] }, shop: { repo: SHOP } } });
       const real = forge.defaultBranch.bind(forge);
       vi.spyOn(forge, 'defaultBranch').mockImplementation((r) =>
         r.name === 'api' ? new Promise(() => undefined) : real(r),
       );
-      const r = await notesForTriage(w.ctx, ITEM, null, 400);
-      expect(r?.text).toBe(`----- NOTE context/product.md -----\nPrices in euros.\n${END}`);
-      expect(r?.given.related).toEqual([{ app: 'api', off: 'unreadable' }]);
-      expect(JSON.parse(w.warnings[0] as string)).toMatchObject({ why: 'time' });
+      const r = await notesForTriage(w.ctx, ITEM, null, 6_000);
+      expect(r?.text).toBe(
+        '----- NOTE context/product.md -----\nPrices in euros.\n' +
+          `----- NOTE [linked app shop] context/product.md -----\nShop hours.\n${END}`,
+      );
+      expect(r?.given.related).toMatchObject([
+        { app: 'api', off: 'unreadable' },
+        { app: 'shop', given: 1 },
+      ]);
+      expect(w.warnings.map((l) => JSON.parse(l))).toEqual([
+        { event: 'intake.triage.notes-linked-skipped', key: 'GH-7', app: 'api', why: 'time' },
+      ]);
+    });
+
+    it('asks the forge once per repository for one step, its linked apps’ too', async () => {
+      w = await world({ 'context/product.md': 'Prices in euros.' });
+      const l = linked();
+      await l.add();
+      w.set({ apps: l.apps });
+      const asked = vi.spyOn(forge, 'installation');
+      expect((await notes())?.given.related).toMatchObject([{ app: 'api', given: 2 }]);
+      expect(asked.mock.calls.map(([r]) => r.name).sort()).toEqual(['api', 'app', 'issues']);
     });
 
     it('a private linked app gives nothing where its notes could become public', async () => {

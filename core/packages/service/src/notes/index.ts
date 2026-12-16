@@ -141,7 +141,9 @@ async function pickNotes(
   const app = config && Object.hasOwn(config.apps, item.app) ? config.apps[item.app] : undefined;
   if (!config || !app) return { off: 'unreadable' };
   const repo: Repo = app.repo;
-  if (!(await part('visibility', () => mayGive(ctx, item, repo)))) {
+  // Each repository's visibility is asked once for this step, its linked apps' too.
+  const known: Known = new Map();
+  if (!(await part('visibility', () => mayGive(ctx, item, repo, known)))) {
     ctx.log.info('intake.triage.notes-withheld', { key: item.key });
     return { off: 'withheld' };
   }
@@ -214,7 +216,7 @@ async function pickNotes(
     for (let n = 0; n < picked.noRoom; n++) skip('no-room');
     return { picked, recent: given.recent, leftOut, root };
   });
-  const linked = await linkedNotes(ctx, item, { repo, root: own.root }, redact, own.picked.used, until);
+  const linked = await linkedNotes(ctx, item, { repo, root: own.root }, redact, own.picked.used, until, known);
   // All of the app's own first, its recent answers too; then the linked apps'.
   const all = [...own.picked.text, ...own.recent, ...linked.text];
   const text = all.length === 0 ? '' : `${all.join('')}${NOTES_END}`;
@@ -239,8 +241,8 @@ type LinkedRead = { app: string; commit: string; notes: { path: string; text: st
 
 /**
  * The notes of `item`'s linked apps, framed, in the room `used` leaves: app by app in name order, each
- * after all of the app's own. Never throws: a linked app that fails gives nothing and one warning, and
- * when the time is up they all give nothing and the app's own notes go on alone.
+ * after all of the app's own. Never throws: a linked app that fails, or is not done by the deadline,
+ * gives nothing and one warning, and the others and the app's own notes go on without it.
  */
 async function linkedNotes(
   ctx: Ctx,
@@ -249,56 +251,76 @@ async function linkedNotes(
   redact: RedactText | null,
   used: number,
   until: number,
+  known: Known,
 ): Promise<{ text: string[]; related: NotesRelated[] }> {
-  const config = ctx.factory.current();
-  if (!config) return { text: [], related: [] };
-  const names = relatedApps(config.apps, item.app).filter((name) => {
-    const a = Object.hasOwn(config.apps, name) ? config.apps[name] : undefined;
-    // An app at the same root of the same repository has the same notes: they are given once.
-    return a !== undefined && !(sameRepo(a.repo, own.repo) && appRootOf(config, name) === own.root);
-  });
-  if (names.length === 0) return { text: [], related: [] };
-  let timer: NodeJS.Timeout | undefined;
+  const text: string[] = [];
+  const related: NotesRelated[] = [];
+  let names: string[];
   try {
-    const late = new Promise<never>((_, reject) => {
-      const ms = Math.max(0, Math.min(LINKED_NOTES_DEADLINE_MS, (until - Date.now()) / 2));
-      timer = setTimeout(() => reject(new NotesFailed('time')), ms);
-    });
-    const work = async (): Promise<{ text: string[]; related: NotesRelated[] }> => {
-      const reads = await Promise.all(names.map((name) => readLinked(ctx, item, own.repo, name)));
-      const text: string[] = [];
-      const related: NotesRelated[] = [];
-      let room = used;
-      for (const r of reads) {
-        if (!('notes' in r)) {
-          related.push(r);
-          continue;
-        }
-        let picked: Picked;
-        try {
-          // Left out here is not counted: `leftOut` is the app's own notes.
-          picked = await redactedPick(pickWhole(r.notes, room), r.notes, redact, ctx.mask, () => {}, room);
-        } catch (e) {
-          linkedSkipped(ctx, item, r.app, e);
-          related.push({ app: r.app, off: 'unreadable' });
-          continue;
-        }
-        text.push(...picked.text);
-        related.push({
-          app: r.app,
-          commit: r.commit,
-          given: picked.whole,
-          ...(picked.summarised > 0 ? { summarised: picked.summarised } : {}),
-          characters: picked.used - room,
+    const config = ctx.factory.current();
+    names = !config
+      ? []
+      : relatedApps(config.apps, item.app).filter((name) => {
+          const a = Object.hasOwn(config.apps, name) ? config.apps[name] : undefined;
+          // An app at the same root of the same repository has the same notes: they are given once.
+          return a !== undefined && !(sameRepo(a.repo, own.repo) && appRootOf(config, name) === own.root);
         });
-        room = picked.used;
-      }
-      return { text, related };
-    };
-    return await Promise.race([work(), late]);
   } catch (e) {
     linkedSkipped(ctx, item, null, e);
-    return { text: [], related: names.map((app) => ({ app, off: 'unreadable' as const })) };
+    return { text, related };
+  }
+  if (names.length === 0) return { text, related };
+  const stop = Date.now() + Math.max(0, Math.min(LINKED_NOTES_DEADLINE_MS, (until - Date.now()) / 2));
+  const reads = await Promise.all(
+    names.map(async (name): Promise<LinkedRead> => {
+      try {
+        return await inTime(readLinked(ctx, item, own.repo, name, known), stop);
+      } catch (e) {
+        linkedSkipped(ctx, item, name, e);
+        return { app: name, off: 'unreadable' };
+      }
+    }),
+  );
+  let room = used;
+  for (const r of reads) {
+    if (!('notes' in r)) {
+      related.push(r);
+      continue;
+    }
+    let picked: Picked;
+    try {
+      // Left out here is not counted: `leftOut` is the app's own notes.
+      const plan = pickWhole(r.notes, room);
+      picked = await inTime(
+        redactedPick(plan, r.notes, redact, ctx.mask, () => {}, room),
+        stop,
+      );
+    } catch (e) {
+      linkedSkipped(ctx, item, r.app, e);
+      related.push({ app: r.app, off: 'unreadable' });
+      continue;
+    }
+    text.push(...picked.text);
+    related.push({
+      app: r.app,
+      commit: r.commit,
+      given: picked.whole,
+      ...(picked.summarised > 0 ? { summarised: picked.summarised } : {}),
+      characters: picked.used - room,
+    });
+    room = picked.used;
+  }
+  return { text, related };
+}
+
+/** `work`, or `NotesFailed('time')` once `stop` (a `Date.now()`) has passed. */
+async function inTime<T>(work: Promise<T>, stop: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new NotesFailed('time')), Math.max(0, stop - Date.now()));
+  });
+  try {
+    return await Promise.race([work, late]);
   } finally {
     clearTimeout(timer);
   }
@@ -310,52 +332,48 @@ async function readLinked(
   item: Pick<WorkItem, 'key' | 'app' | 'trackerId'>,
   ownRepo: Repo,
   name: string,
+  known: Known,
 ): Promise<LinkedRead> {
-  try {
-    const config = ctx.factory.current();
-    const app = config && Object.hasOwn(config.apps, name) ? config.apps[name] : undefined;
-    if (!config || !app) throw new NotesFailed('read');
-    const repo: Repo = app.repo;
-    if (!(await part('visibility', () => mayGiveLinked(ctx, item, ownRepo, repo)))) {
-      ctx.log.info('intake.triage.notes-linked-withheld', { key: item.key, app: name });
-      return { app: name, off: 'withheld' };
-    }
-    const { commit, gitDir } = await part('commit', async () => {
-      const { sha } = await ctx.forge.defaultBranch(repo);
-      return { commit: sha, gitDir: (await ctx.forge.mirrorCommit(repo, sha)).gitDir };
-    });
-    return await part('read', async () => {
-      const root = appRootOf(config, name);
-      const files = await cachedNotes(ctx, { repo, commit, gitDir, root });
-      const agents = await cachedAgents(ctx, { repo, commit, gitDir, root });
-      const deny = denyFor(config, repo);
-      const scope = contextReviewScopeOf(config, repo);
-      const notOurs = new Set(
-        outsideAppPaths(
-          config,
-          repo,
-          [name],
-          files.map((f) => f.path),
-        ),
-      );
-      const today = dayOf(ctx.clock.now());
-      const notes: { path: string; text: string }[] = [];
-      // Data context stays with the app that owns the data and its own runs (docs/context, "Data context").
-      const data = `${root === '' ? '' : `${root}/`}context/data/`;
-      for (const f of [...(agents === null ? [] : [agents]), ...files]) {
-        if (f.recent || notOurs.has(f.path) || f.path.startsWith(data)) continue;
-        if (refusalOf(f, { deny, scope, root, today, oldest: today }) !== null) continue;
-        if ('leftOut' in f.content || f.content.text === '') continue;
-        const content = f === agents ? agentsLinesOf(f.content) : f.content;
-        if (content === null) continue;
-        notes.push({ path: linkedPath(name, content.path), text: content.text });
-      }
-      return { app: name, commit, notes };
-    });
-  } catch (e) {
-    linkedSkipped(ctx, item, name, e);
-    return { app: name, off: 'unreadable' };
+  const config = ctx.factory.current();
+  const app = config && Object.hasOwn(config.apps, name) ? config.apps[name] : undefined;
+  if (!config || !app) throw new NotesFailed('read');
+  const repo: Repo = app.repo;
+  if (!(await part('visibility', () => mayGiveLinked(ctx, item, ownRepo, repo, known)))) {
+    ctx.log.info('intake.triage.notes-linked-withheld', { key: item.key, app: name });
+    return { app: name, off: 'withheld' };
   }
+  const { commit, gitDir } = await part('commit', async () => {
+    const { sha } = await ctx.forge.defaultBranch(repo);
+    return { commit: sha, gitDir: (await ctx.forge.mirrorCommit(repo, sha)).gitDir };
+  });
+  return await part('read', async () => {
+    const root = appRootOf(config, name);
+    const files = await cachedNotes(ctx, { repo, commit, gitDir, root });
+    const agents = await cachedAgents(ctx, { repo, commit, gitDir, root });
+    const deny = denyFor(config, repo);
+    const scope = contextReviewScopeOf(config, repo);
+    const notOurs = new Set(
+      outsideAppPaths(
+        config,
+        repo,
+        [name],
+        files.map((f) => f.path),
+      ),
+    );
+    const today = dayOf(ctx.clock.now());
+    const notes: { path: string; text: string }[] = [];
+    // Data context stays with the app that owns the data and its own runs (docs/context, "Data context").
+    const data = `${root === '' ? '' : `${root}/`}context/data/`;
+    for (const f of [...(agents === null ? [] : [agents]), ...files]) {
+      if (f.recent || notOurs.has(f.path) || f.path.startsWith(data)) continue;
+      if (refusalOf(f, { deny, scope, root, today, oldest: today }) !== null) continue;
+      if ('leftOut' in f.content || f.content.text === '') continue;
+      const content = f === agents ? agentsLinesOf(f.content) : f.content;
+      if (content === null) continue;
+      notes.push({ path: linkedPath(name, content.path), text: content.text });
+    }
+    return { app: name, commit, notes };
+  });
 }
 
 /** The path in a linked app's frame line: the app's name before it, so two apps' notes never read as one. */
@@ -604,8 +622,8 @@ async function redacted(
  * Each repository asked costs one request of the forge's allowance: `installation` reads the app's
  * installation too, and only its repository read is conditional.
  */
-async function mayGive(ctx: Ctx, item: Pick<WorkItem, 'key' | 'trackerId'>, app: Repo): Promise<boolean> {
-  if (!(await isPrivate(ctx, app))) return true;
+async function mayGive(ctx: Ctx, item: Pick<WorkItem, 'key' | 'trackerId'>, app: Repo, known: Known): Promise<boolean> {
+  if (!(await isPrivate(ctx, app, known))) return true;
   if (item.trackerId === undefined || item.trackerId === null) return true;
   // Not `trackerKeyOf`, which answers the item's own key when the store fails: here that is a guess.
   const key = (await ctx.store.itemRef(item.key))?.trackerKey ?? item.key;
@@ -614,7 +632,7 @@ async function mayGive(ctx: Ctx, item: Pick<WorkItem, 'key' | 'trackerId'>, app:
   const own = appTrackerRefs(ctx.factory.current(), ctx.tracker.keyPrefix, base).find((r) => r.keyPrefix === prefix);
   const issues = own?.repo ?? (prefix === ctx.tracker.keyPrefix ? base : undefined);
   if (issues === undefined) throw new NotesFailed('visibility');
-  return isPrivate(ctx, issues);
+  return isPrivate(ctx, issues, known);
 }
 
 /**
@@ -626,16 +644,27 @@ async function mayGiveLinked(
   item: Pick<WorkItem, 'key' | 'trackerId'>,
   own: Repo,
   linked: Repo,
+  known: Known,
 ): Promise<boolean> {
-  if (!(await isPrivate(ctx, linked))) return true;
-  if (!(await isPrivate(ctx, own))) return false;
-  return mayGive(ctx, item, linked);
+  if (!(await isPrivate(ctx, linked, known))) return true;
+  if (!(await isPrivate(ctx, own, known))) return false;
+  return mayGive(ctx, item, linked, known);
 }
 
+/** Each repository's visibility, as asked once for one planning step: never kept past it. */
+type Known = Map<string, Promise<boolean>>;
+
 /** Whether `r` is private, as the forge says it plainly; anything else throws. */
-async function isPrivate(ctx: Ctx, r: Repo): Promise<boolean> {
-  const answer: unknown = (await ctx.forge.installation(r)).private;
-  if (typeof answer !== 'boolean') throw new NotesFailed('visibility');
+function isPrivate(ctx: Ctx, r: Repo, known: Known): Promise<boolean> {
+  const key = `${r.owner}/${r.name}`.toLowerCase();
+  let answer = known.get(key);
+  if (answer === undefined) {
+    answer = ctx.forge.installation(r).then(({ private: p }: { private?: unknown }) => {
+      if (typeof p !== 'boolean') throw new NotesFailed('visibility');
+      return p;
+    });
+    known.set(key, answer);
+  }
   return answer;
 }
 
