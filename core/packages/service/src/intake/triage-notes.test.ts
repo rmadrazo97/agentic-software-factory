@@ -123,6 +123,35 @@ describe.skipIf(!hasDatabase)('triage with the app’s notes', () => {
     w.t.state.config = before;
   });
 
+  it('a linked app’s notes come after the app’s own, labelled, and the row lists it with its counts', async () => {
+    const other = fakeRepo();
+    await w.forge.addRepo(other, {
+      'AGENTS.md': '# Billing\n\nCharges the shop’s orders.',
+      'context/product.md': 'Invoices are monthly.',
+      'context/recent/2026-12-01-GH-2.md': 'Answered lately.',
+    });
+    const before = w.t.state.config;
+    const config = effectiveConfig({ 'my-app': w.repo, billing: other });
+    // Listed on the other side only: the relation is both ways.
+    (config.apps.billing as { related?: string[] }).related = ['my-app'];
+    w.t.state.config = config;
+    try {
+      const { item, stdin } = await triaged();
+      const [notes] = stdin.split('\n----- REQUEST -----\n');
+      expect(notes).toMatch(
+        /----- NOTE context\/product\.md -----[\s\S]*----- NOTE \[linked app billing\] AGENTS\.md -----\nBilling\nCharges the shop’s orders\.\n----- NOTE \[linked app billing\] context\/product\.md -----\nInvoices are monthly\.\n----- END OF NOTES -----$/u,
+      );
+      expect(notes).not.toContain('Answered lately');
+      const [row] = await given(item.id);
+      expect(row?.data).toMatchObject({
+        given: 2,
+        related: [{ app: 'billing', commit: (await w.forge.defaultBranch(other)).sha, given: 2 }],
+      });
+    } finally {
+      w.t.state.config = before;
+    }
+  });
+
   it('a re-triage that did not start waits the same minute before the request is read again', async () => {
     const { item } = await triaged();
     const round = { questions: QUESTIONED.questions, answer: 'One array' };
