@@ -2,6 +2,7 @@
 // validated with these shapes after `parseResult`, then every string is masked. Inputs reach
 // the agent only through the MCP tool `get_step_input` (never argv, environment or a file).
 import { z } from 'zod';
+import { AppDisplaySchema, AppRelatedSchema } from './app-display.js';
 import { AnswerOutputSchema } from './ask.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, TimestampSchema, WorkItemKeySchema } from './ids.js';
@@ -342,6 +343,17 @@ export const UnofferedDraftBriefSchema = DraftBriefSchema.omit({ assumptions: tr
 export const UNDO_KEYS_MAX = 1000;
 
 /**
+ * What an onboarding writes into the new app's entry beside its triggers, as its estimate carries it
+ * (`BriefBody.onboardApp`): the app's colour and its related apps. The hash a person accepts covers
+ * it, and the control-repo pull request writes exactly it. Only the service writes it (`onboard`);
+ * triage's output has no such field. Absent: nothing more is written.
+ */
+export const BriefOnboardAppSchema = z
+  .object({ display: AppDisplaySchema.optional(), related: AppRelatedSchema.optional() })
+  .strict();
+export type BriefOnboardApp = z.infer<typeof BriefOnboardAppSchema>;
+
+/**
  * What an undo does, as its brief carries it (`BriefBody.undo`): the hash a person accepts covers it,
  * and the `undo` step reads it, never the brief's words. Only the service writes it: triage's output
  * (`DraftBriefSchema`) has no such field. `commit` is a merge commit on the app's branch: the change
@@ -513,6 +525,7 @@ export const BriefBodySchema = DraftBriefSchema.extend({
   route: z.enum(ITEM_ROUTES),
   crossApp: CrossAppPlanSchema.optional(),
   undo: BriefUndoSchema.optional(),
+  onboardApp: BriefOnboardAppSchema.optional(),
 }).strict();
 /**
  * AU-16: a brief body as the store keeps it: the served body (`BriefBodySchema`, unchanged, X-1),

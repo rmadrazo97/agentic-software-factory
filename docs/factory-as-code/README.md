@@ -253,8 +253,30 @@ Most fields moved verbatim from the legacy kinds, so their meaning is unchanged.
 | `toolchains` | `node`, `rust`, `rustComponents`, `packages`, `postgres` |
 | `maxParallelRuns` | At most this many runs of the app at once |
 | `reviews` | `required` (default) or `optional` (decision 75) |
+| `display.color` | The app's colour in the console: `blue`, `green`, `orange`, `violet`, `rose`, `slate`, `amber` or `teal`. Text for people; it decides nothing. Absent: the console picks one |
+| `related` | Other apps of this factory that share context with this one for planning |
 
 The app root is the repository plus `path`.
+
+`related` names apps this factory lists, never the app itself, each once; `factory validate` refuses
+anything else (`guardrail.app-related`). It is two-way: list it on one side, and every reader treats
+the pair as related both ways (`factory config` and `/v1/config` show it on both apps). Onboarding
+can set both: `factory onboard <repo> --name <app> --color teal --related web,api` (the MCP `onboard`
+tool takes `display.color` and `related`). They ride on the estimate you accept, and the control-repo
+pull request writes them into the new entry:
+
+```yaml
+repositories:
+  - owner: acme
+    name: shop
+    x-asf:
+      apps:
+        shop:
+          triggers: [request]
+          display:
+            color: teal
+          related: [web, api]
+```
 
 ### `x-asf.models`
 

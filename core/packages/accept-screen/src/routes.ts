@@ -177,7 +177,7 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     if (Date.parse(b.expiresAt) <= o.now()) return 'This draft brief has expired.';
     // The service refuses these here: say so before the person types the key. Keep this the same as the
     // `page` column of `SHOWS` (service/src/intake/accept.ts); the service is the one that decides.
-    if (b.undo || b.assumptions) {
+    if (b.undo || b.assumptions || b.onboardApp) {
       return `This brief has a part that this page does not show. Accept it on the CLI: ${acceptCommand(v.key)}`;
     }
     return null;

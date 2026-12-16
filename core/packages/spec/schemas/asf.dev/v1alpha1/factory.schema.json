@@ -268,8 +268,29 @@
           "type": "string",
           "enum": ["issues"]
         },
-        "toolchains": { "$ref": "#/$defs/toolchains" }
+        "toolchains": { "$ref": "#/$defs/toolchains" },
+        "display": { "$ref": "#/$defs/appDisplay" },
+        "related": { "$ref": "#/$defs/appRelated" }
       }
+    },
+    "appDisplay": {
+      "title": "AppDisplay",
+      "description": "How people see the app in the doors (the console, the CLI). Text for people: it decides nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "description": "The app's colour in the console. Absent: the console picks one.",
+          "type": "string",
+          "enum": ["blue", "green", "orange", "violet", "rose", "slate", "amber", "teal"]
+        }
+      }
+    },
+    "appRelated": {
+      "description": "Other apps of this factory that share context with this one for planning. Each names a listed app, never the app itself, once. Two-way: listing it on one side is enough, and readers treat the pair as related both ways.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/dnsLabel" }
     },
     "toolchains": {
       "$comment": "AU-7 (plan-autonomy): the app's VM toolchains, installed by `factory vm toolchain sync`.",

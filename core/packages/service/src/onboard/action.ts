@@ -2,7 +2,8 @@
 // factory is not paused, a valid config is applied, the name and the repo are unused, the App is
 // installed on the repo and the repo is the owner's. Then the estimate (counts from the service's
 // mirror) is stored as a fixed-template brief: the item waits in `triaged`, route `onboard`, for
-// `factory accept` (CLI only, §3.8). Nothing runs and nothing is pushed here.
+// `factory accept` (CLI only, §3.8). Nothing runs and nothing is pushed here. The app's colour and
+// related apps, when given, ride on that brief (`onboardApp`): accepting it approves them.
 import {
   type ActionInput,
   type ActionOutput,
@@ -15,6 +16,7 @@ import {
   type ItemState,
   type LogEventData,
   type Repo,
+  relatedAppsProblem,
   repoOfOnboardUrl,
   StoreConflictError,
   type StoreQueries,
@@ -94,6 +96,9 @@ export async function handleOnboard(
   if (nameTaken(config, input.name) || repoTaken(config, deps.config.controlRepo, repo)) {
     throw appExists(deps);
   }
+  // The new app's related apps name apps the factory lists, never the new app, each once.
+  const related = relatedAppsProblem(input.name, input.related ?? [], new Set(Object.keys(config.apps)));
+  if (related) throw new ApiError('invalid-input', `${related.message}. ${related.fix}`, 'app-related');
   const open = await deps.store.listWorkItems({ states: OPEN_ITEM_STATES, app: input.name, limit: 1 });
   if (open.length > 0) throw appExists(deps);
   // m6: an open onboarding of the same repo under another name (two control pull requests).
@@ -136,7 +141,21 @@ export async function handleOnboard(
       paths: history.fixtures.length,
     });
   }
-  const brief = onboardBrief({ app: input.name, repo, counts, limits: onboardLimits(config), history });
+  const brief = onboardBrief({
+    app: input.name,
+    repo,
+    counts,
+    limits: onboardLimits(config),
+    history,
+    ...(input.display?.color !== undefined || input.related?.length
+      ? {
+          onboardApp: {
+            ...(input.display?.color !== undefined ? { display: { color: input.display.color } } : {}),
+            ...(input.related?.length ? { related: [...input.related] } : {}),
+          },
+        }
+      : {}),
+  });
   const now = deps.clock.now();
   let created: Awaited<ReturnType<OnboardActionDeps['store']['createOnboardItem']>>;
   try {

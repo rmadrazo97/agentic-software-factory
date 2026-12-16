@@ -292,6 +292,9 @@ export function buildEffectiveConfig(
           ...appSkillsOf(tree, name),
           // AU-2: the app's own tracker; absent stays absent (X1).
           ...(app.tracker !== undefined ? { tracker: app.tracker } : {}),
+          // The app's colour and related apps, as written; absent stays absent (X-1).
+          ...(app.display !== undefined ? { display: { ...app.display } } : {}),
+          ...(app.related !== undefined ? { related: [...app.related] } : {}),
         },
       ]),
     ),

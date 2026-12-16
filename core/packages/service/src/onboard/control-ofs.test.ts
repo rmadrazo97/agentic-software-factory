@@ -26,9 +26,11 @@ import { createControlPublisher, OnboardRefused } from './control.js';
 import {
   ofsControlFiles as allowed,
   ofsAutoMergeKept,
+  ofsOnboardAppKept,
   ofsReviewsKept,
   ofsTriggersKept,
   ofsUntestedKept,
+  publishOnboardingOfs,
 } from './control-ofs.js';
 import { appliedConfig, OWNER, RUN_ID, report, run, workItem } from './testing/fixtures.js';
 
@@ -125,6 +127,59 @@ describe('S24: the onboarding goldens, legacy render against the writer (§7.6)'
     );
     expect(ofs.loaded.config.policy.apps.shop?.reviews).toBe(legacyConfig?.policy.apps.shop?.reviews);
     expect(ofs.loaded.config.policy.autoMerge?.apps ?? []).not.toContain('shop');
+  });
+});
+
+describe('the colour and related apps (the accepted estimate’s onboardApp)', () => {
+  const onboardApp = { display: { color: 'green' as const }, related: ['my-app'] };
+
+  it('legacy render and the writer both write them into the new entry', () => {
+    const f: Fields = { app: 'shop', repo: SHOP, level: 2, report: report(), key: 'ASF-7', onboardApp };
+    const legacy = renderOnboarding({
+      ...f,
+      factoryYaml: Buffer.from(REAL_FACTORY),
+      localPolicy: Buffer.from(REAL_POLICY),
+    });
+    if (!legacy.ok) throw new Error(JSON.stringify(legacy.problems));
+    expect(legacy.files['.factory/factory.yaml']).toContain(
+      'shop: { repo: https://github.com/owner/shop, display: { color: green }, related: [my-app] }',
+    );
+    const ofs = proposeEdit({ files: tree(), commit: 'c'.repeat(40), controlRepo: OFS_CONTROL }, [
+      { kind: 'addApp', ...f, display: onboardApp.display, related: ['core'] },
+    ]);
+    if (!ofs.ok) throw new Error(JSON.stringify(ofs.diagnostics));
+    expect(ofs.loaded.config.apps.shop?.display).toEqual({ color: 'green' });
+    expect(ofs.loaded.config.apps.shop?.related).toEqual(['core']);
+  });
+
+  it('legacy render refuses a related app the factory does not list', () => {
+    const r = renderOnboarding({
+      app: 'shop',
+      repo: SHOP,
+      level: 2,
+      report: report(),
+      key: 'ASF-7',
+      onboardApp: { related: ['ghost'] },
+      factoryYaml: Buffer.from(REAL_FACTORY),
+      localPolicy: Buffer.from(REAL_POLICY),
+    });
+    expect(r.ok).toBe(false);
+  });
+
+  it('onboardAppKept: exactly the accepted colour and related apps, or neither', () => {
+    const before = ofsTreeFiles()['factory.yaml'] as string;
+    const withShop = (entry: string) =>
+      before.replace(
+        'networkPolicy:',
+        `  - owner: owner\n    name: shop\n    x-asf:\n      apps:\n        shop: ${entry}\nnetworkPolicy:`,
+      );
+    const both = withShop('{triggers: [request], display: {color: green}, related: [core]}');
+    const want = { display: { color: 'green' as const }, related: ['core'] };
+    expect(ofsOnboardAppKept(both, 'shop', want)).toBe(true);
+    expect(ofsOnboardAppKept(both, 'shop', undefined)).toBe(false);
+    expect(ofsOnboardAppKept(both, 'shop', { related: ['core'] })).toBe(false);
+    expect(ofsOnboardAppKept(withShop('{triggers: [request]}'), 'shop', undefined)).toBe(true);
+    expect(ofsOnboardAppKept(withShop('{triggers: [request]}'), 'shop', want)).toBe(false);
   });
 });
 
@@ -275,6 +330,35 @@ describe('publishOnboarding on an OFS control repo (§7.6)', () => {
       expect(calls.filter((c) => /merge|approve|review/i.test(c))).toEqual([]);
       expect(calls).toContain('readProtectedTree control');
       expect(calls).not.toContain('readProtected control');
+    });
+
+    it('writes the accepted colour and related apps into the new entry', async () => {
+      const { pr } = await publishOnboardingOfs(
+        { format: () => 'ofs', forge },
+        {
+          controlRepo: control,
+          run: { id: RUN_ID, app: 'shop' },
+          itemKey: item.key,
+          repo: SHOP,
+          level: 2,
+          report: report(),
+          reviews: 'required',
+          serviceGaps: [],
+          v08: null,
+          onboardApp: { display: { color: 'slate' }, related: ['core'] },
+          commitMessage: 'onboard shop',
+          title: 'ASF-7: onboard app shop (control repo)',
+          bodyOf: () => 'body',
+          refuse: (check) => new Error(check),
+          ensureRunning: async () => {},
+        },
+      );
+      const yaml = (
+        await git(['show', `refs/heads/${pr.headRef}:.factory/factory.yaml`], { gitDir: forge.originDir(control) })
+      ).stdout;
+      expect(yaml).toContain(
+        '          triggers: [request]\n          display:\n            color: slate\n          related: [core]\n',
+      );
     });
 
     it('a tree the writer refuses opens nothing (render)', async () => {

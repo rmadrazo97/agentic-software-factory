@@ -6,6 +6,7 @@ import {
   AggregatePathSchema,
   type BriefBody,
   BriefBodySchema,
+  type BriefOnboardApp,
   type EffectiveConfig,
   fixtureHits,
   maskLine,
@@ -64,6 +65,8 @@ export function onboardBrief(i: {
    * accepting the estimate acknowledges. Absent: a v0.3 brief.
    */
   history?: Extract<HistoryScan, { ok: true }>;
+  /** The new app's colour and related apps, written into its entry. Absent: none. */
+  onboardApp?: BriefOnboardApp;
 }): BriefBody {
   const url = maskLine(canonicalRepoUrl(i.repo), 200);
   const app = maskLine(i.app, 64);
@@ -79,6 +82,7 @@ export function onboardBrief(i: {
       `The agent may write only AGENTS.md files (at most ${STEP_LIMITS.agentsMdLinesMax} lines in all), and add ${seed} when the repo has none (at most ${STEP_LIMITS.contextSeedLinesMax} lines each).`,
       'The service then opens two pull requests, the control repo first. It merges neither.',
       ...(i.history ? historySentences(i.history) : []),
+      ...(i.onboardApp ? [onboardAppSentence(app, i.onboardApp)] : []),
     ].join(' '),
     acceptance: [
       `The control-repo pull request adds only apps.${app}, Policy.apps.${app}.triggers and the onboarding report`,
@@ -88,9 +92,19 @@ export function onboardBrief(i: {
       ...(i.history ? [ackLine(i.history)] : []),
     ],
     questions: [],
+    ...(i.onboardApp ? { onboardApp: structuredClone(i.onboardApp) } : {}),
   };
   // The template is fixed; a schema failure here is a bug, never input. Fail loudly.
   return BriefBodySchema.parse(body);
+}
+
+/** The estimate's sentence on what the new app's entry also gets: its colour and related apps (validated names). */
+function onboardAppSentence(app: string, o: BriefOnboardApp): string {
+  const parts = [
+    ...(o.display?.color !== undefined ? [`colour ${o.display.color}`] : []),
+    ...(o.related?.length ? [`related apps ${o.related.join(', ')} (they share context for planning)`] : []),
+  ];
+  return `The entry of app ${app} also sets ${parts.join(' and ')}.`;
 }
 
 /** A repo path as fixed text may show it: the safe character set, masked and capped; else a placeholder. */

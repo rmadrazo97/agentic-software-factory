@@ -2,8 +2,11 @@
 // commands. `main` never throws and never prints a stack: it returns an exit code.
 import {
   type ActionName,
+  APP_COLORS,
   ApiError,
+  type AppColor,
   AppNameSchema,
+  AppRelatedSchema,
   KEY_ROUTES,
   type KeyRouteName,
   mask,
@@ -116,6 +119,24 @@ function parseCommit(v: string): string {
 function parseAppName(v: string): string {
   if (!AppNameSchema.safeParse(v).success) throw new InvalidArgumentError('letters, digits, ".", "_" or "-"');
   return v;
+}
+
+/** `onboard --color`: one of the app colours. */
+function parseAppColor(v: string): AppColor {
+  if (!(APP_COLORS as readonly string[]).includes(v)) throw new InvalidArgumentError(`one of ${APP_COLORS.join(', ')}`);
+  return v as AppColor;
+}
+
+/** `onboard --related a,b`: app names, each once (the service checks the factory lists them). */
+function parseRelated(v: string): string[] {
+  const apps = v
+    .split(',')
+    .map((a) => a.trim())
+    .filter((a) => a.length > 0);
+  if (apps.length === 0 || !AppRelatedSchema.safeParse(apps).success) {
+    throw new InvalidArgumentError('app names (a-z, 0-9 and -), comma-separated, each once');
+  }
+  return apps;
 }
 
 /** `replay --runner`: a runner's name as `runners.<name>` declares it (v0.8 3.6). */
@@ -359,7 +380,13 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .description('Propose onboarding another repo of yours as an app: an estimate to read and accept')
     .argument('<repo>', 'https://github.com/<owner>/<name>')
     .requiredOption('--name <app>', 'the new app’s name', parseAppName)
-    .action(run(async (repo: string, o: { name: string }) => onboardCommand(deps, (await api()).client, repo, o)));
+    .option('--color <color>', `the app’s colour in the console: ${APP_COLORS.join(', ')}`, parseAppColor)
+    .option('--related <apps>', 'apps of this factory that share context for planning, comma-separated', parseRelated)
+    .action(
+      run(async (repo: string, o: { name: string; color?: AppColor; related?: string[] }) =>
+        onboardCommand(deps, (await api()).client, repo, o),
+      ),
+    );
 
   program
     .command('brief')

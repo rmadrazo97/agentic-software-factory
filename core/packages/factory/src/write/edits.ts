@@ -4,7 +4,15 @@
 // Never a typed edit (hand edits only, §7.6): PS-class settings, attestations, `secrets`,
 // `workerDefaults`, `webhooks/**`, `runners/**`, `integrations`, `x-asf.deployment`, `x-asf.models`,
 // `x-asf.packs`, `x-asf.policy`, `App.credentials`, `App.readers` and `networkPolicy`.
-import type { AppReviews, OnboardGapCode, OnboardingRender, OnboardLevelV08, OnboardReport, Repo } from '@asf/api';
+import type {
+  AppDisplay,
+  AppReviews,
+  OnboardGapCode,
+  OnboardingRender,
+  OnboardLevelV08,
+  OnboardReport,
+  Repo,
+} from '@asf/api';
 
 /** The `x-asf.operations` keys `setOperation` may set (§7.6); `paused`/`pausedApps` have their own edits. */
 export const OPERATION_EDIT_KEYS = ['dailyRunCap', 'liveSteps', 'sessionPollSeconds', 'pauseReason'] as const;
@@ -54,6 +62,10 @@ export interface AddAppEdit {
   readonly serviceGaps?: readonly OnboardGapCode[];
   readonly reviews?: AppReviews;
   readonly secretScan?: OnboardingRender['secretScan'];
+  /** The accepted estimate's colour for the app (`display.color`). Absent: none written. */
+  readonly display?: AppDisplay;
+  /** The accepted estimate's related apps (listed apps; checked again by validate). Absent or empty: none written. */
+  readonly related?: readonly string[];
   /**
    * Step 5's drafts by tree path: only `skills/conventions/SKILL.md` and `skills/verify-<app>/SKILL.md`,
    * each only when the tree lacks it (a file the control repo has is never rewritten).

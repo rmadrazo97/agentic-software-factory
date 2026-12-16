@@ -1,6 +1,13 @@
-// `factory onboard <repo> --name <app>` (v0.3 §3.4 step 1) and `factory brief <key>` (v0.3 §3.6:
+// `factory onboard <repo> --name <app> [--color <c>] [--related <app>,...]` (v0.3 §3.4 step 1) and `factory brief <key>` (v0.3 §3.6:
 // `getStepInput` with a key: the item's accepted brief).
-import { type ApiClient, ApiError, acceptCommand, OnboardRepoUrlSchema, repoOfOnboardUrl } from '@asf/api';
+import {
+  type ApiClient,
+  ApiError,
+  type AppColor,
+  acceptCommand,
+  OnboardRepoUrlSchema,
+  repoOfOnboardUrl,
+} from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderAcceptedBrief, renderBrief } from '../render.js';
@@ -24,10 +31,15 @@ export async function onboardCommand(
   deps: CliDeps,
   client: ApiClient,
   repo: string,
-  o: { name: string },
+  o: { name: string; color?: AppColor; related?: string[] },
 ): Promise<ExitCode> {
   const url = onboardUrl(repo);
-  const r = await client.onboard({ repo: url, name: o.name });
+  const r = await client.onboard({
+    repo: url,
+    name: o.name,
+    ...(o.color !== undefined ? { display: { color: o.color } } : {}),
+    ...(o.related?.length ? { related: o.related } : {}),
+  });
   deps.io.out(`${r.key}: the onboarding estimate for ${url} as app ${o.name} is ready (state ${r.state}).`);
   deps.io.out(`Read and accept it in your terminal: factory accept ${r.key}`);
   return EXIT.ok;

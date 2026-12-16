@@ -29,7 +29,8 @@
 //   `ceilings.alerts`;
 // - S27, the code-only refinements of the service config (§7.1a): `liveSteps > 1` only in local mode,
 //   local mode needs `clientWork: false`, every enabled schedule's cron passes the service's rule (at
-//   most once an hour) and at most `SCHEDULES_MAX` schedules are enabled.
+//   most once an hour) and at most `SCHEDULES_MAX` schedules are enabled;
+// - `guardrail.app-related`: an app's `related` names listed apps, never the app itself, each once.
 import {
   appRootKey,
   DECISION_DOORS_RULE,
@@ -38,6 +39,7 @@ import {
   type HookAlertCaps,
   isKeyRoute,
   policyPathUnderRoot,
+  relatedAppsProblem,
   SCHEDULES_MAX,
   TOKEN_AUTH_KINDS,
 } from '@asf/api';
@@ -332,6 +334,22 @@ function appProblems(v: AsfView): FactoryDiagnostic[] {
       );
     } else {
       named.set(app.name, app.repoIndex);
+    }
+  }
+  // An app's related apps name listed apps, never the app itself, each once (two-way in meaning).
+  for (const app of v.apps) {
+    const related = Array.isArray(app.fields.related) ? (app.fields.related as string[]) : [];
+    const p = relatedAppsProblem(app.name, related, names);
+    if (p !== null) {
+      out.push(
+        problem(
+          'guardrail.app-related',
+          FACTORY,
+          v.factory.locate(['repositories', app.repoIndex, 'x-asf', 'apps', app.name, 'related', p.index]),
+          p.message,
+          p.fix,
+        ),
+      );
     }
   }
   // v1.x MAP (wave 2 wiring): roots are keyed by repo and path; the same repo and root twice is refused.

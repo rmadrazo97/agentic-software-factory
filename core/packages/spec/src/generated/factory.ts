@@ -16,6 +16,10 @@ export type Tier = string;
 export type Hostname = string;
 export type Trigger =
   "backlog" | "schedule" | "request" | "alert" | "ci-failure" | "dependency-update" | "security-update" | "session";
+/**
+ * Other apps of this factory that share context with this one for planning. Each names a listed app, never the app itself, once. Two-way: listing it on one side is enough, and readers treat the pair as related both ways.
+ */
+export type AppRelated = DnsLabel[];
 
 /**
  * kind: Factory, .factory/factory.yaml (exactly one per factory). Spec: docs/factory-as-code/README.md#factory.
@@ -152,6 +156,8 @@ export interface App {
    */
   tracker?: "issues";
   toolchains?: Toolchains;
+  display?: AppDisplay;
+  related?: AppRelated;
 }
 /**
  * What the app needs in the local VM. Omitted: the VM's default (Node 24 LTS with corepack). `factory vm toolchain sync` installs it, every download checked against vm/toolchains.lock.
@@ -179,6 +185,15 @@ export interface Toolchains {
    * A Postgres major for the app's tests (16, the one Ubuntu 24.04 ships): the server binaries only. No server runs in the VM; a step starts its own on a unix socket in a private folder (no TCP), e.g. scripts/dev-pg.sh run -- <tests>.
    */
   postgres?: 16;
+}
+/**
+ * How people see the app in the doors (the console, the CLI). Text for people: it decides nothing.
+ */
+export interface AppDisplay {
+  /**
+   * The app's colour in the console. Absent: the console picks one.
+   */
+  color?: "blue" | "green" | "orange" | "violet" | "rose" | "slate" | "amber" | "teal";
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

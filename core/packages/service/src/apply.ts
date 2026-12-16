@@ -30,6 +30,7 @@ import {
   type PackRefusal,
   type PolicySpec,
   type Repo,
+  relatedApps,
   routeOf,
   type SpecApi,
   type SpecProblem,
@@ -793,13 +794,19 @@ export async function buildConfigView(
     apps: cfg
       ? Object.entries(cfg.apps)
           .sort(([a], [b]) => a.localeCompare(b))
-          .map(([name, { repo, triggers, path }]) => ({
-            name,
-            repo,
-            url: `${GITHUB}/${repo.owner}/${repo.name}`,
-            ...(triggers ? { triggers: [...triggers] } : {}),
-            ...(path ? { path } : {}),
-          }))
+          .map(([name, { repo, triggers, path, display }]) => {
+            // The app's related apps both ways: those it lists and those that list it.
+            const related = relatedApps(cfg.apps, name);
+            return {
+              name,
+              repo,
+              url: `${GITHUB}/${repo.owner}/${repo.name}`,
+              ...(triggers ? { triggers: [...triggers] } : {}),
+              ...(path ? { path } : {}),
+              ...(display?.color !== undefined ? { display: { color: display.color } } : {}),
+              ...(related.length > 0 ? { related } : {}),
+            };
+          })
       : [],
     runner: cfg
       ? {

@@ -5,6 +5,7 @@
 // beside the three files. FakeForge (real git); the store and `renderOnboarding` are stubbed.
 import {
   type Brief,
+  type BriefOnboardApp,
   controlBranch,
   LEVEL_1_UNTESTED,
   LEVEL_TRIGGERS,
@@ -62,6 +63,7 @@ describe('ControlPublisher, v0.8', () => {
   let current: Run;
   let item: WorkItem;
   let acceptance: string[] | null;
+  let onboardApp: BriefOnboardApp | undefined;
   let renders: OnboardingRender[];
   let render: (i: OnboardingRender) => ReturnType<SpecApi['renderOnboarding']>;
   let publisher: ControlPublisher;
@@ -99,7 +101,10 @@ describe('ControlPublisher, v0.8', () => {
       },
       v08: {
         store: {
-          getAcceptedBrief: async () => (acceptance === null ? null : ({ body: { acceptance } } as unknown as Brief)),
+          getAcceptedBrief: async () =>
+            acceptance === null
+              ? null
+              : ({ body: { acceptance, ...(onboardApp ? { onboardApp } : {}) } } as unknown as Brief),
         },
         forge,
         owner: OWNER,
@@ -118,6 +123,7 @@ describe('ControlPublisher, v0.8', () => {
     });
     item = workItem();
     acceptance = ['A secret finding opens no pull request'];
+    onboardApp = undefined;
     renders = [];
     render = fakeRender;
     deny = [];
@@ -205,6 +211,19 @@ describe('ControlPublisher, v0.8', () => {
       `History secret scan: 1 likely secret(s) in 1 commit(s); fingerprint ${'0'.repeat(64)}. Accepting acknowledges them: rotate them first.`,
     ];
     await refusedWith(RED, 'history-unacknowledged');
+  });
+
+  it('the accepted estimate’s colour and related apps reach the render', async () => {
+    current = run({ appCommit: await shopRepo({ 'package.json': '{}' }) });
+    onboardApp = { display: { color: 'orange' }, related: ['core'] };
+    await publisher.publishOnboarding(RUN_ID, report());
+    expect(renders[0]?.onboardApp).toEqual(onboardApp);
+  });
+
+  it('without them in the accepted estimate the render gets none', async () => {
+    current = run({ appCommit: await shopRepo({ 'package.json': '{}' }) });
+    await publisher.publishOnboarding(RUN_ID, report());
+    expect(Object.hasOwn(renders[0] ?? {}, 'onboardApp')).toBe(false);
   });
 
   it('a red build still onboards, at level 1, taking requests, marked untested', async () => {

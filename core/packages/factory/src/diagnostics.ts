@@ -65,6 +65,8 @@ export const FACTORY_CODES = [
   // WP2b review: what fromOfs reads is refused, never dropped or thrown on (rows added to §6.10)
   'guardrail.app-name-duplicate',
   'guardrail.automation-lane',
+  // An app's related apps: listed apps, never itself, each once.
+  'guardrail.app-related',
   'required-in-v0.1',
   // WP2b, A3 codes §6.10 already names (the webhook auth table and automation enabled rule, §6.2, §6.6)
   'webhook-auth-unsupported',
@@ -185,6 +187,7 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'guardrail.local-client-work': 'guardrails',
   'guardrail.app-name-duplicate': 'guardrails',
   'guardrail.automation-lane': 'guardrails',
+  'guardrail.app-related': 'guardrails',
   'required-in-v0.1': 'subset',
   'webhook-auth-unsupported': 'resolve',
   'automation-enabled-unsupported': 'resolve',

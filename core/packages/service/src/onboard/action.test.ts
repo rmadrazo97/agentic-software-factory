@@ -116,6 +116,31 @@ describe('onboard action', () => {
     expect(logRows).toEqual([]);
   });
 
+  it('carries the colour and related apps on the brief, so the accepted hash covers them', async () => {
+    await handleOnboard(
+      deps,
+      { repo: 'https://github.com/owner/shop', name: 'shop', display: { color: 'rose' }, related: ['core'] },
+      CALLER,
+    );
+    const c = created[0] as Created;
+    expect(c.brief.onboardApp).toEqual({ display: { color: 'rose' }, related: ['core'] });
+    expect(c.brief.intent).toContain('also sets colour rose and related apps core');
+    expect(c.sha256).toBe(briefSha256(c.brief));
+    // Neither given: no `onboardApp` on the brief (X-1).
+    await onboard();
+    expect(Object.hasOwn(created[1]?.brief ?? {}, 'onboardApp')).toBe(false);
+  });
+
+  it('refuses a related app the factory does not list, or the new app itself, creating nothing', async () => {
+    for (const related of [['ghost'], ['shop']]) {
+      await refusedWith(
+        handleOnboard(deps, { repo: 'https://github.com/owner/shop', name: 'shop', related }, CALLER),
+        'invalid-input',
+        'app-related',
+      );
+    }
+  });
+
   it('builds the same brief for the same repo state (a fixed template)', async () => {
     await onboard();
     await onboard();

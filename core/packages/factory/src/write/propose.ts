@@ -13,6 +13,7 @@
 // No edit changes nothing: an edit list that changes no byte is refused (`edit-no-change`).
 import type { EffectiveConfig, Repo, SpecProblem } from '@asf/api';
 import {
+  APP_COLORS,
   APP_REVIEWS,
   findHiddenText,
   fixtureGlobProblem,
@@ -538,6 +539,19 @@ function applyAddApp(w: Work, e: AddAppEdit): void {
     );
     return;
   }
+  // The colour is one of APP_COLORS; related apps are DNS labels, each once (validate checks they are listed).
+  const color = e.display?.color;
+  const related = e.related ?? [];
+  if (
+    (color !== undefined && !(APP_COLORS as readonly string[]).includes(color)) ||
+    related.some((a) => !DNS_LABEL.test(a)) ||
+    new Set(related).size !== related.length
+  ) {
+    w.problems.push(
+      onboardRefusal('onboard.input-invalid', reportFile, 'the colour or related apps are malformed', again),
+    );
+    return;
+  }
   // Step 5's drafts: only the two skill paths, each only when the tree lacks it.
   const allowedDrafts = new Set([CONVENTIONS_SKILL_FILE, verifySkillFile(e.app)]);
   for (const [path, text] of Object.entries(e.drafts ?? {})) {
@@ -593,15 +607,20 @@ function applyAddApp(w: Work, e: AddAppEdit): void {
   }
 
   // The entry: exactly the level's triggers, `reviews: optional` only when the service read it so,
-  // and `untested: true` at level 1 only (no auto-accept, no auto-merge).
+  // and `untested: true` at level 1 only (no auto-accept, no auto-merge). Then the accepted
+  // estimate's colour and related apps, when it set them.
   const entry = doc.createNode({
     triggers: [...LEVEL_TRIGGERS[e.level]],
     ...(reviewsOptional ? { reviews: 'optional' } : {}),
     ...(e.level === 1 ? { untested: true } : {}),
+    ...(color !== undefined ? { display: { color } } : {}),
+    ...(related.length > 0 ? { related: [...related] } : {}),
   });
   if (isMap(entry)) {
-    const t = entry.get('triggers', true);
-    if (isSeq(t)) t.flow = true;
+    for (const key of ['triggers', 'related']) {
+      const t = entry.get(key, true);
+      if (isSeq(t)) t.flow = true;
+    }
   }
   const repos = (doc.toJS() as Rec).repositories;
   const at = Array.isArray(repos)
