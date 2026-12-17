@@ -258,6 +258,9 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
       digest: 'digest',
       close: 'close ASF-99 wrong',
       replay: 'replay --runner next',
+      // Inbox reads.
+      whoami: 'whoami',
+      history: 'history',
     };
     for (const n of MCP_ACTION_NAMES) {
       const at = d.calls.length;

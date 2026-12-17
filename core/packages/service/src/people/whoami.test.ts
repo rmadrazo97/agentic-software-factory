@@ -139,11 +139,11 @@ describe('whoami on the CLI', () => {
     });
   });
 
-  it('the owner’s own user token through the CLI: the owner, but the CLI’s decisions are the API token’s', async () => {
+  it('the owner’s own user token through the CLI: the owner, who decides there (decision.ts checks the person)', async () => {
     expect(await cli('ghu_owner').whoami({})).toMatchObject({
       login: 'octo',
       owner: true,
-      canDecide: false,
+      canDecide: true,
       canAct: true,
     });
   });
