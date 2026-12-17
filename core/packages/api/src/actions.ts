@@ -76,6 +76,7 @@ import {
   ITEM_STATES,
   MAX_ATTEMPTS,
   METER_MODES,
+  MODEL_CALL_MODEL_RE,
   MODEL_ROUTES,
   NO_CHANGE_NEXT,
   RUN_REASONS,
@@ -860,6 +861,23 @@ export function alertsDigestLine(a: z.infer<typeof AlertWeekCountsSchema>): stri
   return `Alerts: ${a.alerts}; judged benign by a model, not reviewed: ${a.benign ?? 0}; raised: ${a.raised ?? 0}; capped: ${a.capped}`;
 }
 
+/**
+ * Dashboard PRD 8.1: how one request's last ending move of the week is classed in `DigestView.ended`
+ * (`expired`: that move's reason is `expired`, carved out of `cancelled` and `failed`).
+ */
+export const DIGEST_ENDED_STATES = ['merged', 'cancelled', 'expired', 'failed'] as const;
+export type DigestEndedState = (typeof DIGEST_ENDED_STATES)[number];
+/**
+ * Dashboard PRD 8.1: the most rows one of the digest's per-app dashboard lists holds. Apps are not
+ * bounded, so a large install can produce more (`steps` is (apps + 1) x step kinds, `byReason` apps x
+ * reasons, `spend` apps x models x step kinds). The producer must check each list against this cap
+ * and omit the whole part when it is over, like a part that throws: one list over the cap would
+ * otherwise fail the output check of the whole digest.
+ */
+export const DIGEST_DASHBOARD_ROWS_MAX = 2000;
+
+const dashboardCount = z.number().int().nonnegative();
+
 export const DigestViewSchema = z
   .object({
     window: z
@@ -874,6 +892,11 @@ export const DigestViewSchema = z
         countsOnly: z.boolean(),
         /** The first four weeks after install: "early weeks", never a baseline. */
         early: z.boolean(),
+        /**
+         * Dashboard PRD 8.1: the changes merged in the strict ISO week (the in-week count
+         * `heartbeatWindow` computes), even when `weeks` is 4. Absent: an older factory, or the part failed.
+         */
+        mergedInWeek: z.number().int().nonnegative().optional(),
       })
       .strict(),
     heartbeat: z.array(HeartbeatRowSchema).max(8),
@@ -1068,6 +1091,75 @@ export const DigestViewSchema = z
       .refine((r) => r.merged > 0 || (r.timesNeeded === null && r.hoursToLive === null && r.waitingShare === null), {
         message: 'no merged request: every number is null',
       })
+      .optional(),
+    /*
+     * Dashboard PRD 8.1: the console Dashboard's raw counts and sums. Each is the strict ISO week
+     * (never the heartbeat's 4-week window), per app, never per person, and served under
+     * `countsOnly` too (they are not the ratios the small-count rule protects). Each is optional:
+     * absent means "not reported by this factory" (an older factory, that part failed, or it was
+     * over `DIGEST_DASHBOARD_ROWS_MAX` rows).
+     */
+    /**
+     * Requests that ended in the week, one per distinct item, classed by its last ending move in the
+     * week. Agent-raised findings that expired are left out. Summed over weeks: endings, not requests.
+     */
+    ended: z
+      .array(z.object({ app: AppNameSchema, state: z.enum(DIGEST_ENDED_STATES), count: dashboardCount }).strict())
+      .max(DIGEST_DASHBOARD_ROWS_MAX)
+      .optional(),
+    /** The week's merged items that are taken back as of now (an undo of an undo can change it later). */
+    takenBack: z
+      .array(z.object({ app: AppNameSchema, count: dashboardCount }).strict())
+      .max(DIGEST_DASHBOARD_ROWS_MAX)
+      .optional(),
+    /**
+     * Harness-reported step cost (`step.ended.reportedCostUsd`, list price, not a bill) summed in the
+     * week, per app, model and step kind. `model`: the run's configured model at its start; null for
+     * a run-less step (triage, session review).
+     */
+    spend: z
+      .array(
+        z
+          .object({
+            app: AppNameSchema,
+            model: z.string().max(128).regex(MODEL_CALL_MODEL_RE).nullable(),
+            stepKind: z.enum(RUN_STEP_KINDS),
+            usd: z.number().nonnegative(),
+          })
+          .strict(),
+      )
+      .max(DIGEST_DASHBOARD_ROWS_MAX)
+      .optional(),
+    /**
+     * Steps that ended in the week, per app and kind: `count` over every end state, `medianMinutes`
+     * over the steps that ended ok (null: none did). One `app: null` row per kind is computed from the
+     * raw values for all apps (medians do not combine).
+     */
+    steps: z
+      .array(
+        z
+          .object({
+            app: AppNameSchema.nullable(),
+            kind: z.enum(RUN_STEP_KINDS),
+            count: dashboardCount,
+            medianMinutes: z.number().nonnegative().nullable(),
+          })
+          .strict(),
+      )
+      .max(DIGEST_DASHBOARD_ROWS_MAX)
+      .optional(),
+    /**
+     * Runs that moved to failed in the week (each retry is a new run and counts again), and per app
+     * and reason. Triage failures (no run) and cancelled runs are left out.
+     */
+    failedRuns: z
+      .object({
+        total: z.number().int().nonnegative(),
+        byReason: z
+          .array(z.object({ app: AppNameSchema, reason: z.enum(RUN_REASONS), count: dashboardCount }).strict())
+          .max(DIGEST_DASHBOARD_ROWS_MAX),
+      })
+      .strict()
       .optional(),
   })
   .strict();
