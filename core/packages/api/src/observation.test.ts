@@ -366,6 +366,9 @@ describe('DigestView (invariants 31, 36)', () => {
     };
     walk(z.toJSONSchema(DigestViewSchema, { io: 'input' }));
     expect(keys).toContain('needsYouMore');
+    // Dashboard PRD 8.1: the walk reaches the optional dashboard fields too.
+    for (const k of ['mergedInWeek', 'ended', 'takenBack', 'spend', 'steps', 'failedRuns', 'byReason'])
+      expect(keys).toContain(k);
     for (const k of keys)
       expect(k).not.toMatch(/title|requester|reviewer|actor|acceptor|login|user|person|email|text|body/i);
   });
