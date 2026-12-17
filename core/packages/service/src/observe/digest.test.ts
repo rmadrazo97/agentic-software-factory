@@ -4,12 +4,14 @@
 // V5-9 acceptance (plan-v0.5 §8): table tests for number 8 ("not measured" with no check), raised
 // per agent and `unverified`, and the auto-merge block.
 // V1 plan O1 (item 9): the three numbers of the Results page, from each merged request's own log.
+// Dashboard PRD 8.1: the strict week's raw counts and sums per app, each part omitted on its own.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type ActionOutput,
   type AutoMergeBlocker,
+  type BriefUndo,
   DIGEST_REFUSAL_EVENTS,
   type DigestView,
   DigestViewSchema,
@@ -175,6 +177,12 @@ interface CtxOpts {
   laterPageFails?: () => boolean;
   /** V1: `Forge.reviewEvents` by pull request (absent: none), or a forge that fails. */
   reviewEvents?: ((pr: number) => ForgeReviewEvent[]) | 'fail';
+  /** Dashboard PRD 8.1: `store.mergedUndos` (absent: none), or a store that fails. */
+  undos?: { key: string; undo: BriefUndo }[] | 'fail';
+  /** Dashboard PRD 8.1: the runs `store.getRun` fails for. */
+  runsFail?: string[];
+  /** The warnings logged, by event and fields. */
+  warns?: [string, unknown][];
 }
 
 function makeCtx(o: CtxOpts) {
@@ -248,7 +256,14 @@ function makeCtx(o: CtxOpts) {
     },
     getWorkItem: async (id: string) => o.items?.find((i) => i.id === id) ?? null,
     getWorkItemByKey: async (key: string) => o.items?.find((i) => i.key === key) ?? null,
-    getRun: async (id: string) => o.runs?.find((r) => r.id === id) ?? null,
+    getRun: async (id: string) => {
+      if (o.runsFail?.includes(id)) throw new Error('store down');
+      return o.runs?.find((r) => r.id === id) ?? null;
+    },
+    mergedUndos: async () => {
+      if (o.undos === 'fail') throw new Error('store down');
+      return o.undos ?? [];
+    },
     exportBacklog: async () => ({ cursor: 0, ...(o.backlog ?? { rows: 0, oldestAt: null }) }),
   };
   const forge = {
@@ -294,7 +309,7 @@ function makeCtx(o: CtxOpts) {
         return o.needsYou ?? { rows: [], briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false };
       },
     },
-    log: { info: () => {}, warn: () => {}, error: () => {} },
+    log: { info: () => {}, warn: (e: string, f: unknown) => o.warns?.push([e, f]), error: () => {} },
   } as unknown as DigestContext;
   // The v0.8 fields have their own tests (`digest-launch.test.ts`).
   return { digests: createDigests(ctx, { launch: false }), reads };
@@ -591,6 +606,7 @@ describe('digest small-count windows', () => {
       weeks: 4,
       countsOnly: true,
       early: false,
+      mergedInWeek: 0,
       from: new Date('2026-11-09T00:00:00.000Z'),
     });
   });
@@ -1618,3 +1634,225 @@ describe('digest results: the three numbers', () => {
     expect((await digests.build(WEEK, caller())).results).toEqual({ merged: 10, ...none });
   });
 });
+
+describe('digest dashboard fields (dashboard PRD 8.1)', () => {
+  const MODEL = 'claude-sonnet-4-5';
+  const itemOf = (n: number, o: Partial<WorkItem> = {}) =>
+    ({ id: uuid('1', n), key: `ASF-${n}`, app: 'web', origin: 'person', raise: null, ...o }) as WorkItem;
+  const runOf = (n: number, o: Partial<Run> = {}) =>
+    ({ id: uuid('2', n), workItemId: uuid('1', n), app: 'web', modelId: MODEL, reason: null, ...o }) as Run;
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => from + k);
+  const takeBack = (key: string): BriefUndo => ({ kind: 'take-back', key, commit: sha(1), head: sha(2), tree: sha(3) });
+  const move = (log: Log, n: number, at: Date, from: string, to: string, reason: RunLogEntry['reason'] = null) =>
+    log.add('item.transition', at, { from, to } as LogEventData<'item.transition'>, {
+      workItemId: uuid('1', n),
+      reason,
+    });
+  const runFailed = (log: Log, run: number, item: number, at: Date, reason: RunLogEntry['reason']) =>
+    log.add(
+      'run.transition',
+      at,
+      { from: 'running', to: 'failed', waitKind: null },
+      { runId: uuid('2', run), workItemId: uuid('1', item), reason },
+    );
+
+  it('a quiet week: window.weeks is 4, but every N field is the strict week (none of the earlier merges)', async () => {
+    const log = new Log();
+    for (const n of [1, 2, 3]) change(log, { n, opened: t(0.5 + n), cost: n });
+    for (const n of range(10, 17)) change(log, { n, opened: t(-20 + (n - 10)) }); // in the four weeks, not the week
+    const all = [1, 2, 3, ...range(10, 17)];
+    const v = await makeCtx({ log, items: all.map((n) => itemOf(n)), runs: all.map((n) => runOf(n)) }).digests.build(
+      WEEK,
+      caller(),
+    );
+    expect(v.window).toMatchObject({ weeks: 4, countsOnly: false, mergedInWeek: 3 });
+    expect(hb(v, 1).count).toBe(11); // the heartbeat keeps its window
+    expect(v.ended).toEqual([{ app: 'web', state: 'merged', count: 3 }]);
+    expect(v.ended?.filter((e) => e.state === 'merged').reduce((a, e) => a + e.count, 0)).toBe(v.window.mergedInWeek);
+    expect(v.spend).toEqual([{ app: 'web', model: MODEL, stepKind: 'build', usd: 6 }]);
+    expect(v.steps).toEqual([
+      { app: 'web', kind: 'build', count: 3, medianMinutes: round2(1000 / 60_000) },
+      { app: null, kind: 'build', count: 3, medianMinutes: round2(1000 / 60_000) },
+    ]);
+    expect(v.takenBack).toEqual([]);
+    expect(v.failedRuns).toEqual({ total: 0, byReason: [] });
+  });
+
+  it('counts only still serves the N fields: raw counts and sums, not the ratios the rule protects', async () => {
+    const log = new Log();
+    change(log, { n: 1, opened: t(1), cost: 2.5 });
+    change(log, { n: 2, opened: t(-30) }); // older than the four weeks
+    const v = await makeCtx({ log, items: [itemOf(1), itemOf(2)], runs: [runOf(1), runOf(2)] }).digests.build(
+      WEEK,
+      caller(),
+    );
+    expect(v.window).toMatchObject({ weeks: 4, countsOnly: true, mergedInWeek: 1 });
+    expect(v.heartbeat.every((h) => h.value === null)).toBe(true);
+    expect(v.ended).toEqual([{ app: 'web', state: 'merged', count: 1 }]);
+    expect(v.spend).toEqual([{ app: 'web', model: MODEL, stepKind: 'build', usd: 2.5 }]);
+    expect(v.steps?.map((s) => [s.app, s.count])).toEqual([
+      ['web', 1],
+      [null, 1],
+    ]);
+    expect(v.failedRuns).toEqual({ total: 0, byReason: [] });
+  });
+
+  it('an item that fails then merges in one week ends merged once; its failed run still counts', async () => {
+    const log = new Log();
+    // Run 21 fails, the person retries, run 1 merges: one request, one ending, one failed run.
+    log.add(
+      'step.ended',
+      t(0.9),
+      { ...STEP_ENDED, kind: 'build', state: 'failed', reportedCostUsd: 0.5, wallMs: 5000 },
+      {
+        workItemId: uuid('1', 1),
+        runId: uuid('2', 21),
+      },
+    );
+    runFailed(log, 21, 1, t(1), 'checks');
+    move(log, 1, t(1), 'running', 'failed', 'checks');
+    move(log, 1, t(1.5), 'failed', 'queued');
+    change(log, { n: 1, opened: t(2), merged: t(3), cost: 1 });
+    // A triage that failed has no run: not a failed run. A cancelled run is not one either.
+    move(log, 5, t(2), 'created', 'failed', 'harness');
+    log.add(
+      'run.transition',
+      t(2),
+      { from: 'running', to: 'cancelled', waitKind: null },
+      { runId: uuid('2', 6), workItemId: uuid('1', 6), reason: 'killed' },
+    );
+    const v = await makeCtx({
+      log,
+      items: [itemOf(1), itemOf(5, { app: 'api' }), itemOf(6)],
+      runs: [runOf(1), runOf(21, { workItemId: uuid('1', 1), reason: 'checks' }), runOf(6)],
+    }).digests.build(WEEK, caller());
+    expect(v.window.mergedInWeek).toBe(1);
+    expect(v.ended).toEqual([
+      { app: 'api', state: 'failed', count: 1 },
+      { app: 'web', state: 'merged', count: 1 },
+    ]);
+    expect(v.failedRuns).toEqual({ total: 1, byReason: [{ app: 'web', reason: 'checks', count: 1 }] });
+    // Every end state counts; the median is over the steps that ended ok.
+    expect(v.steps).toEqual([
+      { app: 'web', kind: 'build', count: 2, medianMinutes: round2(1000 / 60_000) },
+      { app: null, kind: 'build', count: 2, medianMinutes: round2(1000 / 60_000) },
+    ]);
+    expect(v.spend).toEqual([{ app: 'web', model: MODEL, stepKind: 'build', usd: 1.5 }]);
+  });
+
+  it('expired is carved out of cancelled and failed; an agent finding that expired is not a request', async () => {
+    const log = new Log();
+    move(log, 1, t(1), 'triaged', 'cancelled', 'expired'); // a draft nobody accepted
+    move(log, 2, t(1), 'running', 'failed', 'limit');
+    move(log, 3, t(1), 'triaged', 'cancelled', 'closed');
+    move(log, 4, t(1), 'triaged', 'cancelled', 'expired'); // the daily tick expired an agent's finding
+    move(log, 7, t(-2), 'triaged', 'cancelled', 'expired'); // last week
+    // Run-less steps (triage) take the item's app and no model.
+    log.add('step.ended', t(0.5), { ...STEP_ENDED, reportedCostUsd: 0.25 }, { workItemId: uuid('1', 3) });
+    log.add('step.ended', t(0.6), { ...STEP_ENDED, reportedCostUsd: 0.25 }, { workItemId: uuid('1', 99) }); // not found
+    const v = await makeCtx({
+      log,
+      items: [
+        itemOf(1),
+        itemOf(2),
+        itemOf(3, { app: 'api' }),
+        itemOf(4, { origin: 'agent', raise: { closeReason: 'expired' } as WorkItem['raise'] }),
+        itemOf(7),
+      ],
+    }).digests.build(WEEK, caller());
+    expect(v.ended).toEqual([
+      { app: 'api', state: 'cancelled', count: 1 },
+      { app: 'web', state: 'expired', count: 1 },
+      { app: 'web', state: 'failed', count: 1 },
+    ]);
+    expect(v.spend).toEqual([{ app: 'api', model: null, stepKind: 'triage', usd: 0.25 }]);
+    expect(v.window.mergedInWeek).toBe(0);
+  });
+
+  it('taken back as of now: by a merged undo, not by an undo itself undone, nor a go-back without keys', async () => {
+    const log = new Log();
+    for (const n of [1, 2, 3, 4]) change(log, { n, opened: t(n) });
+    change(log, { n: 5, opened: t(-10) }); // taken back too, but merged last week
+    const goBack = { kind: 'go-back', commit: sha(4), at: t(0).toISOString(), changes: 2, head: sha(5), tree: sha(6) };
+    const { digests } = makeCtx({
+      log,
+      items: [itemOf(1), itemOf(2, { app: 'api' }), itemOf(3), itemOf(4), itemOf(5)],
+      runs: [1, 2, 3, 4, 5].map((n) => runOf(n)),
+      // Newest merge first: ASF-11 undid ASF-10, so ASF-3 is back in.
+      undos: [
+        { key: 'ASF-11', undo: takeBack('ASF-10') },
+        { key: 'ASF-10', undo: takeBack('ASF-3') },
+        { key: 'ASF-9', undo: takeBack('ASF-1') },
+        { key: 'ASF-8', undo: takeBack('ASF-2') },
+        { key: 'ASF-12', undo: takeBack('ASF-5') },
+        { key: 'ASF-13', undo: goBack as BriefUndo },
+      ],
+    });
+    const v = await digests.build(WEEK, caller());
+    expect(v.takenBack).toEqual([
+      { app: 'api', count: 1 },
+      { app: 'web', count: 1 },
+    ]);
+  });
+
+  it('a part that throws or is out of shape is omitted and logged; the digest still answers', async () => {
+    const log = new Log();
+    change(log, { n: 1, opened: t(1) });
+    runFailed(log, 2, 2, t(2), 'checks'); // not a limit: `limitFailures` reads no run
+    const items = [itemOf(1), itemOf(2)];
+    // A step of a run only the dashboard reads (number 8 and the limit failures read their own).
+    log.add('step.ended', t(3), STEP_ENDED, { workItemId: uuid('1', 2), runId: uuid('2', 30) });
+    // The runs cannot be read: the parts that need them go, `ended` and `takenBack` stay.
+    const warns: [string, unknown][] = [];
+    const v = await makeCtx({ log, items, runs: [runOf(1), runOf(2)], runsFail: [uuid('2', 30)], warns }).digests.build(
+      WEEK,
+      caller(),
+    );
+    expect(v).not.toHaveProperty('spend');
+    expect(v).not.toHaveProperty('steps');
+    expect(v).not.toHaveProperty('failedRuns');
+    expect(v.ended).toEqual([{ app: 'web', state: 'merged', count: 1 }]);
+    expect(v.takenBack).toEqual([]);
+    expect(v.window.mergedInWeek).toBe(1);
+    expect(warns).toEqual(
+      expect.arrayContaining([
+        ['observe.digest.part_unavailable', { read: 'runs' }],
+        ['observe.digest.part_unavailable', { part: 'spend' }],
+        ['observe.digest.part_unavailable', { part: 'steps' }],
+        ['observe.digest.part_unavailable', { part: 'failedRuns' }],
+      ]),
+    );
+    // The undos cannot be read: only `takenBack` goes.
+    const u = await makeCtx({ log, items, runs: [runOf(1), runOf(2), runOf(30)], undos: 'fail' }).digests.build(
+      WEEK,
+      caller(),
+    );
+    expect(u).not.toHaveProperty('takenBack');
+    expect(u.failedRuns).toEqual({ total: 1, byReason: [{ app: 'web', reason: 'checks', count: 1 }] });
+    // A model the schema refuses: `spend` alone goes, never the whole digest.
+    const m = await makeCtx({
+      log,
+      items,
+      runs: [runOf(1, { modelId: 'not a model!' }), runOf(2), runOf(30)],
+    }).digests.build(WEEK, caller());
+    expect(m).not.toHaveProperty('spend');
+    expect(m.steps).toHaveLength(4); // build and triage, per app and for all apps
+    expect(DigestViewSchema.safeParse(m).success).toBe(true);
+  });
+
+  it('never per person: only app, state, model, kind and reason name a row', async () => {
+    const log = new Log();
+    change(log, { n: 1, opened: t(1) });
+    const v = await makeCtx({ log, items: [itemOf(1)], runs: [runOf(1)] }).digests.build(WEEK, caller());
+    const keys = new Set(
+      [v.ended, v.takenBack, v.spend, v.steps, v.failedRuns?.byReason].flatMap((rows) =>
+        (rows ?? []).flatMap((r) => Object.keys(r)),
+      ),
+    );
+    expect([...keys].sort()).toEqual(['app', 'count', 'kind', 'medianMinutes', 'model', 'state', 'stepKind', 'usd']);
+  });
+});
+
+function round2(x: number): number {
+  return Math.round(x * 100) / 100;
+}

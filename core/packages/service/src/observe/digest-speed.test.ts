@@ -2,7 +2,8 @@
 // once per item and run (N+1) and the forge one call after another, twice for the same heads, and
 // fetched each app's mirror twice. This bounds what one build reads, on the real store with
 // realistic rows: the store queries do not grow with the items, each forge read is made once, and
-// a second build within the cache window reads the forge no more.
+// a second build within the cache window reads the forge no more. Dashboard PRD 8.1: the dashboard
+// fields' lookups are batched with the rest, so the bound moved by their one own read only.
 import { randomBytes } from 'node:crypto';
 import {
   briefSha256,
@@ -149,7 +150,15 @@ async function seedChange(store: Store, k: number): Promise<{ item: WorkItem; pr
       data: { tier: 'approve-merge', merged: true, check: 'merged', mergeSha: sha(n, 'd') },
     });
   }
-  await row({ event: 'run.transition', data: { from: 'waiting', to: merged ? 'done' : 'failed', waitKind: null } });
+  await (merged
+    ? row({ event: 'run.transition', data: { from: 'waiting', to: 'done', waitKind: null } })
+    : store.appendLog({
+        ...cols,
+        reason: 'checks',
+        event: 'run.transition',
+        data: { from: 'waiting', to: 'failed', waitKind: null },
+        decision: 'ok',
+      }));
   if (merged) await row({ event: 'item.transition', data: { from: 'in_review', to: 'merged' } });
   return { item, prNumber };
 }
@@ -286,8 +295,25 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
       expect(by.getWorkItem ?? 0).toBe(0);
       expect(by.listLog ?? 0).toBe(0);
     }
-    expect(small.store.total).toBeLessThanOrEqual(25);
-    expect(big.store.total).toBeLessThanOrEqual(25);
+    // Moved from 25 to 26 on purpose (dashboard PRD 8.1): the dashboard fields add one read,
+    // `mergedUndos`; their runs and items join the batches above (`getRuns`, `getWorkItems`).
+    // Re-measured 2026-12-17 (Postgres 16, a laptop): 23 queries at 15 and at 45 changes, 90 to
+    // 100 ms; before the dashboard fields, 22 or 23. The bound keeps the same room as before.
+    expect(small.store.total).toBeLessThanOrEqual(26);
+    expect(big.store.total).toBeLessThanOrEqual(26);
+    expect(big.store.by.mergedUndos).toBe(1);
+    // Dashboard PRD 8.1, from the rows and records the store itself writes: the strict week.
+    expect(big.view.window.mergedInWeek).toBe(30);
+    expect(big.view.ended).toEqual([{ app: APP, state: 'merged', count: 30 }]);
+    expect(big.view.failedRuns).toEqual({ total: 15, byReason: [{ app: APP, reason: 'checks', count: 15 }] });
+    expect(big.view.steps).toEqual([
+      { app: APP, kind: 'build', count: 45, medianMinutes: expect.any(Number) },
+      { app: APP, kind: 'verify', count: 45, medianMinutes: expect.any(Number) },
+      { app: null, kind: 'build', count: 45, medianMinutes: expect.any(Number) },
+      { app: null, kind: 'verify', count: 45, medianMinutes: expect.any(Number) },
+    ]);
+    expect(big.view.spend).toEqual([]); // the seat reports no cost here
+    expect(big.view.takenBack).toEqual([]);
     // Each head's checks once (number 8 and the heartbeat block read the same heads), each
     // published pull request's review events once, each repo's mirror once.
     expect(big.forge.by.checks).toBe(45);
@@ -307,7 +333,7 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
       waitingShare: expect.any(Number),
     });
     expect(team.store.by.getWorkItem ?? 0).toBe(0);
-    expect(team.store.total).toBeLessThanOrEqual(25);
+    expect(team.store.total).toBeLessThanOrEqual(26);
     expect(team.forge.by.reviewEvents).toBe(45);
   }, 60_000);
 
