@@ -182,8 +182,9 @@ interface CtxOpts {
   undos?: { key: string; undo: BriefUndo }[] | 'fail';
   /** Dashboard PRD 8.1: the runs `store.getRun` fails for. */
   runsFail?: string[];
-  /** Dashboard PRD 8.1: a store with the batched run read, each call's IDs recorded here. */
+  /** Dashboard PRD 8.1: a store with the batched run and item reads, each call's IDs recorded here. */
   runBatches?: string[][];
+  itemBatches?: string[][];
   /** The warnings logged, by event and fields. */
   warns?: [string, unknown][];
 }
@@ -267,6 +268,12 @@ function makeCtx(o: CtxOpts) {
       getRuns: async (ids: string[]) => {
         o.runBatches?.push([...ids].sort());
         return (o.runs ?? []).filter((r) => ids.includes(r.id));
+      },
+    }),
+    ...(o.itemBatches && {
+      getWorkItems: async (ids: string[]) => {
+        o.itemBatches?.push([...ids].sort());
+        return (o.items ?? []).filter((i) => ids.includes(i.id));
       },
     }),
     mergedUndos: async () => {
@@ -1903,19 +1910,24 @@ describe('digest dashboard fields (dashboard PRD 8.1)', () => {
     expect(DigestViewSchema.safeParse(m).success).toBe(true);
   });
 
-  it("the dashboard's run lookups join the turn's batch: no read of their own", async () => {
+  it("the dashboard's lookups are batched: its runs join the turn's batch, its items are one read", async () => {
     const log = new Log();
     runFailed(log, 1, 1, t(1), 'limit'); // the limit failures read run 1 in the first turn
     log.add('step.ended', t(2), STEP_ENDED, { workItemId: uuid('1', 2), runId: uuid('2', 30) }); // the dashboard alone
-    const runBatches: string[][] = [];
+    for (const n of [3, 4, 5]) move(log, n, t(3), 'triaged', 'cancelled'); // items the dashboard alone reads
+    const [runBatches, itemBatches]: string[][][] = [[], []];
     const v = await makeCtx({
       log,
-      items: [itemOf(1), itemOf(2)],
+      items: [1, 2, 3, 4, 5].map((n) => itemOf(n)),
       runs: [runOf(1, { reason: 'limit' }), runOf(30, { workItemId: uuid('1', 2) })],
       runBatches,
+      itemBatches,
     }).digests.build(WEEK, caller());
     expect(runBatches).toEqual([[uuid('2', 1), uuid('2', 30)]]);
+    // The dashboard's items (and run 1's, which the limit failures then find remembered): one read.
+    expect(itemBatches).toEqual([[1, 3, 4, 5].map((n) => uuid('1', n))]);
     expect(v.failedRuns).toEqual({ total: 1, byReason: [{ app: 'web', reason: 'limit', count: 1 }] });
+    expect(v.ended).toEqual([{ app: 'web', state: 'cancelled', count: 3 }]);
   });
 
   it('never per person: only app, state, model, kind and reason name a row', async () => {

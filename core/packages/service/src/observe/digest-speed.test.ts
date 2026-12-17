@@ -304,8 +304,8 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     expect(big.store.by.mergedUndos).toBe(1);
     // The batches as many as before the dashboard fields (measured at both sizes, with and without
     // them: `getWorkItems` 2, `getRuns` 1 or 2 by the event loop's turns). Here the dashboard reads
-    // runs and items other parts read too, so they are remembered; that its own lookups join the
-    // turn's batch is the unit test's ("the dashboard's run lookups join the turn's batch").
+    // runs and items other parts read too, so they are remembered; that its own lookups are batched
+    // is the unit test's ("the dashboard's lookups are batched").
     for (const by of [small.store.by, big.store.by]) {
       expect(by.getWorkItems).toBe(2);
       expect(by.getRuns).toBeLessThanOrEqual(2);
