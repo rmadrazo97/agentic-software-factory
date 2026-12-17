@@ -7,6 +7,9 @@ import {
   type AppColor,
   AppNameSchema,
   AppRelatedSchema,
+  HISTORY_LIMIT_MAX,
+  HISTORY_STATES,
+  type HistoryState,
   KEY_ROUTES,
   type KeyRouteName,
   mask,
@@ -48,6 +51,7 @@ import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAcce
 // AU-20: `factory explain-feature <key> [--open]`.
 import { explainFeatureCommand } from './commands/explain-feature.js';
 import { githubRulesetsCommand } from './commands/github-rulesets.js';
+import { historyCommand, parseHistoryStates, whoamiCommand } from './commands/inbox.js';
 import { initCommand } from './commands/init.js';
 import { installAnyCommand } from './commands/install-ofs.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
@@ -96,7 +100,19 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   // GH-115 part 3: the owner's adjust and cancel (both refuse inside an agent session).
   adjust: 'adjust',
   cancel: 'cancel',
+  // Inbox reads: who you are here, and finished requests.
+  whoami: 'whoami',
+  history: 'history',
 };
+
+/** `history --limit`: 1 to `HISTORY_LIMIT_MAX`. */
+function parseHistoryLimit(v: string): number {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > HISTORY_LIMIT_MAX) {
+    throw new InvalidArgumentError(`a whole number from 1 to ${HISTORY_LIMIT_MAX}`);
+  }
+  return n;
+}
 
 function parseKey(v: string): string {
   if (!WorkItemKeySchema.safeParse(v).success) throw new InvalidArgumentError('a key looks like ASF-12');
@@ -432,6 +448,27 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .option('--app <name>', 'only this app')
     .option('--json', 'print the answer as JSON')
     .action(run(async (o: { app?: string; json?: boolean }) => needsYouCommand(deps, (await api()).client, o)));
+
+  // Inbox reads: who you are on this door, and finished requests.
+  program
+    .command('whoami')
+    .description('Who you are here: login, level, whether you are the owner, and what you can do')
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (o: { json?: boolean }) => whoamiCommand(deps, (await api()).client, o)));
+
+  program
+    .command('history')
+    .description('Finished requests (merged, taken back, cancelled, expired, failed), newest first')
+    .option('--app <name>', 'only this app')
+    .option('--state <states>', `only these, comma-separated: ${HISTORY_STATES.join(', ')}`, parseHistoryStates)
+    .option('--before <cursor>', 'the page after this one (the "More" line gives it)')
+    .option('--limit <n>', `rows per page, at most ${HISTORY_LIMIT_MAX}`, parseHistoryLimit)
+    .option('--json', 'print the answer as JSON')
+    .action(
+      run(async (o: { app?: string; state?: HistoryState[]; before?: string; limit?: number; json?: boolean }) =>
+        historyCommand(deps, (await api()).client, o),
+      ),
+    );
 
   program
     .command('kill')

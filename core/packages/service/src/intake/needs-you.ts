@@ -10,6 +10,9 @@
 // only when public and checked.
 // V1 plan, item 4: a run's pull request is a row only once the factory handed it over (`hand-over.ts`),
 // with `handOver` saying whether it is ready or needs a decision, and why; a failed run says why too.
+// Inbox reads: `blocked` rows (a run a build or fix step stopped) and `level-wait` rows (a run whose
+// person lost the level it needs), each with its expiry; question rows carry the item's title and
+// raised rows their brief's title on the CLI and the console; rows that expire say when.
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -21,6 +24,7 @@ import {
   isNoChangeKind,
   type NeedsYouRow,
   type NoChangeNext,
+  RAISED_EXPIRY_DAYS,
   type Repo,
   type Run,
   type SessionLaneCount,
@@ -29,9 +33,11 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { RaisedNeedsYou } from '@asf/raise';
-import type { LaneReads, ServiceContext } from '../context.js';
+import type { Caller, LaneReads, ServiceContext } from '../context.js';
 // V1 plan, item 4
+import { ACCOUNTABLE_LEVEL } from '../people/levels.js';
 import { failedText, handOverField, handOverOf } from '../review/hand-over.js';
+import { openBlocker } from '../run/blocked.js';
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
@@ -47,11 +53,13 @@ import {
 import { readSessionRows } from './session-rows.js';
 
 type Row<K extends NeedsYouRow['kind']> = Extract<NeedsYouRow, { kind: K }>;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const TIER_ORDER = { 'approve-merge': 0, 'full-review': 1 } as const;
 
 export async function handleNeedsYou(
   ctx: ServiceContext,
   input: ActionInput<'needsYou'>,
+  caller?: Pick<Caller, 'door'>,
 ): Promise<ActionOutput<'needsYou'>> {
   const config = ctx.factory.current();
   if (input.app !== undefined && config && !Object.hasOwn(config.apps, input.app)) {
@@ -61,13 +69,17 @@ export async function handleNeedsYou(
   const now = ctx.clock.now();
   let unavailable = config === null; // no applied config: the app list (and so session rows) is unknown
 
+  // As `status`: an agent item's brief title only on the CLI and the console (review F4); a blocked
+  // run's reason on the doors that show open questions (never Slack).
+  const door = caller?.door;
   const briefs = await briefRows(ctx, app, now);
-  const raised = await raisedRows(ctx, app);
+  const raised = await raisedRows(ctx, app, door === 'cli' || door === 'console');
   unavailable ||= raised === null;
   const questions = await questionRows(ctx, app, now);
   const runPrs = await runPrRows(ctx, app);
   const failed = await failedRunRows(ctx, app);
-  unavailable ||= questions.missing || runPrs.missing || failed.missing;
+  const parked = await parkedRows(ctx, app, now, door !== undefined && door !== 'slack', runPrs.rows);
+  unavailable ||= questions.missing || runPrs.missing || failed.missing || parked.missing;
 
   // Session rows: every configured app is read (the open count and the lane counts are across
   // apps); rows are filtered. An app whose forge reads or lane snapshot fail has no session rows
@@ -121,6 +133,7 @@ export async function handleNeedsYou(
       ...briefs.rows,
       ...(raised?.rows ?? []),
       ...questions.rows,
+      ...parked.rows,
       ...runPrs.rows,
       ...failed.rows,
       ...session.reviews,
@@ -145,10 +158,28 @@ export async function handleNeedsYou(
   };
 }
 
-/** v0.5: the `raised` rows and counts, or null when the items could not be read (missing, not empty). */
-async function raisedRows(ctx: ServiceContext, app: string | undefined): Promise<RaisedNeedsYou | null> {
+/**
+ * v0.5: the `raised` rows and counts, or null when the items could not be read (missing, not empty).
+ * Each row says when the daily sweep closes it, and on the CLI and the console its brief's title.
+ */
+async function raisedRows(
+  ctx: ServiceContext,
+  app: string | undefined,
+  titles: boolean,
+): Promise<RaisedNeedsYou | null> {
   try {
-    return await raisedNeedsYou(ctx, app);
+    const out = await raisedNeedsYou(ctx, app);
+    const rows = await Promise.all(
+      out.rows.map(async (r) => {
+        const item = await ctx.store.getWorkItemByKey(r.key);
+        if (!item) return r;
+        const brief = titles ? await ctx.store.getLatestBrief(item.id) : null;
+        const title = brief && !brief.redactedAt ? { title: displayLine(brief.body.title) } : {};
+        const expiresAt = new Date(item.createdAt.getTime() + RAISED_EXPIRY_DAYS * DAY_MS).toISOString();
+        return { ...r, ...title, expiresAt };
+      }),
+    );
+    return { ...out, rows };
   } catch (e) {
     ctx.log.warn('intake.needs-you.raised-unreadable', { error: e instanceof Error ? e.name : 'unknown' });
     return null;
@@ -237,6 +268,7 @@ async function questionRows(
     if (run.expiresAt !== null && run.expiresAt.getTime() <= now.getTime()) continue;
     const item = await ctx.store.getWorkItem(run.workItemId);
     const count = await parkedCount(ctx, run);
+    const brief = await ctx.store.getBrief(run.briefId);
     if (!item || count === null || run.expiresAt === null) {
       ctx.log.warn('intake.needs-you.question-unreadable', { runId: run.id });
       missing = true;
@@ -248,6 +280,7 @@ async function questionRows(
       key: item.key,
       app: run.app,
       runId: run.id,
+      ...(brief && !brief.redactedAt ? { title: displayLine(brief.body.title) } : {}),
       count,
       expiresAt: run.expiresAt.toISOString(),
     });
@@ -315,9 +348,59 @@ async function runPrRows(
       ...controlPr(ctx, run),
       ...(why === 'conflict' ? { needs: 'conflict' as const } : {}), // AU-12
       handOver: handOverField(item, run, why),
+      ...(run.expiresAt !== null ? { expiresAt: run.expiresAt.toISOString() } : {}),
     });
   }
   rows.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.key.localeCompare(b.key));
+  return { rows, missing };
+}
+
+/**
+ * Runs parked on the owner or on a person's level, soonest to expire first: `blocked` (a build or
+ * fix step stopped; its kind, and its masked reason where `reason` is true) and `level-wait` (the
+ * accountable person no longer holds the level the next step needs). A run already listed as a
+ * pull request to decide is not listed again. A run past its expiry is the sweep's; a run whose
+ * facts cannot be read is missing, not dropped.
+ */
+async function parkedRows(
+  ctx: ServiceContext,
+  app: string | undefined,
+  now: Date,
+  reason: boolean,
+  prRows: readonly Row<'run-pr'>[],
+): Promise<{ rows: (Row<'blocked'> | Row<'level-wait'>)[]; missing: boolean }> {
+  const listed = new Set(prRows.map((r) => r.runId));
+  const rows: (Row<'blocked'> | Row<'level-wait'>)[] = [];
+  let missing = false;
+  for (const waitKind of ['blocked', 'level'] as const) {
+    const runs = await ctx.store.listRuns({ states: ['waiting'], waitKind, ...(app ? { app } : {}), limit: 1000 });
+    for (const run of runs) {
+      if (listed.has(run.id)) continue;
+      if (run.expiresAt !== null && run.expiresAt.getTime() <= now.getTime()) continue;
+      const facts = await runFacts(ctx, run);
+      const blocker = waitKind === 'blocked' ? await openBlocker(ctx, run) : null;
+      if (!facts || run.expiresAt === null || (waitKind === 'blocked' && blocker === null)) {
+        ctx.log.warn('intake.needs-you.parked-unreadable', { runId: run.id });
+        missing = true;
+        continue;
+      }
+      const base = { key: facts.key, app: run.app, runId: run.id, title: facts.title };
+      const expiresAt = run.expiresAt.toISOString();
+      if (blocker) {
+        const why = { kind: blocker.kind, ...(reason ? { reason: blocker.reason } : {}) };
+        rows.push({ kind: 'blocked', id: `blocked:${run.id}`, ...base, blocker: why, expiresAt });
+      } else {
+        rows.push({
+          kind: 'level-wait',
+          id: `level-wait:${run.id}`,
+          ...base,
+          levelNeeded: ACCOUNTABLE_LEVEL,
+          expiresAt,
+        });
+      }
+    }
+  }
+  rows.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt) || a.key.localeCompare(b.key));
   return { rows, missing };
 }
 

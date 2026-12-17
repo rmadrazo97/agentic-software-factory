@@ -51,7 +51,7 @@ import {
   WORK_ITEM_KEY_SOURCE,
   WorkItemKeySchema,
 } from './ids.js';
-import { OperatorSessionRowSchema, ReplayViewSchema, RunnerNameSchema } from './launch.js';
+import { OperatorSessionRowSchema, PERSON_LEVELS, ReplayViewSchema, RunnerNameSchema } from './launch.js';
 // AU-17: the rule suggestions' optional action.
 import { LearnSuggestionsInputSchema, LearnSuggestionsOutputSchema } from './learn.js';
 import { NotesKnewSchema, RemembersSchema } from './notes.js';
@@ -328,7 +328,7 @@ export type HandOver = z.infer<typeof HandOverSchema>;
  * can diff two answers (Slack notifications): `brief:<key>:<version>`, `run-pr:<runId>:<tier>`,
  * `failed-run:<runId>`, `failed-triage:<key>`, `session-pr:<app>:<number>`,
  * `session-branch:<app>:<branch>`, `session-review:<app>:<number>`, (v0.3)
- * `question:<runId>:<count>`.
+ * `question:<runId>:<count>`, `blocked:<runId>`, `level-wait:<runId>`.
  *
  * v0.2: the Slack notifier posts nothing for `session-review` rows nor for a `session-pr` row
  * entering or leaving `waiting_slot` (attended lane, "pull, not push").
@@ -373,6 +373,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       /** AU-12: the pull request conflicts with its base and the service handed it to a person. */
       needs: z.literal('conflict').optional(),
       handOver: HandOverSchema.optional(),
+      /** When the run's wait ends unless someone acts. Absent: no expiry, or an older service. */
+      expiresAt: TimestampSchema.optional(),
     })
     .strict()
     .refine((r) => r.needs !== 'conflict' || r.handOver?.state !== 'ready', {
@@ -410,7 +412,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
     .strict(),
   /**
    * v0.3 §3.1: a run parked on `answer`. Never the question text (`status` with the key shows it
-   * in the CLI): the key, how many questions, and when the run expires.
+   * in the CLI): the key, how many questions, and when the run expires. The item's title is
+   * optional, so a list needs no `status` call per row (absent: an older service).
    */
   z
     .object({
@@ -419,6 +422,7 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       key: WorkItemKeySchema,
       app: AppNameSchema,
       runId: UuidSchema,
+      title: title.optional(),
       count: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
       expiresAt: TimestampSchema,
     })
@@ -488,7 +492,9 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
    * v0.5 §5: an agent-raised item to decide (`raised:<key>`): checked evidence, undecided, not
    * private. At most `NEEDS_YOU_RAISED_MAX` rows; the rest, unverified, pending and private items
    * are counts on the answer (`raisedTotal`, `raisedUnverified`, `raisedPending`, `raisedPrivate`).
-   * Never a title or text: the person reads the brief on the accept screen, by choice.
+   * Never its text. Its brief's title only on the CLI and the console, the doors where `status`
+   * shows it too (review F4); on the other doors no title. `expiresAt`: when the daily sweep closes
+   * it (`RAISED_EXPIRY_DAYS` after it was raised). Both absent from an older service.
    */
   z
     .object({
@@ -499,10 +505,106 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       raisedBy: AgentNameSchema,
       evidence: z.literal('checked'),
       occurrences: z.number().int().positive(),
+      title: title.optional(),
+      expiresAt: TimestampSchema.optional(),
+    })
+    .strict(),
+  /**
+   * A run a build or fix step stopped (GH-143, wait `blocked`): nothing was published, and it waits
+   * for the owner to kill it, or for its expiry. `blocker.reason` is the step's masked reason, on the
+   * doors that show open questions (never Slack).
+   */
+  z
+    .object({
+      kind: z.literal('blocked'),
+      id: z.string(),
+      key: WorkItemKeySchema,
+      app: AppNameSchema,
+      runId: UuidSchema,
+      title,
+      blocker: z
+        .object({
+          kind: z.enum(STEP_BLOCKER_KINDS),
+          reason: z.string().max(STEP_LIMITS.blockerReason).optional(),
+        })
+        .strict(),
+      expiresAt: TimestampSchema,
+    })
+    .strict(),
+  /**
+   * A run whose accountable person no longer holds the level its next step needs (v0.8 3.5, wait
+   * `level`): it waits for that level back, or for its expiry.
+   */
+  z
+    .object({
+      kind: z.literal('level-wait'),
+      id: z.string(),
+      key: WorkItemKeySchema,
+      app: AppNameSchema,
+      runId: UuidSchema,
+      title,
+      levelNeeded: z.enum(PERSON_LEVELS),
+      expiresAt: TimestampSchema,
     })
     .strict(),
 ]);
 export type NeedsYouRow = z.infer<typeof NeedsYouRowSchema>;
+
+// ---- Inbox reads: `whoami` and `history` ----
+
+/** `whoami`'s answer (see the action). */
+export const WhoamiViewSchema = z
+  .object({
+    login: z.string().min(1).max(100).nullable(),
+    level: z.enum(PERSON_LEVELS).nullable(),
+    owner: z.boolean(),
+    canDecide: z.boolean(),
+    canAct: z.boolean(),
+    signInFreshUntil: TimestampSchema.optional(),
+    decisionDoors: z.array(DecisionDoorSchema),
+  })
+  .strict();
+export type WhoamiView = z.infer<typeof WhoamiViewSchema>;
+
+/**
+ * How a finished request ended. `expired`: cancelled because nobody accepted it in time;
+ * `taken-back`: merged, then an undo took the change out again.
+ */
+export const HISTORY_STATES = ['merged', 'taken-back', 'cancelled', 'expired', 'failed'] as const;
+export type HistoryState = (typeof HISTORY_STATES)[number];
+/** The most rows one `history` page holds, and how many when `limit` is absent. */
+export const HISTORY_LIMIT_MAX = 100;
+export const HISTORY_LIMIT_DEFAULT = 50;
+/** A page's place: opaque to a door, which sends back the `next` it got. */
+export const HistoryCursorSchema = z.string().regex(/^[0-9]{1,20}_[0-9a-f-]{36}$/);
+
+export const HistoryRowSchema = z
+  .object({
+    key: WorkItemKeySchema,
+    app: AppNameSchema,
+    /** The brief title, masked; null with no brief, a redacted one, or one this door does not show. */
+    title: title.nullable(),
+    state: z.enum(HISTORY_STATES),
+    reason: z.enum(RUN_REASONS).nullable(),
+    /** Who moved it last (`service`, `owner:<id>@<door>` or `person:<opaque id>@<door>`); null: unknown. */
+    actor: z.string().min(1).max(200).nullable(),
+    /** When it finished. */
+    at: TimestampSchema,
+    prUrl: url.nullable(),
+    /** The request whose undo took this change back (`taken-back` only). */
+    takenBackBy: WorkItemKeySchema.optional(),
+  })
+  .strict();
+export type HistoryRow = z.infer<typeof HistoryRowSchema>;
+
+export const HistoryViewSchema = z
+  .object({
+    items: z.array(HistoryRowSchema).max(HISTORY_LIMIT_MAX),
+    /** Send it as `before` for the next page; null: no more. */
+    next: HistoryCursorSchema.nullable(),
+  })
+  .strict();
+export type HistoryView = z.infer<typeof HistoryViewSchema>;
 
 // ---- refusal rules (ApiError code `refused`; `API_ERROR_CODES` is unchanged) ----
 
@@ -788,6 +890,9 @@ export const DigestViewSchema = z
               'session-branch',
               // v0.5: a checked, undecided, public agent item.
               'raised',
+              // A blocked run, and a run waiting for its person's level.
+              'blocked',
+              'level-wait',
             ]),
             ageDays: z.number().int().nonnegative(),
           })
@@ -1687,6 +1792,48 @@ export const ACTIONS = {
     mcpTool: 'replay',
     mutates: true,
   }),
+  /**
+   * Inbox reads: who the caller is on this door, so a door offers only the buttons that would work.
+   * `login` null: the console's token with nobody signed in (reads run at the owner's level, every
+   * change is refused `sign-in-again`). `level` null: no level was read (no applied config: the
+   * owner acts as before). `canDecide`: the owner's decisions (accept, adjust, cancel, answer) on
+   * this door now; `canAct`: the run control actions (retry, close, pause, resume, kill, onboard).
+   * The console may send when its GitHub sign-in finished (`signedInAt`); `signInFreshUntil` is
+   * then the end of the 8-hour proof window a console decision needs.
+   */
+  whoami: action({
+    name: 'whoami',
+    summary: 'Who the caller is on this door: login, level, owner, and what they can do',
+    input: z.object({}).strict(),
+    consoleInput: z.object({ signedInAt: TimestampSchema.optional() }).strict(),
+    output: WhoamiViewSchema,
+    doors: ALL_DOORS_AND_CONSOLE,
+    path: '/v1/whoami',
+    mcpTool: 'whoami',
+    mutates: false,
+  }),
+  /**
+   * Inbox reads: finished requests, the most recently finished first, a page at a time. `states`
+   * filters (all five when absent); `before` is the `next` of the page before. Titles follow
+   * `status`'s rule (an agent item's only on the CLI and the console).
+   */
+  history: action({
+    name: 'history',
+    summary: 'Finished requests (merged, taken back, cancelled, expired, failed), newest first, paged',
+    input: z
+      .object({
+        app: AppNameSchema.optional(),
+        states: z.array(z.enum(HISTORY_STATES)).min(1).max(HISTORY_STATES.length).optional(),
+        before: HistoryCursorSchema.optional(),
+        limit: z.number().int().min(1).max(HISTORY_LIMIT_MAX).optional(),
+      })
+      .strict(),
+    output: HistoryViewSchema,
+    doors: ALL_DOORS_AND_CONSOLE,
+    path: '/v1/history',
+    mcpTool: 'history',
+    mutates: false,
+  }),
 } as const;
 
 /**
@@ -1908,7 +2055,7 @@ export const CLI_ONLY_ACTIONS = ['accept', 'takeover', 'adjust', 'cancel'] as co
  * GH-115 part 2: the actions the `console` door holds. Part 3 adds the decisions `adjust`, `cancel`
  * and `answer`. The console door (2026-12-16) adds the reads `config` (its `refresh` is the
  * console's Sync button) and `digest`, the run control actions and `onboard`
- * (`CONSOLE_SIGNED_IN_ACTIONS`). It also holds the optional actions `ask`, `settingsPropose` and the
+ * (`CONSOLE_SIGNED_IN_ACTIONS`). The Inbox reads add `whoami` and `history`. It also holds the optional actions `ask`, `settingsPropose` and the
  * optional reads (`learnSuggestions`, `vmToolchains`, `slots`, `operations`). Every other action
  * refuses the console's token (`forbidden`, rule `door`): `takeover`, `replay`, `getStepInput` and
  * `undo` stay off it.
@@ -1916,6 +2063,8 @@ export const CLI_ONLY_ACTIONS = ['accept', 'takeover', 'adjust', 'cancel'] as co
 export const CONSOLE_ACTIONS = [
   'status',
   'needsYou',
+  'whoami',
+  'history',
   'accept',
   'adjust',
   'cancel',

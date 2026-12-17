@@ -716,6 +716,21 @@ export function needsYouRow(r: NeedsYouRow): string {
       return questionRow(r);
     case 'raised':
       return raisedRow(r);
+    // GH-143: never the step's reason here (the service sends none to Slack); the way out is the CLI's kill.
+    case 'blocked':
+      return join([
+        `${r.key} blocked`,
+        `kind ${r.blocker.kind}`,
+        title(r.title),
+        `kill it on the CLI (${code(`factory kill ${r.key}`)}) or it expires ${r.expiresAt}`,
+      ]);
+    case 'level-wait':
+      return join([
+        `${r.key} waiting for a level`,
+        `its person no longer holds ${r.levelNeeded}`,
+        title(r.title),
+        `expires ${r.expiresAt}`,
+      ]);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
       return join([
@@ -829,6 +844,10 @@ export function rowCleared(r: NotifiedRow): string {
       return `Cleared: ${r.key} questions (answered or expired).`;
     case 'raised':
       return `Cleared: ${r.key} raised item (accepted, closed or expired).`;
+    case 'blocked':
+      return `Cleared: ${r.key} blocked run (killed or expired).`;
+    case 'level-wait':
+      return `Cleared: ${r.key} level wait (the level is back, or it expired).`;
   }
 }
 

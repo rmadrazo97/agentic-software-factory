@@ -66,7 +66,7 @@ export const intakeModule: Module = {
   register(ctx, http) {
     http.handle('request', (input, caller) => handleRequest(ctx, input, caller));
     http.handle('accept', (input, caller) => handleAccept(ctx, input, caller));
-    http.handle('needsYou', (input) => handleNeedsYou(ctx, input));
+    http.handle('needsYou', (input, caller) => handleNeedsYou(ctx, input, caller));
     http.handle('answer', (input, caller) => handleAnswer(ctx, input, caller));
     // GH-115 part 3: the owner's adjust and cancel (CLI and console).
     http.handle('adjust', (input, caller) => handleAdjust(ctx, input, caller));

@@ -103,6 +103,44 @@ export async function listWorkItems(
   return rows.map(toWorkItem);
 }
 
+/** A `listFinishedItems` cursor: the row's `updated_at` in microseconds since the epoch, and its id. */
+const FINISHED_CURSOR = /^([0-9]{1,20})_([0-9a-f-]{36})$/;
+
+/**
+ * Inbox `history`: items in `states`, the most recently moved first (then by id), after `before`.
+ * The cursor holds `updated_at` in whole microseconds, read and compared in SQL, so a `Date`'s
+ * milliseconds never cut it. A cursor that does not parse reads as no cursor.
+ */
+export async function listFinishedItems(
+  db: Db,
+  f: { states: readonly ItemState[]; app?: string; before?: string; limit: number },
+): Promise<{ item: WorkItem; cursor: string }[]> {
+  const params: unknown[] = [f.states];
+  const where = ['state = ANY($1::text[])'];
+  if (f.app !== undefined) {
+    params.push(f.app);
+    where.push(`app = $${params.length}`);
+  }
+  const m = f.before === undefined ? null : FINISHED_CURSOR.exec(f.before);
+  if (m?.[1] && m[2] && isUuid(m[2])) {
+    params.push(m[1], m[2]);
+    where.push(
+      `(updated_at, id) < (timestamptz 'epoch' + $${params.length - 1}::bigint * interval '1 microsecond', $${params.length}::uuid)`,
+    );
+  }
+  params.push(Math.max(1, Math.min(f.limit, 1000)));
+  const rows = await db.query(
+    `SELECT ${ITEM_COLUMNS}, (round(extract(epoch FROM updated_at) * 1000000))::bigint::text AS finished_cursor_us
+     FROM work_items WHERE ${where.join(' AND ')}
+     ORDER BY updated_at DESC, id DESC LIMIT $${params.length}`,
+    params,
+  );
+  return rows.map((r) => {
+    const item = toWorkItem(r);
+    return { item, cursor: `${String(r.finished_cursor_us)}_${item.id}` };
+  });
+}
+
 /** Locks the item row and returns it, or throws `not-found`. Call inside `atomic`. */
 export async function lockItem(db: Db, id: string): Promise<WorkItem> {
   if (!isUuid(id)) throw new StoreConflictError('not-found', 'work item not found');

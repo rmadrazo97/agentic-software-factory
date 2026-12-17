@@ -18,6 +18,7 @@ import { EmergencyStops, type EmergencyStopsOptions } from './operations.js';
 
 export { type LiveEntry, type LiveStep, LiveSteps } from './live.js';
 
+import { history } from './history.js';
 import { expireParked, ParkedRuns } from './parked.js';
 import { type HealthProvider, status } from './status.js';
 import { StepInputs } from './step-inputs.js';
@@ -136,6 +137,8 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
     register(c: ServiceContext, http: Http): void {
       bound = c;
       http.handle('status', (input, caller) => status(c, input, health, caller));
+      // Inbox: finished requests, paged.
+      http.handle('history', (input, caller) => history(c, input, caller));
       // plan-ofs WP7a (§7.4): on an OFS install a stop or resume then carries itself into code, off
       // this path (`stops`; a legacy install: nothing more happens). `kill {key}` sets no flag.
       http.handle('kill', async (input, caller) => {

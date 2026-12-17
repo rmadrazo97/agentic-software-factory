@@ -249,6 +249,13 @@ export interface ConsoleApiClient {
   ): Promise<OptionalActionOutput<'vmToolchains'>>;
   slots(input: OptionalActionInput<'slots'>, userToken?: string): Promise<OptionalActionOutput<'slots'>>;
   operations(input: OptionalActionInput<'operations'>, userToken?: string): Promise<OptionalActionOutput<'operations'>>;
+  /**
+   * Inbox reads. `whoami`: who the console's caller is and what would pass now; with `signedInAt`
+   * (when the GitHub sign-in finished) it also says when the 8-hour proof ends. `history`: finished
+   * requests, a page at a time.
+   */
+  whoami(input: ConsoleWhoamiInput, userToken?: string): Promise<ActionOutput<'whoami'>>;
+  history(input: ActionInput<'history'>, userToken?: string): Promise<ActionOutput<'history'>>;
   /** AU-20: the item's explainer page; code excerpts at the person's level (Build or above). */
   explainPage(key: string, userToken?: string): Promise<string>;
   // Run control and onboarding (`CONSOLE_SIGNED_IN_ACTIONS`): as the signed-in person (`userToken`,
@@ -261,6 +268,9 @@ export interface ConsoleApiClient {
   kill(input: ActionInput<'kill'>, userToken: string): Promise<ActionOutput<'kill'>>;
   onboard(input: ActionInput<'onboard'>, userToken: string): Promise<ActionOutput<'onboard'>>;
 }
+
+/** The console's own form of `whoami`: it may say when its GitHub sign-in finished. */
+export type ConsoleWhoamiInput = z.infer<(typeof ACTIONS)['whoami']['consoleInput']>;
 
 /** GH-115 part 3: a console decision's input: the nonce, the user token and the sign-in time, required. */
 export type ConsoleProofed<I extends { nonce?: unknown; userToken?: unknown; signedInAt?: unknown }> = I & {
@@ -312,6 +322,9 @@ export function createConsoleApiClient(
     vmToolchains: (input, userToken) => optional(as(userToken).vmToolchains)(input),
     slots: (input, userToken) => optional(as(userToken).slots)(input),
     operations: (input, userToken) => optional(as(userToken).operations)(input),
+    // `ActionInput<'whoami'>` reads `{}` as a record of nothing, so the console's own field is cast in.
+    whoami: (input, userToken) => as(userToken).whoami(input as ActionInput<'whoami'>),
+    history: (input, userToken) => as(userToken).history(input),
     explainPage: (key, userToken) => optional(as(userToken).explainPage)(key),
     request: (input, userToken) => as(userToken).request(input),
     retry: (input, userToken) => as(userToken).retry(input),

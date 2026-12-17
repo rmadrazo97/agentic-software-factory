@@ -400,6 +400,8 @@ const NEED_LABELS: Readonly<Record<NeedsYouRow['kind'], [string, string]>> = {
   'session-review': ['session review', 'session reviews'],
   'session-pr': ['session pull request', 'session pull requests'],
   'session-branch': ['branch without a pull request', 'branches without a pull request'],
+  blocked: ['blocked run', 'blocked runs'],
+  'level-wait': ['run waiting for a level', 'runs waiting for a level'],
 };
 
 /** V1 plan, item 4: the service's sentence (ready, or why it needs a decision); '' from an older service. */
@@ -417,7 +419,11 @@ function needsYouRowLine(r: NeedsYouRow): string {
         r.acceptable ? needText(draftNext(r.key, r.questionCount)) : 'not acceptable here',
       );
     case 'question':
-      return itemLine(r.key, r.app, `${plural(r.count, 'question')}`, `answer: ${answerRunCommand(r.key)}`);
+      return itemLine(r.key, r.app, r.title ?? `${plural(r.count, 'question')}`, `answer: ${answerRunCommand(r.key)}`);
+    case 'blocked':
+      return itemLine(r.key, r.app, r.title, `blocked (${r.blocker.kind}): factory kill ${r.key}, or it expires`);
+    case 'level-wait':
+      return itemLine(r.key, r.app, r.title, `waiting: its person no longer holds ${r.levelNeeded}`);
     case 'raised':
       return itemLine(r.key, r.app, `raised by ${r.raisedBy}`, `decide: ${acceptCommand(r.key)} or factory close`);
     case 'run-pr':

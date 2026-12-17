@@ -269,6 +269,11 @@ export interface Caller {
    */
   person?: ActingPerson;
   /**
+   * Inbox `whoami`: the forge user the call's user token named, verified just now. Absent: the
+   * door's own token (the owner's credential; on the console, nobody signed in).
+   */
+  user?: { login: string; id: number };
+  /**
    * v1.x ACC (V1x contracts design §3): `page` for an `accept` the accept page makes in-process in
    * a forge session (ACC-1); recorded as `brief.accepted.via`. Absent for every door call: no new
    * door kind (`DOOR_KINDS` stays three, ADR-0003).
@@ -326,6 +331,9 @@ export const ACTION_OWNERS = {
   close: 'raise',
   // v0.8 §5: the `replay` module (V8-10's `replay/index.ts`).
   replay: 'replay',
+  // Inbox reads: who the caller is (`whoami.ts`) beside `config`, finished requests beside `status`.
+  whoami: 'core',
+  history: 'run',
 } as const satisfies Record<HttpActionName, ModuleName>;
 
 /**
