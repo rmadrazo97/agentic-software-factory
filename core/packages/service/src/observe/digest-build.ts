@@ -570,7 +570,9 @@ function stepApp(i: DigestInput, r: RunLogEntry): string | null {
 /**
  * One row per distinct item, classed by its last ending move of the week (by log order): `merged`,
  * else `expired` when that move's reason is `expired`, else the state it moved to. An agent's
- * finding that expired unaccepted (`raise.closeReason`) is not a request and is left out.
+ * finding that expired unaccepted (`raise.closeReason`) is not a request and is left out. Only that
+ * one (PRD 8.1's words): a finding a person closed (`cancelled`, no reason) or whose triage failed
+ * still counts here, an open question for the PRD's owner (the `raised` block counts it too).
  */
 function endedPart(i: DigestInput, week: readonly RunLogEntry[]): NonNullable<DigestView['ended']> {
   const items = need(i.items, 'items');

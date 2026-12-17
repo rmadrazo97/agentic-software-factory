@@ -297,11 +297,19 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     }
     // Moved from 25 to 26 on purpose (dashboard PRD 8.1): the dashboard fields add one read,
     // `mergedUndos`; their runs and items join the batches above (`getRuns`, `getWorkItems`).
-    // Re-measured 2026-12-17 (Postgres 16, a laptop): 23 queries at 15 and at 45 changes, 90 to
-    // 100 ms; before the dashboard fields, 22 or 23. The bound keeps the same room as before.
+    // Re-measured 2026-12-17 (Postgres 16, a laptop): 23 or 24 queries at 15 and at 45 changes, 90
+    // to 100 ms; before the dashboard fields, 22 or 23. The bound keeps the same room as before.
     expect(small.store.total).toBeLessThanOrEqual(26);
     expect(big.store.total).toBeLessThanOrEqual(26);
     expect(big.store.by.mergedUndos).toBe(1);
+    // The batches as many as before the dashboard fields (measured at both sizes, with and without
+    // them: `getWorkItems` 2, `getRuns` 1 or 2 by the event loop's turns). Here the dashboard reads
+    // runs and items other parts read too, so they are remembered; that its own lookups join the
+    // turn's batch is the unit test's ("the dashboard's run lookups join the turn's batch").
+    for (const by of [small.store.by, big.store.by]) {
+      expect(by.getWorkItems).toBe(2);
+      expect(by.getRuns).toBeLessThanOrEqual(2);
+    }
     // Dashboard PRD 8.1, from the rows and records the store itself writes: the strict week.
     expect(big.view.window.mergedInWeek).toBe(30);
     expect(big.view.ended).toEqual([{ app: APP, state: 'merged', count: 30 }]);

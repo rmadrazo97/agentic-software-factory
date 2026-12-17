@@ -12,6 +12,7 @@ import {
   type ActionOutput,
   type AutoMergeBlocker,
   type BriefUndo,
+  DIGEST_DASHBOARD_ROWS_MAX,
   DIGEST_REFUSAL_EVENTS,
   type DigestView,
   DigestViewSchema,
@@ -181,6 +182,8 @@ interface CtxOpts {
   undos?: { key: string; undo: BriefUndo }[] | 'fail';
   /** Dashboard PRD 8.1: the runs `store.getRun` fails for. */
   runsFail?: string[];
+  /** Dashboard PRD 8.1: a store with the batched run read, each call's IDs recorded here. */
+  runBatches?: string[][];
   /** The warnings logged, by event and fields. */
   warns?: [string, unknown][];
 }
@@ -260,6 +263,12 @@ function makeCtx(o: CtxOpts) {
       if (o.runsFail?.includes(id)) throw new Error('store down');
       return o.runs?.find((r) => r.id === id) ?? null;
     },
+    ...(o.runBatches && {
+      getRuns: async (ids: string[]) => {
+        o.runBatches?.push([...ids].sort());
+        return (o.runs ?? []).filter((r) => ids.includes(r.id));
+      },
+    }),
     mergedUndos: async () => {
       if (o.undos === 'fail') throw new Error('store down');
       return o.undos ?? [];
@@ -1746,6 +1755,7 @@ describe('digest dashboard fields (dashboard PRD 8.1)', () => {
     move(log, 2, t(1), 'running', 'failed', 'limit');
     move(log, 3, t(1), 'triaged', 'cancelled', 'closed');
     move(log, 4, t(1), 'triaged', 'cancelled', 'expired'); // the daily tick expired an agent's finding
+    move(log, 8, t(1), 'running', 'failed', 'expired'); // a failed move that expired is carved out too
     move(log, 7, t(-2), 'triaged', 'cancelled', 'expired'); // last week
     // Run-less steps (triage) take the item's app and no model.
     log.add('step.ended', t(0.5), { ...STEP_ENDED, reportedCostUsd: 0.25 }, { workItemId: uuid('1', 3) });
@@ -1758,10 +1768,12 @@ describe('digest dashboard fields (dashboard PRD 8.1)', () => {
         itemOf(3, { app: 'api' }),
         itemOf(4, { origin: 'agent', raise: { closeReason: 'expired' } as WorkItem['raise'] }),
         itemOf(7),
+        itemOf(8, { app: 'ops' }),
       ],
     }).digests.build(WEEK, caller());
     expect(v.ended).toEqual([
       { app: 'api', state: 'cancelled', count: 1 },
+      { app: 'ops', state: 'expired', count: 1 },
       { app: 'web', state: 'expired', count: 1 },
       { app: 'web', state: 'failed', count: 1 },
     ]);
@@ -1793,6 +1805,57 @@ describe('digest dashboard fields (dashboard PRD 8.1)', () => {
       { app: 'api', count: 1 },
       { app: 'web', count: 1 },
     ]);
+  });
+
+  it('the all-apps steps row is the median of the raw values, not a median of the app medians', async () => {
+    const log = new Log();
+    const step = (run: number, at: number, minutes: number, state: 'ok' | 'failed' = 'ok') =>
+      log.add(
+        'step.ended',
+        t(at),
+        { ...STEP_ENDED, kind: 'build', state, wallMs: minutes * 60_000 },
+        { workItemId: uuid('1', run), runId: uuid('2', run) },
+      );
+    // web: 1, 1 and 1 minutes; api: 10 minutes ok and one failed step (counted, not in the median).
+    for (const [k, at] of [1, 1.1, 1.2].entries()) step(k + 1, at, 1);
+    step(4, 2, 10);
+    step(5, 2.1, 30, 'failed');
+    const v = await makeCtx({
+      log,
+      items: [1, 2, 3, 4, 5].map((n) => itemOf(n)),
+      runs: [runOf(1), runOf(2), runOf(3), runOf(4, { app: 'api' }), runOf(5, { app: 'api' })],
+    }).digests.build(WEEK, caller());
+    expect(v.steps).toEqual([
+      { app: 'api', kind: 'build', count: 2, medianMinutes: 10 },
+      { app: 'web', kind: 'build', count: 3, medianMinutes: 1 },
+      // Over 1, 1, 1 and 10: 1 (a median of the two app medians would be 5.5).
+      { app: null, kind: 'build', count: 5, medianMinutes: 1 },
+    ]);
+  });
+
+  it('a list over the row cap is omitted and logged; at the cap it is served', async () => {
+    // One ending per app: as many `ended` rows as apps.
+    const endings = (apps: number) => {
+      const log = new Log();
+      for (const n of range(1, apps)) move(log, n, t(1), 'triaged', 'cancelled');
+      change(log, { n: apps + 1, opened: t(2) });
+      return { log, items: range(1, apps + 1).map((n) => itemOf(n, { app: `app-${n}` })) };
+    };
+    const over = endings(DIGEST_DASHBOARD_ROWS_MAX);
+    const warns: [string, unknown][] = [];
+    const v = await makeCtx({ ...over, runs: [runOf(DIGEST_DASHBOARD_ROWS_MAX + 1)], warns }).digests.build(
+      WEEK,
+      caller(),
+    );
+    expect(v).not.toHaveProperty('ended');
+    expect(warns).toContainEqual(['observe.digest.part_unavailable', { part: 'ended' }]);
+    expect(v.window.mergedInWeek).toBe(1);
+    expect(v.takenBack).toEqual([]);
+    expect(v.steps?.map((s) => s.count)).toEqual([1, 1]);
+    expect(DigestViewSchema.safeParse(v).success).toBe(true);
+    const at = endings(DIGEST_DASHBOARD_ROWS_MAX - 1);
+    const w = await makeCtx({ ...at, runs: [runOf(DIGEST_DASHBOARD_ROWS_MAX)] }).digests.build(WEEK, caller());
+    expect(w.ended).toHaveLength(DIGEST_DASHBOARD_ROWS_MAX);
   });
 
   it('a part that throws or is out of shape is omitted and logged; the digest still answers', async () => {
@@ -1840,16 +1903,52 @@ describe('digest dashboard fields (dashboard PRD 8.1)', () => {
     expect(DigestViewSchema.safeParse(m).success).toBe(true);
   });
 
+  it("the dashboard's run lookups join the turn's batch: no read of their own", async () => {
+    const log = new Log();
+    runFailed(log, 1, 1, t(1), 'limit'); // the limit failures read run 1 in the first turn
+    log.add('step.ended', t(2), STEP_ENDED, { workItemId: uuid('1', 2), runId: uuid('2', 30) }); // the dashboard alone
+    const runBatches: string[][] = [];
+    const v = await makeCtx({
+      log,
+      items: [itemOf(1), itemOf(2)],
+      runs: [runOf(1, { reason: 'limit' }), runOf(30, { workItemId: uuid('1', 2) })],
+      runBatches,
+    }).digests.build(WEEK, caller());
+    expect(runBatches).toEqual([[uuid('2', 1), uuid('2', 30)]]);
+    expect(v.failedRuns).toEqual({ total: 1, byReason: [{ app: 'web', reason: 'limit', count: 1 }] });
+  });
+
   it('never per person: only app, state, model, kind and reason name a row', async () => {
     const log = new Log();
     change(log, { n: 1, opened: t(1) });
-    const v = await makeCtx({ log, items: [itemOf(1)], runs: [runOf(1)] }).digests.build(WEEK, caller());
+    runFailed(log, 2, 2, t(2), 'checks');
+    const v = await makeCtx({
+      log,
+      items: [itemOf(1), itemOf(2)],
+      runs: [runOf(1), runOf(2)],
+      undos: [{ key: 'ASF-9', undo: takeBack('ASF-1') }],
+    }).digests.build(WEEK, caller());
+    // Every part holds a row, so every row's keys are walked.
+    for (const rows of [v.ended, v.takenBack, v.spend, v.steps, v.failedRuns?.byReason]) {
+      expect(rows?.length).toBeGreaterThan(0);
+    }
     const keys = new Set(
       [v.ended, v.takenBack, v.spend, v.steps, v.failedRuns?.byReason].flatMap((rows) =>
         (rows ?? []).flatMap((r) => Object.keys(r)),
       ),
     );
-    expect([...keys].sort()).toEqual(['app', 'count', 'kind', 'medianMinutes', 'model', 'state', 'stepKind', 'usd']);
+    expect([...keys].sort()).toEqual([
+      'app',
+      'count',
+      'kind',
+      'medianMinutes',
+      'model',
+      'reason',
+      'state',
+      'stepKind',
+      'usd',
+    ]);
+    expect(Object.keys(v.failedRuns ?? {}).sort()).toEqual(['byReason', 'total']);
   });
 });
 
