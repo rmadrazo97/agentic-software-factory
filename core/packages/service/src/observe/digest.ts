@@ -8,6 +8,8 @@
 // V1 plan, item 9: `results` from each merged request's own log, read to its end.
 // v0.8 (V8-6): the heartbeat blocks, the no-owner line, the value note line, the host sessions and
 // v0.7's month line (`digest-launch.ts`), each read on its own and left out when it cannot be read.
+// Dashboard PRD 8.1: the runs and items of the week's rows (batched, `digest-reads.ts`) and the merged
+// undos, read with the rest; a read that fails leaves out only the dashboard parts that need it.
 import {
   BranchNameSchema,
   DIGEST_NEEDS_YOU_MAX,
@@ -22,6 +24,7 @@ import {
 } from '@asf/api';
 import type { Caller, Digests, ServiceContext } from '../context.js';
 import { localModeViewOf } from '../local-mode.js';
+import { takenBackBy } from '../undo/taken-back.js';
 import { teamSize } from '../value/facts.js';
 import { type AutoMergeRun, autoMergeBlock, autoMergeRuns, isLaterChange, revertedAfter } from './digest-automerge.js';
 import {
@@ -166,6 +169,10 @@ async function buildFor(
     window.countsOnly ? [] : [...merged].map(([id, at]) => mergedRequest(ctx, requests, id, at)),
   );
 
+  // Dashboard PRD 8.1: the strict week's runs and items, whatever the window (raw counts, so under
+  // `countsOnly` too), and the undos only when something merged in the week.
+  const lookups = dashboardLookups(rows, start, end);
+
   const [
     leadStart,
     mergedRequests,
@@ -180,6 +187,9 @@ async function buildFor(
     refusals,
     health,
     raisedItems,
+    dashRuns,
+    dashItems,
+    undos,
   ] = await Promise.all([
     // Number 2's start per merged item, and number 5's opening per run published in the window.
     leadStarts(ctx, [...merged.keys()]),
@@ -196,6 +206,12 @@ async function buildFor(
     readHealth(ctx, config, rows, hbFrom, end),
     // A store that cannot list agent items fails the digest: `unverified` is never guessed as 0.
     ctx.store.raisedItems(),
+    // Dashboard PRD 8.1: in this turn, so they join the batched reads above; each fails on its own.
+    orNull(ctx, 'runs', () => byIds(lookups.runIds, (id) => ctx.store.getRun(id))),
+    orNull(ctx, 'items', () => byIds(lookups.itemIds, (id) => ctx.store.getWorkItem(id))),
+    orNull(ctx, 'undos', async () =>
+      lookups.mergedInWeek ? takenBackBy(await ctx.store.mergedUndos()) : new Map<string, string>(),
+    ),
   ]);
   return buildDigest({
     week,
@@ -224,7 +240,59 @@ async function buildFor(
     health,
     raisedItems,
     autoMerge: autoMergeBlock(amRuns, autoMergeChanged),
+    runs: dashRuns,
+    items: dashItems,
+    undos,
+    omitted: (part) => ctx.log.warn('observe.digest.part_unavailable', { part }),
   });
+}
+
+/**
+ * Dashboard PRD 8.1: the IDs the dashboard parts look up, from the strict week's rows: the runs of
+ * step ends and failed runs, the items of ending moves, merges and run-less steps.
+ */
+function dashboardLookups(
+  rows: readonly RunLogEntry[],
+  start: Date,
+  end: Date,
+): { runIds: string[]; itemIds: string[]; mergedInWeek: boolean } {
+  const runIds = new Set<string>();
+  const itemIds = new Set<string>();
+  let mergedInWeek = false;
+  for (const r of rows) {
+    if (r.at < start || r.at >= end) continue;
+    if (r.event === 'step.ended') {
+      if (r.runId !== null) runIds.add(r.runId);
+      else if (r.workItemId !== null) itemIds.add(r.workItemId);
+    } else if (r.event === 'run.transition' && r.data.to === 'failed' && r.runId !== null) {
+      runIds.add(r.runId);
+    } else if (r.event === 'item.transition' && r.workItemId !== null) {
+      if (r.data.to === 'merged' || r.data.to === 'cancelled' || r.data.to === 'failed') itemIds.add(r.workItemId);
+      if (r.data.to === 'merged') mergedInWeek = true;
+    }
+  }
+  return { runIds: [...runIds], itemIds: [...itemIds], mergedInWeek };
+}
+
+/** Each ID's record (batched by the build's store), the ones not found left out. */
+async function byIds<V>(ids: readonly string[], read: (id: string) => Promise<V | null>): Promise<Map<string, V>> {
+  const found = await Promise.all(ids.map(read));
+  const out = new Map<string, V>();
+  ids.forEach((id, k) => {
+    const v = found[k];
+    if (v !== null && v !== undefined) out.set(id, v);
+  });
+  return out;
+}
+
+/** A dashboard read that fails is logged and read as null: only the parts that need it are left out. */
+async function orNull<T>(ctx: DigestContext, read: string, fn: () => Promise<T>): Promise<T | null> {
+  try {
+    return await fn();
+  } catch {
+    ctx.log.warn('observe.digest.part_unavailable', { read });
+    return null;
+  }
 }
 
 /** Number 2's start per item: its first `brief.accepted`, else its first `run.created`. */

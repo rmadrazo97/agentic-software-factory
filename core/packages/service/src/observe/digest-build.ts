@@ -21,6 +21,9 @@
 // out from each merged request's own log (`requestEffort`). The first and the last are null under
 // three reviewers, as numbers 4 and 7: the gatherer passes that count, never who. The one actor read
 // here tells the approver's own approvals from an outsider's; it is never counted or output.
+// Dashboard PRD 8.1: raw counts and sums of the strict ISO week, per app (`dashboard`): how requests
+// ended, the merged ones taken back since, step spend and steps, and failed runs. Each is a part on
+// its own: one that throws or does not fit its schema is omitted (`omitted` names it), never guessed.
 import {
   DIGEST_NEEDS_YOU_MAX,
   DIGEST_REFUSAL_CHECKS,
@@ -36,8 +39,10 @@ import {
   type LogEventName,
   type RaisedItemView,
   RING0_HEARTBEAT,
+  type Run,
   type RunLogEntry,
   type WaitKind,
+  type WorkItem,
 } from '@asf/api';
 import { MIN_REVIEWERS } from '@asf/heartbeat';
 import { needsYouRaised, raisedDigest } from '@asf/raise';
@@ -123,6 +128,8 @@ export function heartbeatWindow(week: IsoWeek, rows: readonly RunLogEntry[], ear
     weeks,
     countsOnly,
     early,
+    // Dashboard PRD 8.1: the strict week's count, whatever the window (a raw count, so under `countsOnly` too).
+    mergedInWeek: inWeek,
     from: weeks === 4 ? from4 : start,
   };
 }
@@ -162,7 +169,23 @@ export interface DigestInput {
   raisedItems: readonly RaisedItemView[];
   /** v0.5: the window's auto-merge report (`autoMergeBlock`). */
   autoMerge: NonNullable<DigestView['autoMerge']>;
+  /**
+   * Dashboard PRD 8.1: the runs of the week's step ends and failed runs, by ID; null when they could
+   * not be read (the parts that need them are omitted). A row whose run is not here is skipped.
+   */
+  runs: ReadonlyMap<string, DashboardRun> | null;
+  /** The items of the week's ending moves and run-less steps, by ID; null when they could not be read. */
+  items: ReadonlyMap<string, DashboardItem> | null;
+  /** `takenBackBy(store.mergedUndos())`: each taken-back request's key to its undo's; null when unread. */
+  undos: ReadonlyMap<string, string> | null;
+  /** Told each dashboard part left out (the gatherer logs it); the view stays pure. */
+  omitted?: (part: DashboardPart) => void;
 }
+
+/** What the dashboard parts read of a run: its app, the model configured at its start, its reason. */
+export type DashboardRun = Pick<Run, 'app' | 'modelId' | 'reason'>;
+/** What they read of an item: its app and key, and whether it is an agent's finding that expired. */
+export type DashboardItem = Pick<WorkItem, 'app' | 'key' | 'origin' | 'raise'>;
 
 function median(xs: readonly number[]): number | null {
   if (xs.length === 0) return null;
@@ -449,7 +472,10 @@ export function limitFailedRuns(rows: readonly RunLogEntry[], start: Date, end: 
   return out;
 }
 
-/** The whole view, checked against the strict schema (a field out of shape fails closed). */
+/**
+ * The whole view, checked against the strict schema (a field out of shape fails closed). A dashboard
+ * part that fails is left out and named to `i.omitted` (the gatherer logs it); the rest still answers.
+ */
 export function buildDigest(i: DigestInput): DigestView {
   weekBounds(i.week); // throws on a week `isoWeekRange` refuses
   const { from: _from, ...window } = i.window;
@@ -467,7 +493,202 @@ export function buildDigest(i: DigestInput): DigestView {
     raised: raisedBlock(i.raisedItems, i.window.from, new Date(i.window.end)),
     autoMerge: i.autoMerge,
     results: results(i, mergedItems(i.rows, i.window.from, new Date(i.window.end)).size, i.window.countsOnly),
+    ...dashboard(i),
   } satisfies DigestView);
+}
+
+// ---- Dashboard PRD 8.1: the strict week's raw counts and sums, per app ----
+
+export const DASHBOARD_PARTS = ['ended', 'takenBack', 'spend', 'steps', 'failedRuns'] as const;
+export type DashboardPart = (typeof DASHBOARD_PARTS)[number];
+type DashboardFields = Pick<DigestView, DashboardPart>;
+
+const MINUTE_MS = 60_000;
+const ENDING_STATES: ReadonlySet<string> = new Set(['merged', 'cancelled', 'failed']);
+
+const need = <T>(x: T | null, what: string): T => {
+  if (x === null) throw new Error(`digest: ${what} not read`);
+  return x;
+};
+
+/** Counts by a composite key, in first-seen order of the key. */
+function tally<K>(): { add(key: string, of: K, n?: number): void; rows(): [K, number][] } {
+  const m = new Map<string, [K, number]>();
+  return {
+    add(key, of, n = 1) {
+      const hit = m.get(key);
+      if (hit) hit[1] += n;
+      else m.set(key, [of, n]);
+    },
+    rows: () => [...m.values()],
+  };
+}
+
+const byText = (...xs: (string | null)[]) => xs.map((x) => x ?? '').join('\u0000');
+/** In code-unit order (not the locale's, which may ignore the separators), so the order is fixed. */
+const sortBy = <T>(xs: T[], key: (x: T) => string): T[] =>
+  xs.sort((a, b) => {
+    const [ka, kb] = [key(a), key(b)];
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+
+/**
+ * The five dashboard parts, each on its own: built from the strict week's rows (never the heartbeat's
+ * window, never gated by `countsOnly`), then checked against its own schema field, so one that throws,
+ * is out of shape or is over `DIGEST_DASHBOARD_ROWS_MAX` rows is omitted without failing the rest.
+ */
+export function dashboard(i: DigestInput): Partial<DashboardFields> {
+  const { start, end } = weekBounds(i.week);
+  const week = i.rows.filter((r) => r.at >= start && r.at < end);
+  const builders: { [P in DashboardPart]: () => DashboardFields[P] } = {
+    ended: () => endedPart(i, week),
+    takenBack: () => takenBackPart(i, start, end),
+    spend: () => spendPart(i, week),
+    steps: () => stepsPart(i, week),
+    failedRuns: () => failedRunsPart(i, week),
+  };
+  const out: Partial<DashboardFields> = {};
+  for (const name of DASHBOARD_PARTS) {
+    try {
+      const checked = DigestViewSchema.shape[name].safeParse(builders[name]());
+      if (!checked.success || checked.data === undefined) throw new Error('digest: part out of shape');
+      Object.assign(out, { [name]: checked.data });
+    } catch {
+      i.omitted?.(name);
+    }
+  }
+  return out;
+}
+
+/** A step's app: its run's, or (a run-less step: triage, a session review) its item's; null when not found. */
+function stepApp(i: DigestInput, r: RunLogEntry): string | null {
+  if (r.runId !== null) return need(i.runs, 'runs').get(r.runId)?.app ?? null;
+  if (r.workItemId !== null) return need(i.items, 'items').get(r.workItemId)?.app ?? null;
+  return null;
+}
+
+/**
+ * One row per distinct item, classed by its last ending move of the week (by log order): `merged`,
+ * else `expired` when that move's reason is `expired`, else the state it moved to. An agent's
+ * finding that expired unaccepted (`raise.closeReason`) is not a request and is left out. Only that
+ * one (PRD 8.1's words): a finding a person closed (`cancelled`, no reason) or whose triage failed
+ * still counts here, an open question for the PRD's owner (the `raised` block counts it too).
+ */
+function endedPart(i: DigestInput, week: readonly RunLogEntry[]): NonNullable<DigestView['ended']> {
+  const items = need(i.items, 'items');
+  const last = new Map<string, RunLogEntry>();
+  for (const r of week) {
+    if (r.event !== 'item.transition' || r.workItemId === null || !ENDING_STATES.has(r.data.to)) continue;
+    const seen = last.get(r.workItemId);
+    if (seen === undefined || r.id > seen.id) last.set(r.workItemId, r);
+  }
+  type State = NonNullable<DigestView['ended']>[number]['state'];
+  const counts = tally<{ app: string; state: State }>();
+  for (const [itemId, r] of last) {
+    const item = items.get(itemId);
+    if (item === undefined || r.event !== 'item.transition') continue;
+    const state: State = r.data.to === 'merged' ? 'merged' : r.reason === 'expired' ? 'expired' : (r.data.to as State);
+    if (state === 'expired' && item.origin === 'agent' && item.raise?.closeReason === 'expired') continue;
+    counts.add(byText(item.app, state), { app: item.app, state });
+  }
+  return sortBy(
+    counts.rows().map(([k, count]) => ({ ...k, count })),
+    (x) => byText(x.app, x.state),
+  );
+}
+
+/** The week's merged items taken back as of now, per app (`takenBackBy` skips a go-back without keys). */
+function takenBackPart(i: DigestInput, start: Date, end: Date): NonNullable<DigestView['takenBack']> {
+  const items = need(i.items, 'items');
+  const undos = need(i.undos, 'undos');
+  const counts = tally<string>();
+  for (const itemId of mergedItems(i.rows, start, end).keys()) {
+    const item = items.get(itemId);
+    if (item !== undefined && undos.has(item.key)) counts.add(item.app, item.app);
+  }
+  return sortBy(
+    counts.rows().map(([app, count]) => ({ app, count })),
+    (x) => x.app,
+  );
+}
+
+/** `step.ended` cost per app, the run's configured model (null: a run-less step) and step kind. */
+function spendPart(i: DigestInput, week: readonly RunLogEntry[]): NonNullable<DigestView['spend']> {
+  type Row = NonNullable<DigestView['spend']>[number];
+  const sums = tally<Omit<Row, 'usd'>>();
+  for (const r of week) {
+    if (r.event !== 'step.ended' || r.data.reportedCostUsd === null) continue;
+    const app = stepApp(i, r);
+    if (app === null) continue;
+    const model = r.runId === null ? null : (need(i.runs, 'runs').get(r.runId)?.modelId ?? null);
+    sums.add(byText(app, model, r.data.kind), { app, model, stepKind: r.data.kind }, r.data.reportedCostUsd);
+  }
+  return sortBy(
+    sums.rows().map(([k, usd]) => ({ ...k, usd: round(usd, 4) })),
+    (x) => byText(x.app, x.model, x.stepKind),
+  );
+}
+
+/**
+ * Steps ended in the week per app and kind: `count` over every end state, the median minutes over
+ * those that ended ok. Then one `app: null` row per kind from the same steps' raw values (medians
+ * do not combine), so its count is the sum of the app rows.
+ */
+function stepsPart(i: DigestInput, week: readonly RunLogEntry[]): NonNullable<DigestView['steps']> {
+  type Row = NonNullable<DigestView['steps']>[number];
+  const groups = new Map<string, { app: string | null; kind: Row['kind']; count: number; okMs: number[] }>();
+  const add = (app: string | null, kind: Row['kind'], ok: boolean, wallMs: number) => {
+    const key = byText(app, kind);
+    const g = groups.get(key) ?? { app, kind, count: 0, okMs: [] };
+    g.count += 1;
+    if (ok) g.okMs.push(wallMs);
+    groups.set(key, g);
+  };
+  for (const r of week) {
+    if (r.event !== 'step.ended') continue;
+    const app = stepApp(i, r);
+    if (app === null) continue;
+    add(app, r.data.kind, r.data.state === 'ok', r.data.wallMs);
+    add(null, r.data.kind, r.data.state === 'ok', r.data.wallMs);
+  }
+  return sortBy(
+    [...groups.values()].map(({ app, kind, count, okMs }) => {
+      const m = median(okMs);
+      return { app, kind, count, medianMinutes: m === null ? null : round(m / MINUTE_MS, 2) };
+    }),
+    // The all-apps rows last.
+    (x) => byText(x.app === null ? '\uffff' : x.app, x.kind),
+  );
+}
+
+/**
+ * Runs moved to `failed` in the week, once each (a retry is a new run, so it counts again); triage
+ * failures (no run) and cancelled runs are not here. A failure with no reason (the row's, else the
+ * run's) cannot be classed and is skipped, so `total` is the sum of `byReason` and a per-app total
+ * agrees with the factory's.
+ */
+function failedRunsPart(i: DigestInput, week: readonly RunLogEntry[]): NonNullable<DigestView['failedRuns']> {
+  const runs = need(i.runs, 'runs');
+  type Row = NonNullable<DigestView['failedRuns']>['byReason'][number];
+  const seen = new Set<string>();
+  const counts = tally<Omit<Row, 'count'>>();
+  let total = 0;
+  for (const r of week) {
+    if (r.event !== 'run.transition' || r.data.to !== 'failed' || r.runId === null || seen.has(r.runId)) continue;
+    const run = runs.get(r.runId);
+    const reason = r.reason ?? run?.reason ?? null;
+    if (run === undefined || reason === null) continue;
+    seen.add(r.runId);
+    total += 1;
+    counts.add(byText(run.app, reason), { app: run.app, reason });
+  }
+  return {
+    total,
+    byReason: sortBy(
+      counts.rows().map(([k, count]) => ({ ...k, count })),
+      (x) => byText(x.app, x.reason),
+    ),
+  };
 }
 
 /**
