@@ -3,7 +3,7 @@
 // sets the requester once; `needsYou` shows a checked public undecided item as a `raised` row and
 // never as a `brief` row; unverified, pending and private ones are counts; nothing shows the
 // raised title or text; the draft expiry leaves agent items to the raise module.
-import { ApiError, type DraftBrief, type RaiseInput, type Repo, type WorkItem } from '@asf/api';
+import { ApiError, type DraftBrief, RAISED_EXPIRY_DAYS, type RaiseInput, type Repo, type WorkItem } from '@asf/api';
 import { prepareRaise } from '@asf/raise';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -290,6 +290,8 @@ describe.skipIf(!hasDatabase)('agent items: needsYou (raised rows and counts; in
         raisedBy: 'core:implementer',
         evidence: 'checked',
         occurrences: 1,
+        // Inbox reads: when the daily sweep closes it, never its title on the CLI.
+        expiresAt: expect.any(String),
       },
     ]);
     const briefKeys = out.rows.filter((r) => r.kind === 'brief').map((r) => r.key);
@@ -303,6 +305,23 @@ describe.skipIf(!hasDatabase)('agent items: needsYou (raised rows and counts; in
 
     const mine = await w.http.call('needsYou', { app: 'my-app' }, caller());
     expect(mine.rows.filter((r) => r.kind === 'raised')).toHaveLength(1);
+  });
+
+  it('Inbox reads: every door gets the expiry, only the console the brief title', async () => {
+    const checked = await raised(w, {}, 'checked');
+    await triage(w, checked.key);
+    const want = new Date(checked.createdAt.getTime() + RAISED_EXPIRY_DAYS * 86_400_000).toISOString();
+    for (const door of ['cli', 'mcp', 'slack'] as const) {
+      const out = await w.http.call('needsYou', {}, caller(door));
+      const row = out.rows.find((r) => r.kind === 'raised' && r.key === checked.key);
+      expect(row, door).toMatchObject({ expiresAt: want });
+      expect(row, door).not.toHaveProperty('title');
+      noCanary(out);
+    }
+    const out = await w.http.call('needsYou', {}, caller('console'));
+    const row = out.rows.find((r) => r.kind === 'raised' && r.key === checked.key);
+    expect(row).toMatchObject({ title: `Fix ${CANARY_TITLE}`, expiresAt: want });
+    expect(JSON.stringify(out)).not.toContain(CANARY_TEXT);
   });
 
   it('a failed triage of an unverified or private agent item is in no row; a checked public one is', async () => {

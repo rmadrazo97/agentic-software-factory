@@ -71,6 +71,9 @@ describe('each command calls exactly one catalogue action', () => {
     ['status asf-3', 'status', { key: 'ASF-3' }],
     ['needs-you', 'needsYou', {}],
     ['needs you', 'needsYou', {}],
+    // Inbox reads.
+    ['whoami', 'whoami', {}],
+    ['history', 'history', { limit: 10 }],
     ['pause', 'pause', {}],
     ['resume', 'resume', {}],
     ['kill ASF-3', 'kill', { key: 'ASF-3' }],

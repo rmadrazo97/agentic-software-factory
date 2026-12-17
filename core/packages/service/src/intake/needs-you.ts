@@ -12,7 +12,7 @@
 // with `handOver` saying whether it is ready or needs a decision, and why; a failed run says why too.
 // Inbox reads: `blocked` rows (a run a build or fix step stopped) and `level-wait` rows (a run whose
 // person lost the level it needs), each with its expiry; question rows carry the item's title and
-// raised rows their brief's title on the CLI and the console; rows that expire say when.
+// raised rows their brief's title on the console only; rows that expire say when.
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -69,11 +69,12 @@ export async function handleNeedsYou(
   const now = ctx.clock.now();
   let unavailable = config === null; // no applied config: the app list (and so session rows) is unknown
 
-  // As `status`: an agent item's brief title only on the CLI and the console (review F4); a blocked
-  // run's reason on the doors that show open questions (never Slack).
+  // An unaccepted agent item's brief title only on the console, whose Inbox lists it (review F4,
+  // inv-41: the CLI reads it on the accept screen); a blocked run's reason on the doors that show
+  // open questions (never Slack).
   const door = caller?.door;
   const briefs = await briefRows(ctx, app, now);
-  const raised = await raisedRows(ctx, app, door === 'cli' || door === 'console');
+  const raised = await raisedRows(ctx, app, door === 'console');
   unavailable ||= raised === null;
   const questions = await questionRows(ctx, app, now);
   const runPrs = await runPrRows(ctx, app);
@@ -160,7 +161,7 @@ export async function handleNeedsYou(
 
 /**
  * v0.5: the `raised` rows and counts, or null when the items could not be read (missing, not empty).
- * Each row says when the daily sweep closes it, and on the CLI and the console its brief's title.
+ * Each row says when the daily sweep closes it, and on the console its brief's title.
  */
 async function raisedRows(
   ctx: ServiceContext,

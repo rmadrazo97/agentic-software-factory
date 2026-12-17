@@ -42,6 +42,9 @@ describe('catalogue', () => {
         'retry',
         'status',
         'takeover',
+        // Inbox reads.
+        'whoami',
+        'history',
       ].sort(),
     );
   });

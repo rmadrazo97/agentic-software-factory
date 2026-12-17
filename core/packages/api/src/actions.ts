@@ -492,9 +492,10 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
    * v0.5 §5: an agent-raised item to decide (`raised:<key>`): checked evidence, undecided, not
    * private. At most `NEEDS_YOU_RAISED_MAX` rows; the rest, unverified, pending and private items
    * are counts on the answer (`raisedTotal`, `raisedUnverified`, `raisedPending`, `raisedPrivate`).
-   * Never its text. Its brief's title only on the CLI and the console, the doors where `status`
-   * shows it too (review F4); on the other doors no title. `expiresAt`: when the daily sweep closes
-   * it (`RAISED_EXPIRY_DAYS` after it was raised). Both absent from an older service.
+   * Never its text. Its brief's title only on the console, whose Inbox lists it (`status` shows it
+   * there too, review F4); no other door gets a title here (inv-41: the CLI reads it on the accept
+   * screen, by choice, and an agent never). `expiresAt`: when the daily sweep closes it
+   * (`RAISED_EXPIRY_DAYS` after it was raised). Both absent from an older service.
    */
   z
     .object({
@@ -2147,9 +2148,10 @@ export type McpActionName = { [N in ActionName]: Actions[N]['mcpTool'] extends n
 export const MCP_ACTION_NAMES = ACTION_NAMES.filter((n) => ACTIONS[n].mcpTool !== null) as McpActionName[];
 /**
  * Read-only actions kept off `/session` all the same. v0.4 §3.2: `digest` (a session's agent has
- * no use for the owner's weekly numbers, and v0.3's list is closed).
+ * no use for the owner's weekly numbers, and v0.3's list is closed). The Inbox reads `whoami` and
+ * `history` are the owner's doors' too, so the list stays closed.
  */
-export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly ActionName[];
+export const MCP_SESSION_EXCLUDED = ['digest', 'whoami', 'history'] as const satisfies readonly ActionName[];
 /**
  * v1.x (V1x contracts design §3, inv-X-1): actions of optional modules. The static catalogue grows
  * here; the served one (`ACTIONS`, from which every door's list, the HTTP routes and the MCP tools

@@ -266,7 +266,7 @@ describe('close, needs-you, status and the digest (§5 actions.ts)', () => {
     expect(ONBOARD_GAP_CODES).toEqual(['code-health-job-missing', 'code-health-not-required', 'diff-coverage-missing']);
   });
 
-  it('the raised row: checked evidence, codes, names and counts; never a title or text', () => {
+  it('the raised row: checked evidence, codes, names and counts; a title only as the brief title, never text', () => {
     const row = {
       kind: 'raised',
       id: 'raised:ASF-3',
@@ -278,7 +278,11 @@ describe('close, needs-you, status and the digest (§5 actions.ts)', () => {
     };
     expect(NeedsYouRowSchema.safeParse(row).success).toBe(true);
     expect(NeedsYouRowSchema.safeParse({ ...row, evidence: 'unverified' }).success).toBe(false);
-    expect(NeedsYouRowSchema.safeParse({ ...row, title: 'x' }).success).toBe(false);
+    // Inbox reads: the brief's title (the console only, the service's choice) and the expiry.
+    expect(NeedsYouRowSchema.safeParse({ ...row, title: 'x', expiresAt: '2026-12-31T00:00:00.000Z' }).success).toBe(
+      true,
+    );
+    expect(NeedsYouRowSchema.safeParse({ ...row, text: 'x' }).success).toBe(false);
     expect(NeedsYouRowSchema.safeParse({ ...row, dedupeKey: 'k' }).success).toBe(false);
     expect(NeedsYouRowSchema.safeParse({ ...row, raisedBy: 'Some Person' }).success).toBe(false);
     const counts = ACTIONS.needsYou.output.shape;

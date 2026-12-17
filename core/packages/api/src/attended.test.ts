@@ -219,7 +219,8 @@ describe('refusal rules and the catalogue (v0.2 §5)', () => {
     expect(SESSION_HEAD_REFUSAL_RULES['forbidden-path']).toBe('session-head-forbidden-path');
   });
   it('v0.2 added no action; v0.3 adds answer, onboard and takeover and puts retry on every door', () => {
-    expect(ACTION_NAMES).toHaveLength(18); // v0.4 adds digest, v0.5 close, v0.8 replay, GH-115 part 3 adjust and cancel
+    // v0.4 adds digest, v0.5 close, v0.8 replay, GH-115 part 3 adjust and cancel, the Inbox reads whoami and history.
+    expect(ACTION_NAMES).toHaveLength(20);
     expect(doorHolds('slack', 'retry')).toBe(true);
     // The console door (2026-12-16) holds it too, with the person's sign-in.
     expect([...ACTIONS.retry.doors].sort()).toEqual(['cli', 'console', 'mcp', 'slack']);

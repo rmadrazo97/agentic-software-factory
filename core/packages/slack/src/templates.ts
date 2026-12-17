@@ -126,7 +126,7 @@ function controlPrLink(pr: { number: number; url: string } | undefined): string 
 // ---- replies to commands ----
 
 export const HELP =
-  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> wrong|not-worth-it|duplicate|later` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `replay --runner <name>` · `pause` · `resume` · `kill <key>` · `kill --app <name>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
+  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `whoami` · `history` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> wrong|not-worth-it|duplicate|later` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `replay --runner <name>` · `pause` · `resume` · `kill <key>` · `kill --app <name>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
 
 const HELP_PROBLEM: Record<HelpProblem, string> = {
   unknown: 'Not a command.',
@@ -143,6 +143,35 @@ const HELP_PROBLEM: Record<HelpProblem, string> = {
 
 export function help(problem: HelpProblem | null): string {
   return problem ? `${HELP_PROBLEM[problem]} ${HELP}` : HELP;
+}
+
+// ---- Inbox reads ----
+
+/** How many finished requests `history` posts (the CLI pages through the rest). */
+export const HISTORY_POST_MAX = 10;
+
+export function whoami(w: ActionOutput<'whoami'>): string {
+  return join([
+    w.login === null ? 'Nobody signed in' : `${field(w.login)}${w.owner ? ' (the owner)' : ''}`,
+    `level ${w.level ?? 'not read'}`,
+    `decide here: ${w.canDecide ? 'yes' : 'no'}`,
+    `run control here: ${w.canAct ? 'yes' : 'no'}`,
+    `decision doors: ${w.decisionDoors.join(', ')}`,
+  ]);
+}
+
+export function history(h: ActionOutput<'history'>): string {
+  if (h.items.length === 0) return 'Nothing finished yet.';
+  const rows = h.items.map((r) =>
+    join([
+      `${r.key} ${r.state}${r.reason ? ` (${r.reason})` : ''}`,
+      field(r.app),
+      r.title ? title(r.title) : '',
+      r.at,
+      r.prUrl ? link(r.prUrl, 'pull request') : '',
+    ]),
+  );
+  return [...rows, ...(h.next ? [`More on the CLI: ${code('factory history')}`] : [])].join('\n');
 }
 
 export function cliOnly(name: string): string {

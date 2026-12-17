@@ -687,6 +687,8 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
       state: 'waiting',
       waitKind: 'review',
       title: 'Run 0',
+      // Inbox reads: when the review wait ends.
+      expiresAt: new Date(w.t.clock.now().getTime() + 14 * DAY).toISOString(),
     });
 
     const failed = out.rows.filter((r) => r.kind === 'failed-run');
