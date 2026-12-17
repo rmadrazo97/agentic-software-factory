@@ -867,7 +867,13 @@ export function alertsDigestLine(a: z.infer<typeof AlertWeekCountsSchema>): stri
  */
 export const DIGEST_ENDED_STATES = ['merged', 'cancelled', 'expired', 'failed'] as const;
 export type DigestEndedState = (typeof DIGEST_ENDED_STATES)[number];
-/** Dashboard PRD 8.1: the most rows one of the digest's per-app dashboard lists holds. */
+/**
+ * Dashboard PRD 8.1: the most rows one of the digest's per-app dashboard lists holds. Apps are not
+ * bounded, so a large install can produce more (`steps` is (apps + 1) x step kinds, `byReason` apps x
+ * reasons, `spend` apps x models x step kinds). The producer must check each list against this cap
+ * and omit the whole part when it is over, like a part that throws: one list over the cap would
+ * otherwise fail the output check of the whole digest.
+ */
 export const DIGEST_DASHBOARD_ROWS_MAX = 2000;
 
 const dashboardCount = z.number().int().nonnegative();
@@ -1090,7 +1096,8 @@ export const DigestViewSchema = z
      * Dashboard PRD 8.1: the console Dashboard's raw counts and sums. Each is the strict ISO week
      * (never the heartbeat's 4-week window), per app, never per person, and served under
      * `countsOnly` too (they are not the ratios the small-count rule protects). Each is optional:
-     * absent means "not reported by this factory" (an older factory, or that part failed).
+     * absent means "not reported by this factory" (an older factory, that part failed, or it was
+     * over `DIGEST_DASHBOARD_ROWS_MAX` rows).
      */
     /**
      * Requests that ended in the week, one per distinct item, classed by its last ending move in the

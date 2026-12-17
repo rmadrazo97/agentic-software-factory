@@ -73,6 +73,20 @@ describe('DigestView dashboard fields (PRD 8.1)', () => {
     ).toBe(true);
   });
 
+  it('takes every list at exactly the row cap', () => {
+    const full = <T>(row: T): T[] => Array(DIGEST_DASHBOARD_ROWS_MAX).fill(row);
+    expect(
+      ok({
+        ...FULL,
+        ended: full(FULL.ended?.[0]),
+        takenBack: full({ app: 'example-shop', count: 1 }),
+        spend: full(FULL.spend?.[0]),
+        steps: full(FULL.steps?.[0]),
+        failedRuns: { total: 1, byReason: full({ app: 'example-api', reason: 'checks', count: 1 }) },
+      }),
+    ).toBe(true);
+  });
+
   const spend0 = FULL.spend?.[0];
   const step0 = FULL.steps?.[0];
   const ended0 = FULL.ended?.[0];
@@ -117,6 +131,20 @@ describe('DigestView dashboard fields (PRD 8.1)', () => {
     ['an ended list over the row cap', { ...FULL, ended: Array(DIGEST_DASHBOARD_ROWS_MAX + 1).fill(ended0) }],
     ['a spend list over the row cap', { ...FULL, spend: Array(DIGEST_DASHBOARD_ROWS_MAX + 1).fill(spend0) }],
     ['a steps list over the row cap', { ...FULL, steps: Array(DIGEST_DASHBOARD_ROWS_MAX + 1).fill(step0) }],
+    [
+      'a taken-back list over the row cap',
+      { ...FULL, takenBack: Array(DIGEST_DASHBOARD_ROWS_MAX + 1).fill({ app: 'example-shop', count: 1 }) },
+    ],
+    [
+      'a byReason list over the row cap',
+      {
+        ...FULL,
+        failedRuns: {
+          total: 1,
+          byReason: Array(DIGEST_DASHBOARD_ROWS_MAX + 1).fill({ app: 'example-api', reason: 'checks', count: 1 }),
+        },
+      },
+    ],
   ])('refuses %s', (_label, v) => {
     expect(ok(v)).toBe(false);
   });
