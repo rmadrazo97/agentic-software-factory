@@ -143,6 +143,9 @@ export const ACTION_LEVELS = {
   pause: 'build',
   resume: 'build',
   replay: 'ship',
+  // Inbox reads.
+  whoami: 'propose',
+  history: 'propose',
 } as const satisfies Record<PersonAction, PersonLevel>;
 
 export function requiredLevel(action: PersonAction): PersonLevel {

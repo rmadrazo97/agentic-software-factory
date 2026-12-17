@@ -113,6 +113,7 @@ import { createOps, type DefencePageDeps, maliciousPageText, type OpsDeps, readO
 import { createPackSource } from './packs/index.js';
 import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
+import { whoami } from './people/whoami.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
 import { operationsServed, operationsView } from './run/operations-view.js';
@@ -271,6 +272,8 @@ function coreModule(
     name: 'core',
     register(ctx, http) {
       http.handle('config', (input) => configAction(ctx, mcpUrl(), input, consoleToken));
+      // Inbox: who the caller is on this door, and what would pass now.
+      http.handle('whoami', async (input, caller) => whoami(ctx.factory.current(), input, caller, ctx.clock.now()));
     },
     async tick(ctx) {
       const t = now().getTime();

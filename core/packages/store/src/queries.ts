@@ -21,6 +21,7 @@ export function bindQueries(db: Db): StoreQueries {
     getWorkItem: (id) => items.getWorkItem(db, id),
     getWorkItemByKey: (key) => items.getWorkItemByKey(db, key),
     listWorkItems: (f) => items.listWorkItems(db, f),
+    listFinishedItems: (f) => items.listFinishedItems(db, f),
     moveItem: (id, m) => db.atomic((t) => items.moveItemIn(t, id, m)),
     setItemRoute: (id, route) => items.setItemRoute(db, id, route),
 

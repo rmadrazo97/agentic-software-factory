@@ -19,6 +19,8 @@ export type SlackApi = Pick<
   | 'request'
   | 'status'
   | 'needsYou'
+  | 'whoami'
+  | 'history'
   | 'pause'
   | 'resume'
   | 'kill'
@@ -163,6 +165,14 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
       case 'needs-you': {
         const r = await call('needsYou', () => o.api.needsYou({}));
         return r.ok ? t.needsYou(r.value) : r.reply;
+      }
+      case 'whoami': {
+        const r = await call('whoami', () => o.api.whoami({}));
+        return r.ok ? t.whoami(r.value) : r.reply;
+      }
+      case 'history': {
+        const r = await call('history', () => o.api.history({ limit: t.HISTORY_POST_MAX }));
+        return r.ok ? t.history(r.value) : r.reply;
       }
       case 'pause': {
         const r = await call('pause', () => o.api.pause({}));

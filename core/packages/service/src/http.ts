@@ -444,7 +444,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       o.log.info('http.person_refused', { action: name, door, rule: 'sign-in-again' });
       throw new ApiError('refused', `sign in on the console to ${name}`, 'sign-in-again');
     }
-    const base: Caller = { door, owner: { ...o.owner }, actor: actorOf(door), ...extra };
+    const base: Caller = {
+      door,
+      owner: { ...o.owner },
+      actor: actorOf(door),
+      ...extra,
+      // Inbox `whoami`: the verified person, when the call named one.
+      ...(user !== null ? { user: { login: user.login, id: user.id } } : {}),
+    };
     // `accept` binds its own person from its `userToken` (intake/accept.ts), whatever door token sent it.
     if (!o.authorizeCall || name === 'accept') return base;
     // GH-115 part 3: a console decision verifies the owner's own `userToken` in its handler

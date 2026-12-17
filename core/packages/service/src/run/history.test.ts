@@ -1,0 +1,192 @@
+// Inbox `history` on the real store: finished requests newest first, paged with no row skipped or
+// repeated, filtered by state (`expired` and `taken-back` read from the stored state), scoped to an
+// app, with titles as `status` shows them.
+import { type ActionOutput, type DraftBrief, type HistoryRow, ownerActor, type Repo, type WorkItem } from '@asf/api';
+import { FakeForge, fakeRepo } from '@asf/seams/fakes';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ServiceContext } from '../context.js';
+import { intakeModule } from '../intake/index.js';
+import {
+  caller,
+  effectiveConfig,
+  freshDatabase,
+  hasDatabase,
+  makeCtx,
+  OWNER,
+  RecordingHttp,
+  type TestCtx,
+  type TestDb,
+} from '../intake/testing/harness.js';
+import { triageNext } from '../intake/triage.js';
+import { history } from './history.js';
+
+const BRIEF: DraftBrief = {
+  route: 'direct',
+  title: 'Add a --json flag to export',
+  intent: 'The export command prints JSON when --json is given.',
+  acceptance: ['`export --json` prints valid JSON'],
+  questions: [],
+};
+
+interface World {
+  db: TestDb;
+  forge: FakeForge;
+  t: TestCtx;
+  http: RecordingHttp;
+}
+
+async function world(tag: string): Promise<World> {
+  const db = await freshDatabase(tag);
+  const forge = new FakeForge();
+  const repo: Repo = fakeRepo();
+  const other: Repo = fakeRepo();
+  await forge.addRepo(repo, { 'README.md': '# app\n' });
+  await forge.addRepo(other, { 'README.md': '# other\n' });
+  const t = makeCtx({ store: db.store, forge, config: effectiveConfig({ 'my-app': repo, other }), controlRepo: repo });
+  const http = new RecordingHttp();
+  intakeModule.register(t.ctx, http);
+  return { db, forge, t, http };
+}
+
+const actor = ownerActor(OWNER.id, 'cli');
+
+describe.skipIf(!hasDatabase)('Inbox reads: history', () => {
+  let w: World;
+  /** Every finished item, in the order they finished. */
+  const finished: { item: WorkItem; state: HistoryRow['state'] }[] = [];
+
+  async function created(app = 'my-app'): Promise<WorkItem> {
+    const { key } = await w.http.call('request', { app, text: 'Add a --json flag' }, caller());
+    const item = await w.db.store.getWorkItemByKey(key);
+    if (!item) throw new Error('no item');
+    return item;
+  }
+
+  async function triaged(): Promise<WorkItem> {
+    const item = await created();
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+    expect(await triageNext(w.t.ctx)).toBe(item.key);
+    return item;
+  }
+
+  async function finish(item: WorkItem, state: HistoryRow['state']): Promise<void> {
+    const store = w.db.store;
+    const from = (await store.getWorkItem(item.id))?.state ?? 'created';
+    if (state === 'failed') await store.moveItem(item.id, { from, to: 'failed', reason: 'checks', actor });
+    if (state === 'cancelled') await store.moveItem(item.id, { from, to: 'cancelled', actor });
+    if (state === 'expired') await store.moveItem(item.id, { from, to: 'cancelled', reason: 'expired', actor });
+    if (state === 'merged' || state === 'taken-back') {
+      const path = from === 'created' ? ['triaged', 'queued', 'running', 'in_review', 'merged'] : ['merged'];
+      let at = from;
+      for (const to of path as WorkItem['state'][]) {
+        await store.moveItem(item.id, { from: at, to, actor });
+        at = to;
+      }
+    }
+    finished.push({ item, state });
+  }
+
+  /** The service context with `mergedUndos` answering that `undoKey` took `key` back. */
+  function withUndo(key: string, undoKey: string): ServiceContext {
+    const store = new Proxy(w.db.store, {
+      get(target, p, r) {
+        if (p === 'mergedUndos') {
+          return async () => [
+            { key: undoKey, undo: { kind: 'take-back', key, commit: 'a'.repeat(40), head: 'b'.repeat(40) } },
+          ];
+        }
+        const v = Reflect.get(target, p, r);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    return { ...w.t.ctx, store } as ServiceContext;
+  }
+
+  const keys = (h: ActionOutput<'history'>) => h.items.map((r) => r.key);
+  const newestFirst = () => [...finished].reverse();
+
+  beforeAll(async () => {
+    w = await world('history');
+    const titled = await triaged();
+    await finish(titled, 'expired');
+    for (const s of ['failed', 'cancelled', 'merged', 'failed', 'merged', 'cancelled'] as const) {
+      await finish(await created(), s);
+    }
+    await finish(await created('other'), 'failed');
+    // Still open: in no page.
+    await created();
+  });
+  afterAll(async () => {
+    await w?.db.drop();
+    await w?.forge.cleanup();
+  });
+
+  it('every finished request, newest first, with its state, reason, actor and time', async () => {
+    const h = await history(w.t.ctx, {}, caller());
+    expect(keys(h)).toEqual(newestFirst().map((f) => f.item.key));
+    expect(h.next).toBeNull();
+    const failed = h.items.find((r) => r.state === 'failed');
+    expect(failed).toMatchObject({ reason: 'checks', actor, title: null, prUrl: null });
+    const expired = h.items.find((r) => r.state === 'expired');
+    expect(expired).toMatchObject({ reason: 'expired', title: BRIEF.title });
+    for (let i = 1; i < h.items.length; i++) {
+      expect(Date.parse(h.items[i - 1]?.at ?? '')).toBeGreaterThanOrEqual(Date.parse(h.items[i]?.at ?? ''));
+    }
+  });
+
+  it('pages: no row is skipped or repeated, and the last page says there is no more', async () => {
+    const seen: string[] = [];
+    let before: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const h = await history(w.t.ctx, { limit: 3, ...(before ? { before } : {}) }, caller());
+      expect(h.items.length).toBeLessThanOrEqual(3);
+      seen.push(...keys(h));
+      if (h.next === null) break;
+      before = h.next;
+    }
+    expect(seen).toEqual(newestFirst().map((f) => f.item.key));
+  });
+
+  it('filters by state, and scopes to one app', async () => {
+    const failed = await history(w.t.ctx, { states: ['failed'] }, caller());
+    expect(failed.items.map((r) => r.state)).toEqual(['failed', 'failed', 'failed']);
+    const ended = await history(w.t.ctx, { states: ['expired', 'cancelled'] }, caller());
+    expect(new Set(ended.items.map((r) => r.state))).toEqual(new Set(['expired', 'cancelled']));
+    expect(ended.items).toHaveLength(3);
+    const other = await history(w.t.ctx, { app: 'other' }, caller());
+    expect(other.items.map((r) => r.app)).toEqual(['other']);
+    const mine = await history(w.t.ctx, { app: 'my-app' }, caller());
+    expect(mine.items.every((r) => r.app === 'my-app')).toBe(true);
+    await expect(history(w.t.ctx, { app: 'nope' }, caller())).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('a merged change an undo took back is `taken-back`, not `merged`, and names the undo', async () => {
+    const merged = finished.filter((f) => f.state === 'merged').map((f) => f.item.key);
+    const [gone] = merged;
+    if (!gone) throw new Error('no merged item');
+    const ctx = withUndo(gone, 'GH-999');
+    const back = await history(ctx, { states: ['taken-back'] }, caller());
+    expect(back.items).toEqual([expect.objectContaining({ key: gone, state: 'taken-back', takenBackBy: 'GH-999' })]);
+    const still = await history(ctx, { states: ['merged'] }, caller());
+    expect(keys(still)).toEqual(merged.filter((k) => k !== gone).reverse());
+  });
+
+  it('a page that fills exactly still says where to go on; the page after it is empty', async () => {
+    const h = await history(w.t.ctx, { states: ['failed'], limit: 3 }, caller());
+    expect(h.items).toHaveLength(3);
+    expect(h.next).not.toBeNull();
+    const after = await history(w.t.ctx, { states: ['failed'], limit: 3, before: h.next as string }, caller());
+    expect(after).toEqual({ items: [], next: null });
+  });
+
+  it('the largest cursor reads every row; a longer one reads as no cursor, never a database error', async () => {
+    const all = keys(await history(w.t.ctx, {}, caller()));
+    const id = '00000000-0000-4000-8000-000000000000';
+    const largest = await history(w.t.ctx, { before: `9999999999999999_${id}` }, caller());
+    expect(keys(largest)).toEqual(all);
+    // The schema refuses these first; the store still must not pass them to Postgres.
+    for (const before of [`99999999999999999999_${id}`, `9223372036854775807_${id}`]) {
+      expect(keys(await history(w.t.ctx, { before }, caller()))).toEqual(all);
+    }
+  });
+});

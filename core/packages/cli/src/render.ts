@@ -623,7 +623,12 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  review brief: ${r.reviewBrief.verdict} on ${r.headSha.slice(0, 12)}  ${line(r.reviewBrief.url)}`;
     // v0.3 §3.1: never the question text here; `factory answer <key>` shows it to the requester.
     case 'question':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  question  ${r.count} parked until ${r.expiresAt}  ${answerRunCommand(r.key)}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}question  ${r.count} parked until ${r.expiresAt}  ${answerRunCommand(r.key)}`;
+    // GH-143: the ways out of a blocked run are `factory kill` or its expiry.
+    case 'blocked':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}blocked (${r.blocker.kind})${r.blocker.reason ? `: ${line(r.blocker.reason)}` : ''}  until ${r.expiresAt}  factory kill ${r.key}`;
+    case 'level-wait':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}waiting: its person no longer holds ${r.levelNeeded}  until ${r.expiresAt}`;
   }
 }
 
@@ -631,6 +636,8 @@ const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
   { title: 'Briefs to accept', tierOrKind: (r) => r.kind === 'brief' },
   { title: 'Questions to answer', tierOrKind: (r) => r.kind === 'question' },
   { title: 'Agent-raised items to decide', tierOrKind: (r) => r.kind === 'raised' },
+  { title: 'Blocked runs', tierOrKind: (r) => r.kind === 'blocked' },
+  { title: 'Runs waiting for a level', tierOrKind: (r) => r.kind === 'level-wait' },
   { title: 'Run pull requests: full review', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'full-review' },
   { title: 'Run pull requests: approve-merge', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'approve-merge' },
   { title: 'Failed runs', tierOrKind: (r) => r.kind === 'failed-run' },

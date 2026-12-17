@@ -124,6 +124,29 @@ const CASES: { [N in Exclude<ActionName, CliOnlyAction>]: { input: Record<string
   pause: { input: {}, output: { paused: true } },
   resume: { input: {}, output: { paused: false } },
   retry: { input: { key: 'ASF-1' }, output: { key: 'ASF-1', runId: UUID, state: 'queued' } },
+  // Inbox reads.
+  whoami: {
+    input: {},
+    output: { login: 'octo', level: 'ship', owner: true, canDecide: false, canAct: true, decisionDoors: ['cli'] },
+  },
+  history: {
+    input: { limit: 10 },
+    output: {
+      items: [
+        {
+          key: 'ASF-2',
+          app: 'web',
+          title: 'Dark mode',
+          state: 'merged',
+          reason: null,
+          actor: 'service',
+          at: T0.toISOString(),
+          prUrl: null,
+        },
+      ],
+      next: null,
+    },
+  },
   // v0.5 §3.3 (V5-0).
   close: { input: { key: 'ASF-3', reason: 'later' }, output: { key: 'ASF-3', state: 'cancelled', reason: 'later' } },
   // v0.8 3.6 (V8-0).

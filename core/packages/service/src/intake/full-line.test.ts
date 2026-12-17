@@ -7,13 +7,17 @@ import {
   AcceptHandoverSchema,
   ANSWER_WAIT_EXPIRY_DAYS,
   ApiError,
+  BLOCKED_WAIT_EXPIRY_DAYS,
   type BriefBody,
   briefSha256,
   type DraftBrief,
+  LEVEL_WAIT_EXPIRY_DAYS,
+  NeedsYouRowSchema,
   type Repo,
   SpecInputSchema,
   type Store,
 } from '@asf/api';
+import { prepareRaise } from '@asf/raise';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildAcceptHandover, intakeModule } from './index.js';
@@ -470,6 +474,8 @@ describe.skipIf(!hasDatabase)('intake v0.3: hand-over and needsYou rows', () => 
       key: q.key,
       app: 'my-app',
       runId: q.runId,
+      // Inbox reads: the item's title, so a list needs no `status` call per row.
+      title: SPEC_BRIEF.title,
       count: 3,
       expiresAt: new Date(w.t.clock.now().getTime() + ANSWER_WAIT_EXPIRY_DAYS * DAY).toISOString(),
     });
@@ -504,5 +510,209 @@ describe.skipIf(!hasDatabase)('intake v0.3: hand-over and needsYou rows', () => 
     }
     const mine = await w.http.call('needsYou', { app: 'my-app' }, caller());
     expect(mine.rows.some((r) => r.kind === 'question' && r.key === q.key)).toBe(true);
+  });
+});
+
+describe.skipIf(!hasDatabase)('Inbox reads: blocked and level-wait rows in needsYou', () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world('inbox');
+  });
+  afterAll(() => closeWorld(w));
+
+  /** A running run whose build step ended, parked `waiting (blocked)` as `parkBlocked` does. */
+  async function blocked(reason = 'no access to the deploy key', run?: Awaited<ReturnType<typeof running>>) {
+    const r = run ?? (await running(w));
+    const step = await w.db.store.startStep({
+      runId: r.runId,
+      workItemId: r.item.id,
+      kind: 'build',
+      mcpTokenHash: null,
+      actor: 'service',
+    });
+    await w.db.store.finishStep(
+      step.id,
+      {
+        state: 'ok',
+        exitCode: 0,
+        timedOut: false,
+        turns: 1,
+        reportedCostUsd: null,
+        permissionDenials: 0,
+        errorCode: null,
+        wallMs: 1000,
+      },
+      'service',
+    );
+    await w.db.store.blockRun({
+      runId: r.runId,
+      stepId: step.id,
+      step: 'build',
+      kind: 'missing-access',
+      maskedReason: reason,
+      expiresAt: new Date(w.t.clock.now().getTime() + BLOCKED_WAIT_EXPIRY_DAYS * DAY),
+      actor: 'service',
+    });
+    return r;
+  }
+
+  /** A running run whose accountable person lost Build, parked as `run/level.ts` does. */
+  async function levelWait(run?: Awaited<ReturnType<typeof running>>) {
+    const r = run ?? (await running(w));
+    await w.db.store.moveRun(r.runId, {
+      from: 'running',
+      to: 'waiting',
+      waitKind: 'level',
+      expiresAt: new Date(w.t.clock.now().getTime() + LEVEL_WAIT_EXPIRY_DAYS * DAY),
+      actor: 'service',
+    });
+    return r;
+  }
+
+  const rowOf = (out: { rows: { kind: string; key?: string | null }[] }, kind: string, key: string) =>
+    out.rows.find((r) => r.kind === kind && r.key === key);
+
+  it('a blocked run is a `blocked` row with its kind and expiry; its reason never on Slack', async () => {
+    const b = await blocked();
+    const expiresAt = new Date(w.t.clock.now().getTime() + BLOCKED_WAIT_EXPIRY_DAYS * DAY).toISOString();
+    const out = await w.http.call('needsYou', {}, caller());
+    const row = rowOf(out, 'blocked', b.key);
+    expect(row).toEqual({
+      kind: 'blocked',
+      id: `blocked:${b.runId}`,
+      key: b.key,
+      app: 'my-app',
+      runId: b.runId,
+      title: SPEC_BRIEF.title,
+      blocker: { kind: 'missing-access', reason: 'no access to the deploy key' },
+      expiresAt,
+    });
+    expect(NeedsYouRowSchema.parse(row)).toEqual(row);
+    for (const door of ['console', 'mcp'] as const) {
+      const r = rowOf(await w.http.call('needsYou', {}, caller(door)), 'blocked', b.key);
+      expect(r, door).toMatchObject({ blocker: { reason: 'no access to the deploy key' } });
+    }
+    const slack = await w.http.call('needsYou', {}, caller('slack'));
+    expect(rowOf(slack, 'blocked', b.key)).toMatchObject({ blocker: { kind: 'missing-access' } });
+    expect(JSON.stringify(slack)).not.toContain('deploy key');
+
+    // Killed: the row is gone.
+    await w.db.store.moveRun(b.runId, {
+      from: 'waiting',
+      to: 'cancelled',
+      reason: 'killed',
+      actor: 'service',
+      item: { from: 'running', to: 'cancelled' },
+    });
+    expect(rowOf(await w.http.call('needsYou', {}, caller()), 'blocked', b.key)).toBeUndefined();
+  });
+
+  it('a run that lost its level is a `level-wait` row with the level needed; it leaves when the level is back', async () => {
+    const l = await levelWait();
+    const out = await w.http.call('needsYou', { app: 'my-app' }, caller());
+    expect(rowOf(out, 'level-wait', l.key)).toEqual({
+      kind: 'level-wait',
+      id: `level-wait:${l.runId}`,
+      key: l.key,
+      app: 'my-app',
+      runId: l.runId,
+      title: SPEC_BRIEF.title,
+      levelNeeded: 'build',
+      expiresAt: new Date(w.t.clock.now().getTime() + LEVEL_WAIT_EXPIRY_DAYS * DAY).toISOString(),
+    });
+    // The level is back: the run is queued again.
+    await w.db.store.moveRun(l.runId, { from: 'waiting', to: 'queued', actor: 'service' });
+    expect(rowOf(await w.http.call('needsYou', {}, caller()), 'level-wait', l.key)).toBeUndefined();
+  });
+
+  /**
+   * An agent item, raised from another run (the raise module's path), checked, triaged and accepted
+   * by the owner on the CLI: its own run is `running`.
+   */
+  async function runningAgentItem(isPrivate: boolean) {
+    const from = await running(w);
+    raises += 1;
+    const r = await w.db.store.admitRaise({
+      runId: from.runId,
+      raisedBy: 'core:implementer',
+      raise: prepareRaise({
+        app: 'my-app',
+        title: 'Raised by an agent',
+        text: 'The export drops the header row.',
+        dedupeKey: `inbox-private-${raises}`,
+        private: isPrivate,
+        evidence: { kind: 'command', script: 'npm test' },
+      }),
+      facts: { toolAllowed: true, appAllowed: true, hiddenText: false, caps: { perDay: 100, open: 100 } },
+      now: w.t.clock.now(),
+      decide: () => ({ kind: 'new', regressionOf: null }),
+    });
+    if (!('admitted' in r)) throw new Error(`raise refused: ${r.refused}`);
+    await w.db.store.setEvidence(r.itemId, 'checked');
+    const raised = await w.db.store.getWorkItem(r.itemId);
+    if (!raised) throw new Error('no raised item');
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: SPEC_BRIEF } });
+    expect(await triageNext(w.t.ctx)).toBe(raised.key);
+    const brief = await w.db.store.getLatestBrief(raised.id);
+    if (!brief) throw new Error('no draft');
+    const { runId } = await w.http.call('accept', acceptInput(raised.key, brief), caller());
+    await w.db.store.moveRun(runId, {
+      from: 'queued',
+      to: 'running',
+      actor: 'service',
+      item: { from: 'queued', to: 'running' },
+    });
+    const item = await w.db.store.getWorkItem(raised.id);
+    if (!item) throw new Error('no item');
+    return { key: item.key, item, brief, runId };
+  }
+  let raises = 0;
+
+  it('a private agent item’s title only on the CLI and the console (`status`’s rule); a public one everywhere', async () => {
+    const q = await runningAgentItem(true);
+    await w.db.store.parkRun({
+      runId: q.runId,
+      wait: { kind: 'answer', maskedQuestionsJson: JSON.stringify(QUESTIONS), count: QUESTIONS.length },
+      expiresAt: new Date(w.t.clock.now().getTime() + ANSWER_WAIT_EXPIRY_DAYS * DAY),
+      actor: 'service',
+    });
+    const b = await blocked(undefined, await runningAgentItem(true));
+    const l = await levelWait(await runningAgentItem(true));
+    const pub = await blocked(undefined, await runningAgentItem(false));
+    const rows = [
+      ['question', q.key],
+      ['blocked', b.key],
+      ['level-wait', l.key],
+    ] as const;
+    for (const door of ['cli', 'console'] as const) {
+      const out = await w.http.call('needsYou', {}, caller(door));
+      for (const [kind, key] of rows) {
+        expect(rowOf(out, kind, key), `${door} ${kind}`).toMatchObject({ title: SPEC_BRIEF.title });
+      }
+    }
+    for (const door of ['mcp', 'slack'] as const) {
+      const out = await w.http.call('needsYou', {}, caller(door));
+      for (const [kind, key] of rows) {
+        const row = rowOf(out, kind, key);
+        expect(row, `${door} ${kind}`).toBeDefined();
+        expect(row, `${door} ${kind}`).not.toHaveProperty('title');
+        expect(NeedsYouRowSchema.parse(row)).toEqual(row);
+      }
+      expect(rowOf(out, 'blocked', pub.key), door).toMatchObject({ title: SPEC_BRIEF.title });
+    }
+  });
+
+  it('past its expiry a parked run needs nobody (the sweep ends it)', async () => {
+    const b = await blocked('stuck on a rule');
+    const l = await levelWait();
+    w.t.clock.advance(BLOCKED_WAIT_EXPIRY_DAYS * DAY + 1);
+    try {
+      const out = await w.http.call('needsYou', {}, caller());
+      expect(rowOf(out, 'blocked', b.key)).toBeUndefined();
+      expect(rowOf(out, 'level-wait', l.key)).toBeUndefined();
+      expect(out.forgeUnavailable).toBe(false);
+    } finally {
+      w.t.clock.advance(-(BLOCKED_WAIT_EXPIRY_DAYS * DAY + 1));
+    }
   });
 });

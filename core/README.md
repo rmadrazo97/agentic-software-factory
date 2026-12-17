@@ -318,6 +318,7 @@ cd ~/src/my-app
 factory request --wait "Add a --json flag to the export command"
 factory status ASF-1 --watch
 factory needs-you
+factory whoami · factory history                       # who you are here; finished requests, paged
 factory start ASF-2 --agent claude                     # your own session on the item (§4)
 factory start ASF-4 --agent claude --reviewed <sha>    # take over a killed run's commit you read (§4.2)
 factory retry ASF-3 · factory kill ASF-3 · factory pause · factory resume
@@ -1438,7 +1439,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.config/asf/host.yaml` | R1, OFS installs only: bindings, trust anchors and typed secret bindings (§0); written by `factory migrate --write` or setup | 0600 |
 | `~/.config/asf/api-token` | Loopback API bearer token of the CLI door (CLI, launcher) | 0600 |
 | `~/.config/asf/api-token-slack` | The Slack door's own API token: the service knows a door by the token it sends, never by a header | 0600 |
-| `~/.config/asf/api-token-console` | GH-115: the web console server's own API token (door `console`: `status`, `needsYou` and `accept` only). The console server holds this file and never `api-token`; a console token equal to another door's refuses the start | 0600 |
+| `~/.config/asf/api-token-console` | GH-115: the web console server's own API token (door `console`: the actions in `docs/console-v2/console-door.md`, the Inbox reads `whoami` and `history` among them). The console server holds this file and never `api-token`; a console token equal to another door's refuses the start | 0600 |
 | `~/.config/asf/github-app.pem` | GitHub App private key | 0600 |
 | `~/.config/asf/user-token` | 8-hour token of the identity App (no permissions) from device flow (CLI only) | 0600 |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |

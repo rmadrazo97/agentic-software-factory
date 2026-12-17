@@ -36,6 +36,9 @@ export type Command =
   | { kind: 'request'; app: string | null; text: string }
   | { kind: 'status'; key: string | null }
   | { kind: 'needs-you' }
+  /** Inbox reads: who you are here, and the newest finished requests. */
+  | { kind: 'whoami' }
+  | { kind: 'history' }
   | { kind: 'pause' }
   | { kind: 'resume' }
   /** v0.8 3.1 (inv-83): `kill --app <name>` stops one app. */
@@ -260,6 +263,8 @@ export function parseCommand(input: string): Command {
         : { kind: 'help', problem: 'unknown' };
     case 'pause':
     case 'resume':
+    case 'whoami':
+    case 'history':
       return args.length === 0 ? { kind: cmd } : { kind: 'help', problem: 'bad-arguments' };
     case 'kill': {
       if (args.length === 1 && args[0] === '--all') return { kind: 'kill', target: { all: true } };

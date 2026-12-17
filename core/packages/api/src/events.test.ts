@@ -51,6 +51,8 @@ describe('GH-115 part 2: the console door kind', () => {
     expect([...CONSOLE_ACTIONS]).toEqual([
       'status',
       'needsYou',
+      'whoami',
+      'history',
       'accept',
       'adjust',
       'cancel',

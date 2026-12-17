@@ -622,6 +622,17 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     requester?: string;
     limit?: number;
   }): Promise<WorkItem[]>;
+  /**
+   * Inbox `history`: items in `states`, the most recently moved first, after `before` (a `cursor`
+   * this method returned). Each row's `cursor` keeps the database's own precision, so no row is
+   * skipped or repeated at a page's edge.
+   */
+  listFinishedItems(f: {
+    states: readonly ItemState[];
+    app?: string;
+    before?: string;
+    limit: number;
+  }): Promise<{ item: WorkItem; cursor: string }[]>;
   moveItem(id: string, m: ItemMove): Promise<WorkItem>;
   setItemRoute(id: string, route: WorkItem['route']): Promise<void>;
 

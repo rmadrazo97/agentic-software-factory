@@ -121,6 +121,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "config",
       "digest",
       "getStepInput",
+      "history",
       "kill",
       "needsYou",
       "onboard",
@@ -131,6 +132,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "retry",
       "status",
       "takeover",
+      "whoami",
     ],
     "console": [
       "accept",
@@ -140,6 +142,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "close",
       "config",
       "digest",
+      "history",
       "kill",
       "needsYou",
       "onboard",
@@ -148,6 +151,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "resume",
       "retry",
       "status",
+      "whoami",
     ],
     "mcp": [
       "answer",
@@ -155,6 +159,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "config",
       "digest",
       "getStepInput",
+      "history",
       "kill",
       "needsYou",
       "onboard",
@@ -164,6 +169,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "resume",
       "retry",
       "status",
+      "whoami",
     ],
     "slack": [
       "answer",
@@ -171,6 +177,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "config",
       "digest",
       "getStepInput",
+      "history",
       "kill",
       "needsYou",
       "onboard",
@@ -180,6 +187,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "resume",
       "retry",
       "status",
+      "whoami",
     ],
   },
   "mcpOwnerTools": [
@@ -189,6 +197,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
     "config",
     "digest",
     "get_step_input",
+    "history",
     "kill",
     "needs_you",
     "onboard",
@@ -198,6 +207,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
     "resume",
     "retry",
     "status",
+    "whoami",
   ],
   "mcpSessionTools": [
     "config",
@@ -213,6 +223,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
     "POST /v1/close",
     "POST /v1/config",
     "POST /v1/digest",
+    "POST /v1/history",
     "POST /v1/kill",
     "POST /v1/needs-you",
     "POST /v1/onboard",
@@ -224,6 +235,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
     "POST /v1/status",
     "POST /v1/step-input",
     "POST /v1/takeover",
+    "POST /v1/whoami",
   ],
 }
 `;
@@ -260,11 +272,15 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
-      "output": "1e1c7da2e378099114b96b881d4bc8efda04eb3ad42c0859555b33d0bf558725",
+      "output": "12f80ffcca7fc6a0939c24f4f103b9f91c98bbf24fce0142044cf5a39a142a11",
     },
     "getStepInput": {
       "input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
       "output": "fd428c9098374260eecc58f7b9e5734bd4625f335df1bae4568621327087b22d",
+    },
+    "history": {
+      "input": "9835fe8694bfe3b66ccf6ff455b1ec163c225ff61b6924e3a1eedb42079b699f",
+      "output": "ed8b440ba7a69a3aab2622e2d02355c122f041fe9d4d1f1429bbeebb8806a5fa",
     },
     "kill": {
       "input": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
@@ -272,7 +288,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "needsYou": {
       "input": "452564cb8eaec35e5ca78a946f13da61558e48ffe9ae1e67201b3e4d7a962c20",
-      "output": "54ba9a42c728a4dcdf2ab645f21b0a665ba9302fe0a7ce8a1a0bcacc7cadcfbb",
+      "output": "5727dfb0c5b746a976f3188e93e2046743d942e0d1ef1c4855774d9c948baf4d",
     },
     "onboard": {
       "input": "f4a63bc490472c0e76cb6d6b5fecbf5c85011b28a36981bb392552c328ca1d07",
@@ -306,6 +322,11 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
       "output": "976852b63ba01b777c086b7d5d241144572c12abd65455aaca37c6490e28d8d4",
     },
+    "whoami": {
+      "consoleInput": "a82f1da07107646410e52bba03408a95028bf2b75c28a12d3a467673b112a8c7",
+      "input": "32062bdb9024160d3b9816f12ba2f337808ee107449f8bf08d55b0026944f51e",
+      "output": "89bfbb0eec2d9228e4b3083bfabc61300146c5141b450e1be7d472152fd5235a",
+    },
   },
   "mcpTools": {
     "accept": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
@@ -314,6 +335,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     "config": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
     "digest": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
     "get_step_input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
+    "history": "9835fe8694bfe3b66ccf6ff455b1ec163c225ff61b6924e3a1eedb42079b699f",
     "kill": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
     "needs_you": "452564cb8eaec35e5ca78a946f13da61558e48ffe9ae1e67201b3e4d7a962c20",
     "onboard": "f4a63bc490472c0e76cb6d6b5fecbf5c85011b28a36981bb392552c328ca1d07",
@@ -324,6 +346,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     "resume": "1554250c4dc3afa72fbaf6c74d0ca45109b170897d23a5e64e4b1780c7e94786",
     "retry": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
     "status": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
+    "whoami": "32062bdb9024160d3b9816f12ba2f337808ee107449f8bf08d55b0026944f51e",
   },
 }
 `;

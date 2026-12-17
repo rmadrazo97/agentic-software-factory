@@ -126,7 +126,7 @@ function controlPrLink(pr: { number: number; url: string } | undefined): string 
 // ---- replies to commands ----
 
 export const HELP =
-  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> wrong|not-worth-it|duplicate|later` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `replay --runner <name>` · `pause` · `resume` · `kill <key>` · `kill --app <name>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
+  'Commands: `request [--app <name>] <text>` · `status [key]` · `needs-you` · `whoami` · `history` · `digest [YYYY-Www]` · `brief <key>` · `answer <key> <n> "<text>" <n> --recommended` · `retry <key>` · `close <key> wrong|not-worth-it|duplicate|later` · `onboard <repo URL> --name <app>` · `config [--refresh]` · `replay --runner <name>` · `pause` · `resume` · `kill <key>` · `kill --app <name>` · `kill --all`. Accept stays on the CLI: `factory accept <key>`.';
 
 const HELP_PROBLEM: Record<HelpProblem, string> = {
   unknown: 'Not a command.',
@@ -143,6 +143,36 @@ const HELP_PROBLEM: Record<HelpProblem, string> = {
 
 export function help(problem: HelpProblem | null): string {
   return problem ? `${HELP_PROBLEM[problem]} ${HELP}` : HELP;
+}
+
+// ---- Inbox reads ----
+
+/** How many finished requests `history` posts (the CLI pages through the rest). */
+export const HISTORY_POST_MAX = 10;
+
+export function whoami(w: ActionOutput<'whoami'>): string {
+  return join([
+    w.login === null ? 'Nobody signed in' : `${field(w.login)}${w.owner ? ' (the owner)' : ''}`,
+    `level ${w.level ?? 'not read'}`,
+    // `canDecide` is the owner's decision actions (CLI and console); answering your own item works here.
+    `accept, adjust, cancel here: ${w.canDecide ? 'yes' : 'no'}`,
+    `run control here: ${w.canAct ? 'yes' : 'no'}`,
+    `decision doors: ${w.decisionDoors.join(', ')}`,
+  ]);
+}
+
+export function history(h: ActionOutput<'history'>): string {
+  if (h.items.length === 0) return 'Nothing finished yet.';
+  const rows = h.items.map((r) =>
+    join([
+      `${r.key} ${r.state}${r.reason ? ` (${r.reason})` : ''}`,
+      field(r.app),
+      r.title ? title(r.title) : '',
+      r.at,
+      r.prUrl ? link(r.prUrl, 'pull request') : '',
+    ]),
+  );
+  return [...rows, ...(h.next ? [`More on the CLI: ${code('factory history')}`] : [])].join('\n');
 }
 
 export function cliOnly(name: string): string {
@@ -716,6 +746,22 @@ export function needsYouRow(r: NeedsYouRow): string {
       return questionRow(r);
     case 'raised':
       return raisedRow(r);
+    // GH-143: never the step's reason here (the service sends none to Slack); the way out is the CLI's kill.
+    case 'blocked':
+      return join([
+        `${r.key} blocked`,
+        `kind ${r.blocker.kind}`,
+        // No title: a private or unaccepted agent item's (`status`'s rule).
+        r.title === undefined ? AGENT_TITLE : title(r.title),
+        `kill it on the CLI (${code(`factory kill ${r.key}`)}) or it expires ${r.expiresAt}`,
+      ]);
+    case 'level-wait':
+      return join([
+        `${r.key} waiting for a level`,
+        `its person no longer holds ${r.levelNeeded}`,
+        r.title === undefined ? AGENT_TITLE : title(r.title),
+        `expires ${r.expiresAt}`,
+      ]);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
       return join([
@@ -829,6 +875,10 @@ export function rowCleared(r: NotifiedRow): string {
       return `Cleared: ${r.key} questions (answered or expired).`;
     case 'raised':
       return `Cleared: ${r.key} raised item (accepted, closed or expired).`;
+    case 'blocked':
+      return `Cleared: ${r.key} blocked run (killed or expired).`;
+    case 'level-wait':
+      return `Cleared: ${r.key} level wait (the level is back, or it expired).`;
   }
 }
 
