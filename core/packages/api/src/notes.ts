@@ -1,7 +1,7 @@
 // What the factory says about the notes it handed to a planning step, and about the ones it keeps:
 // a commit and counts, never a path or a word of a note.
 import { z } from 'zod';
-import { ShaSchema } from './ids.js';
+import { AppNameSchema, ShaSchema } from './ids.js';
 
 /**
  * Why a note was not handed over: hidden characters in it, a link and not a file, a file too large on
@@ -37,6 +37,31 @@ const count = z.number().int().nonnegative();
 export const NOTES_OFF_REASONS = ['withheld', 'no-place', 'unreadable'] as const;
 export type NotesOffReason = (typeof NOTES_OFF_REASONS)[number];
 
+/**
+ * Why a planning step got nothing of one linked app: its notes are private and could reach a public
+ * place through this item (`withheld`), or they could not be read in time (`unreadable`).
+ */
+export const LINKED_NOTES_OFF_REASONS = ['withheld', 'unreadable'] as const;
+
+/**
+ * What a planning step got of one linked app (`apps.<app>.related`, either side): read at `commit` of
+ * that app's protected branch, `given` notes whole and `summarised` ones as a title and first sentence
+ * (its `AGENTS.md` counts as one), `characters` of them as handed over; or `off`: why it got none.
+ */
+export const NotesRelatedSchema = z.union([
+  z
+    .object({
+      app: AppNameSchema,
+      commit: ShaSchema,
+      given: count,
+      summarised: z.number().int().positive().optional(),
+      characters: count,
+    })
+    .strict(),
+  z.object({ app: AppNameSchema, off: z.enum(LINKED_NOTES_OFF_REASONS) }).strict(),
+]);
+export type NotesRelated = z.infer<typeof NotesRelatedSchema>;
+
 /** Notes were read for a planning step at `commit`: see `NotesGivenSchema`. */
 export const NotesReadSchema = z
   .object({
@@ -47,6 +72,8 @@ export const NotesReadSchema = z
     summarised: z.number().int().positive().optional(),
     characters: count,
     leftOut: NotesLeftOutSchema.optional(),
+    /** The linked apps, by name: what each gave, after the app's own notes. Absent: no linked app. */
+    related: z.array(NotesRelatedSchema).min(1).optional(),
   })
   .strict();
 
@@ -54,7 +81,8 @@ export const NotesReadSchema = z
  * `LOG_EVENTS['notes.given']`: what a planning step got of the app's notes. Either notes were read at
  * `commit` of the app's protected branch (`given`: the notes that stay true, whole; `recent`: the recent
  * ones beside them; `summarised`: notes left out for room, as a title and first sentence; `characters`:
- * all of it together, as handed over), or `off`: why it got none.
+ * all of it together, as handed over, linked apps' notes too; `related`: those, per linked app), or
+ * `off`: why it got none.
  */
 export const NotesGivenSchema = z.union([NotesReadSchema, z.object({ off: z.enum(NOTES_OFF_REASONS) }).strict()]);
 export type NotesGiven = z.infer<typeof NotesGivenSchema>;

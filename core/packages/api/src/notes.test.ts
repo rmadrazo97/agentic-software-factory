@@ -275,6 +275,22 @@ describe('what the factory says about the notes it used', () => {
     expect(ok({ off: 'gone' })).toBe(false);
     expect(ok({ off: 'withheld', commit: COMMIT })).toBe(false);
     expect(ok({ ...given, off: 'withheld' })).toBe(false);
+    // Linked apps: per app, a commit and counts, or why it gave none; never a path, and never empty.
+    const api = { app: 'api', commit: COMMIT, given: 2, characters: 600 };
+    expect(ok({ ...given, related: [api, { app: 'site', off: 'withheld' }] })).toBe(true);
+    expect(
+      ok({
+        ...given,
+        related: [
+          { ...api, summarised: 1 },
+          { app: 'site', off: 'unreadable' },
+        ],
+      }),
+    ).toBe(true);
+    expect(ok({ ...given, related: [] })).toBe(false);
+    expect(ok({ ...given, related: [{ ...api, paths: ['context/product.md'] }] })).toBe(false);
+    expect(ok({ ...given, related: [{ ...api, app: '../x' }] })).toBe(false);
+    expect(ok({ ...given, related: [{ app: 'site', off: 'no-place' }] })).toBe(false);
     expect(EXPORT_MAP['notes.given']).toBeNull();
     const row = {
       workItemId: '00000000-0000-4000-8000-000000000001',

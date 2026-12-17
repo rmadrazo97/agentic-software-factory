@@ -198,3 +198,28 @@ export async function readNotes(i: {
   });
   return files;
 }
+
+/** Bytes of an app's `AGENTS.md` read at most, for its first lines *(ours)*: as one note's room. */
+const AGENTS_MAX_BYTES = NOTES_MAX * BYTES_PER_CHARACTER;
+
+/**
+ * The app's own `<root>/AGENTS.md` at `commit`, masked, or null when there is none. A linked app's
+ * planning step gets only its title and first sentence (`index.ts`). Throws when git fails.
+ */
+export async function readAgentsFile(i: {
+  gitDir: string;
+  commit: string;
+  root: string;
+  mask: Mask;
+}): Promise<NoteFile | null> {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(i.commit)) throw new Error('notes: not a commit');
+  const path = `${i.root === '' ? '' : `${i.root}/`}${CONTEXT_FILE}`;
+  const e = (await listFolder(i.gitDir, i.commit, path)).find((x) => x.path === path);
+  if (e === undefined || e.size === 0) return null;
+  if (e.type !== 'blob' || (e.mode !== '100644' && e.mode !== '100755')) {
+    return { path, recent: false, content: { leftOut: 'link' } };
+  }
+  if (e.size < 0 || e.size > AGENTS_MAX_BYTES) return { path, recent: false, content: { leftOut: 'too-large' } };
+  const [bytes] = await readBlobs(i.gitDir, [e.id]);
+  return { path, recent: false, content: contentOf(path, bytes as Buffer, i.mask) };
+}

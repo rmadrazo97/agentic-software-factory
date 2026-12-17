@@ -78,6 +78,9 @@ describe('the app’s notes for a planning step', () => {
     notesForTriage(w.ctx, item as typeof ITEM, redact);
   const pathsIn = (text: string | undefined) =>
     [...(text ?? '').matchAll(/^----- (?:NOTE|RECENT ANSWERS) (\S+) -----$/gmu)].map((m) => m[1]);
+  /** The same with a linked app's label, as `[linked app <app>] <path>`. */
+  const allPathsIn = (text: string | undefined) =>
+    [...(text ?? '').matchAll(/^----- (?:NOTE|RECENT ANSWERS) (.+) -----$/gmu)].map((m) => m[1]);
 
   /** Replaces the app's protected branch: `modes` gives a file's mode, and its content is the link's target. */
   async function commit(files: Record<string, string | Buffer>, modes: Record<string, string> = {}): Promise<string> {
@@ -623,6 +626,169 @@ describe('the app’s notes for a planning step', () => {
       expect(r?.given).toMatchObject({ given: 1, summarised: 1 });
       expect(r?.given.leftOut).toBeUndefined();
     });
+  });
+
+  describe('linked apps (`apps.<app>.related`)', () => {
+    const API: Repo = { owner: 'o', name: 'api' };
+    const API_ITEM = { key: 'GH-8', app: 'api', trackerId: 'node-8' };
+    const API_FILES = {
+      'AGENTS.md': '# The API\n\nServes orders to the shop. Build with make.\n\n## Commands\nmake test',
+      'context/product.md': 'Orders are kept for 30 days.',
+      'context/data/orders.md': 'orders(id, total)',
+      'context/recent/2026-12-12-GH-3.md': 'Answered lately.',
+    };
+    /** `web` lists `api`, and `api` lists nothing: one side only. */
+    const linked = (o: { apiPrivate?: boolean; web?: Record<string, unknown> } = {}) => ({
+      add: () => forge.addRepo(API, { 'README.md': '# api\n', ...API_FILES }, { private: o.apiPrivate ?? true }),
+      apps: { web: { repo: APP, related: ['api'], ...o.web }, api: { repo: API } },
+    });
+
+    it('listed on one side only, each app’s planning step gets the other’s, after its own and labelled', async () => {
+      w = await world({ 'AGENTS.md': '# The shop\n\nSells things.', 'context/product.md': 'Prices in euros.' });
+      const l = linked();
+      await l.add();
+      w.set({ apps: l.apps });
+      const r = await notes();
+      expect(allPathsIn(r?.text)).toEqual([
+        'context/product.md',
+        '[linked app api] AGENTS.md',
+        '[linked app api] context/product.md',
+      ]);
+      expect(r?.text).toContain(
+        '----- NOTE [linked app api] AGENTS.md -----\nThe API\nServes orders to the shop.\n' +
+          '----- NOTE [linked app api] context/product.md -----\nOrders are kept for 30 days.\n',
+      );
+      // Its recent answers and its data context stay with it.
+      expect(r?.text).not.toMatch(/Answered lately|orders\(id/u);
+      const api = (await forge.defaultBranch(API)).sha;
+      expect(r?.given).toMatchObject({ given: 1, recent: 0, characters: r?.text.length });
+      expect(r?.given.related).toEqual([
+        { app: 'api', commit: api, given: 2, characters: expect.any(Number) as number },
+      ]);
+      // The other way round: `api` lists nothing, and still gets `web`’s.
+      const back = await notes(null, API_ITEM);
+      expect(back?.text).toContain('----- NOTE context/product.md -----\nOrders are kept for 30 days.\n');
+      expect(back?.text).toContain('----- NOTE [linked app web] AGENTS.md -----\nThe shop\nSells things.\n');
+      expect(back?.text).toContain('----- NOTE [linked app web] context/product.md -----\nPrices in euros.\n');
+      expect(back?.given.related).toMatchObject([{ app: 'web', given: 2 }]);
+      expect(w.warnings).toEqual([]);
+    });
+
+    it('share the same room: the app’s own come first and whole, a linked app’s are summarised first', async () => {
+      const own = { 'context/product.md': `# Product\n\nOurs. ${'o '.repeat(3_000)}` };
+      w = await world(own);
+      const alone = await notes();
+      await forge.addRepo(API, {
+        'context/product.md': `# API product\n\nTheirs first. ${'t '.repeat(400)}`,
+        'context/terms.md': `# Terms\n\nTheir terms. ${'u '.repeat(1_500)}`,
+      });
+      w.set({ apps: linked().apps });
+      for (const redact of [null, async (t: string) => t]) {
+        const r = await notes(redact);
+        // The app’s own notes are exactly as without linked apps; the linked ones come after them.
+        expect(r?.text.startsWith((alone?.text ?? '').replace(END, ''))).toBe(true);
+        expect(r?.given).toMatchObject({ given: 1 });
+        expect(r?.given.summarised).toBeUndefined();
+        // One of theirs fits whole in what is left, the next only as its title and first sentence.
+        expect(r?.given.related).toMatchObject([{ app: 'api', given: 1, summarised: 1 }]);
+        expect(r?.text).toContain(`----- NOTE [linked app api] context/terms.md -----\n${SUMMARY_LINE}\nTerms\n`);
+        expect(r?.text.length).toBeLessThanOrEqual(NOTES_MAX + END.length);
+      }
+    });
+
+    it('a linked app that cannot be read is skipped alone, and the warning says which part failed', async () => {
+      w = await world({ 'context/product.md': 'Prices in euros.' });
+      // `api` is listed, but its repository is not on the forge.
+      w.set({ apps: linked().apps });
+      const r = await notes();
+      expect(r?.text).toBe(`----- NOTE context/product.md -----\nPrices in euros.\n${END}`);
+      expect(r?.given.related).toEqual([{ app: 'api', off: 'unreadable' }]);
+      expect(w.warnings.map((l) => JSON.parse(l))).toEqual([
+        { event: 'intake.triage.notes-linked-skipped', key: 'GH-7', app: 'api', why: 'visibility' },
+      ]);
+    });
+
+    it('a slow linked app costs only its own notes, never another linked app’s or the app’s', async () => {
+      const SHOP: Repo = { owner: 'o', name: 'shop' };
+      w = await world({ 'context/product.md': 'Prices in euros.' });
+      const l = linked();
+      await l.add();
+      await forge.addRepo(SHOP, { 'context/product.md': 'Shop hours.' });
+      w.set({ apps: { ...l.apps, web: { repo: APP, related: ['api', 'shop'] }, shop: { repo: SHOP } } });
+      const real = forge.defaultBranch.bind(forge);
+      vi.spyOn(forge, 'defaultBranch').mockImplementation((r) =>
+        r.name === 'api' ? new Promise(() => undefined) : real(r),
+      );
+      const r = await notesForTriage(w.ctx, ITEM, null, 6_000);
+      expect(r?.text).toBe(
+        '----- NOTE context/product.md -----\nPrices in euros.\n' +
+          `----- NOTE [linked app shop] context/product.md -----\nShop hours.\n${END}`,
+      );
+      expect(r?.given.related).toMatchObject([
+        { app: 'api', off: 'unreadable' },
+        { app: 'shop', given: 1 },
+      ]);
+      expect(w.warnings.map((l) => JSON.parse(l))).toEqual([
+        { event: 'intake.triage.notes-linked-skipped', key: 'GH-7', app: 'api', why: 'time' },
+      ]);
+    });
+
+    it('asks the forge once per repository for one step, its linked apps’ too', async () => {
+      w = await world({ 'context/product.md': 'Prices in euros.' });
+      const l = linked();
+      await l.add();
+      w.set({ apps: l.apps });
+      const asked = vi.spyOn(forge, 'installation');
+      expect((await notes())?.given.related).toMatchObject([{ app: 'api', given: 2 }]);
+      expect(asked.mock.calls.map(([r]) => r.name).sort()).toEqual(['api', 'app', 'issues']);
+    });
+
+    it('a private linked app gives nothing where its notes could become public', async () => {
+      // The app itself is public: its plan and pull request could carry them.
+      w = await world({ 'context/product.md': 'Prices in euros.' }, { app: false });
+      const l = linked({ apiPrivate: true });
+      await l.add();
+      w.set({ apps: l.apps });
+      const r = await notes();
+      expect(r?.text).not.toContain('linked app');
+      expect(r?.given.related).toEqual([{ app: 'api', off: 'withheld' }]);
+      // Public, it gives them.
+      const pub = linked({ apiPrivate: false });
+      forge.cleanup();
+      forge = new FakeForge();
+      w = await world({ 'context/product.md': 'Prices in euros.' }, { app: false });
+      await pub.add();
+      w.set({ apps: pub.apps });
+      expect((await notes())?.given.related).toMatchObject([{ app: 'api', given: 2 }]);
+    });
+
+    it('its deny list and app roots are its own', async () => {
+      w = await world({ 'context/product.md': 'Prices in euros.' });
+      await forge.addRepo(API, {
+        'svc/AGENTS.md': '# Svc\n\nThe service.',
+        'svc/context/product.md': 'Svc product.',
+        'svc/context/secret.md': 'Never.',
+        'context/other.md': 'Another app’s.',
+      });
+      await loadMap();
+      w.set({ apps: { ...linked().apps, api: { repo: API, path: 'svc' } }, deny: ['.env*', 'svc/context/secret.md'] });
+      const r = await notes();
+      expect(w.warnings).toEqual([]);
+      expect(allPathsIn(r?.text)).toEqual([
+        'context/product.md',
+        '[linked app api] svc/AGENTS.md',
+        '[linked app api] svc/context/product.md',
+      ]);
+      expect(r?.text).not.toMatch(/Never\.|Another app/u);
+    });
+  });
+
+  it('only the planning step reads the notes: no other module of the service calls the reader', () => {
+    const src = fileURLToPath(new URL('../', import.meta.url));
+    const callers = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('notes/'))
+      .filter((f) => /\bnotes(?:OrWhyNot|ForTriage)\(/u.test(readFileSync(join(src, f), 'utf8')));
+    expect(callers).toEqual(['intake/triage.ts']);
   });
 
   it('the core pack’s golden case is what the service hands over, and its template names the same lines', async () => {
