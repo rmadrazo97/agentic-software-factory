@@ -33,6 +33,8 @@ the console server enforces that.
 | Action | Route | What the console uses it for | Needs a sign-in |
 |---|---|---|---|
 | `status`, `needsYou` | `POST /v1/status`, `/v1/needs-you` | The home page and the item pages | No |
+| `whoami` | `POST /v1/whoami` | Which buttons to show: login, level, owner, `canDecide`, `canAct`, the decision doors. Send `signedInAt` to get `signInFreshUntil` (the 8-hour proof) | No |
+| `history` | `POST /v1/history` | Finished requests, newest first: `{app?, states?, before?, limit ≤ 100}`, then `before: next` | No |
 | `config` | `POST /v1/config` | Settings view. `{refresh: true}` re-reads the applied control repo: the **Sync** button | No |
 | `digest` | `POST /v1/digest` | The weekly numbers. `claimPost` stays Slack only | No |
 | `learnSuggestions` | `POST /v1/learn/suggestions` | Suggested standing rules. Not found while `learn` is off | No |
@@ -54,6 +56,28 @@ the console server enforces that.
 On an OFS install, `kill`, `pause` and `resume` keep their stop and resume pull requests (see
 [settings-api.md, "The emergency stop"](settings-api.md#the-emergency-stop)). The door changes
 nothing there.
+
+## The Inbox reads
+
+The console's Inbox acts on what these three reads say, so a button never fails only after the
+click.
+
+- **`whoami`.** With the console's token alone: `login: null` (nobody signed in), `level` the
+  owner's, `owner`, `canDecide` and `canAct` false. With `x-asf-user-token`: that person. `canDecide`
+  is true only for the owner on a door that is on in `decisionDoors`; `canAct` means Build or
+  above, signed in. Each action still checks for itself.
+- **`needsYou` rows.** Besides the earlier kinds: `blocked` (a build or fix step stopped; the
+  blocker kind, its reason off Slack, `expiresAt`: the way out is `kill`) and `level-wait` (the
+  run's person no longer holds `levelNeeded`; `expiresAt`). `question` rows carry the item's
+  `title`. `raised` rows carry their brief's `title` on the console only (never to an agent), and
+  `expiresAt`. `run-pr` rows carry `expiresAt` when the wait expires.
+- **`history`.** `items[]`: `key`, `app`, `title` (as `status` shows it), `state` (`merged`,
+  `taken-back`, `cancelled`, `expired`, `failed`), `reason`, `actor`, `at`, `prUrl`, and
+  `takenBackBy` on a taken-back one. `next` is the cursor for the page after; null at the end.
+  A page may hold fewer rows than `limit` while `next` is set.
+
+Not here, on purpose: snooze ("later") stays in the console, there are no bulk decisions, and
+progress stays the step and its percentage.
 
 ## Not on the console
 
@@ -79,6 +103,7 @@ await c.kill({ app: 'web' }, person.githubToken);
 ## Headless
 
 Every row is also on the CLI. The MCP door holds every catalogue action but `accept`, `adjust`,
-`cancel` and `takeover`, and the optional tools `ask`, `operations`, `settings_propose` and `slots` (an owner on
+`cancel` and `takeover` (`whoami` and `history` as the `whoami` and `history` tools, not on
+`/session`), and the optional tools `ask`, `operations`, `settings_propose` and `slots` (an owner on
 `/mcp` only). `accept` stays a human decision with proof. `adjust` and `cancel` stay with the CLI
 and the console until the owner decides otherwise.

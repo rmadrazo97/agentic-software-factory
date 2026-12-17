@@ -24,7 +24,12 @@ With the user service installed, the factory starts when you log in; `factory up
 factory needs-you                 # briefs to accept, questions to answer, run pull requests by tier,
                                   # failed runs, session reviews, your own session rows and lane
 factory needs-you --app my-app    # one app; --json for a script
+factory whoami                    # who you are here: level, owner, what you can decide and run
+factory history                   # finished requests, newest first (--state expired,failed, --app, --limit)
 ```
+
+`needs-you` also lists blocked runs (kill them, or they expire) and runs waiting for their
+person's level.
 
 Work it top to bottom: accept or let expire, answer, review, retry or kill.
 
@@ -98,7 +103,7 @@ Every change to `.factory/` is a pull request you merge. There is no command tha
 
 ## From Slack and your own agent
 
-- **Slack DM:** `request <text>`, `status [key]`, `needs-you`, `pause`, `resume`, `kill <key>`, `retry <key>`, `answer <key> 1 "<text>" 2 --recommended`, `onboard <repo URL> --name <app>`, `brief <key>`, `config [--refresh]`, `digest [YYYY-Www]`, `close <key> <reason>`. `accept <key>` returns the command to run in your terminal.
+- **Slack DM:** `request <text>`, `status [key]`, `needs-you`, `whoami`, `history`, `pause`, `resume`, `kill <key>`, `retry <key>`, `answer <key> 1 "<text>" 2 --recommended`, `onboard <repo URL> --name <app>`, `brief <key>`, `config [--refresh]`, `digest [YYYY-Www]`, `close <key> <reason>`. `accept <key>` returns the command to run in your terminal.
 - **Your own `claude`** on the MCP door (guide 01, step 7): every action but `accept`.
 
 ## Logs and files
