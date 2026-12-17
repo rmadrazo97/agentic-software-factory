@@ -18,6 +18,10 @@ describe('Inbox reads in Slack', () => {
     expect(
       t.whoami({ login: 'octo', level: 'ship', owner: true, canDecide: false, canAct: true, decisionDoors: ['cli'] }),
     ).toContain('(the owner)');
+    // `canDecide` is the owner's decision actions; the line names them, so it does not read as "no answer here".
+    expect(
+      t.whoami({ login: 'octo', level: 'ship', owner: true, canDecide: false, canAct: true, decisionDoors: ['cli'] }),
+    ).toContain('accept, adjust, cancel here: no');
     const h = t.history({
       items: [
         {
@@ -63,6 +67,28 @@ describe('Inbox reads in Slack', () => {
       expiresAt: AT,
     });
     expect(level).toContain('no longer holds build');
+    // No title (a private agent item off the CLI): the agent line, never "(untitled)".
+    const noTitle = t.needsYouRow({
+      kind: 'blocked',
+      id: `blocked:${RUN}`,
+      key: 'ASF-7',
+      app: 'web',
+      runId: RUN,
+      blocker: { kind: 'other' },
+      expiresAt: AT,
+    });
+    expect(noTitle).toContain(t.AGENT_TITLE);
+    expect(
+      t.needsYouRow({
+        kind: 'level-wait',
+        id: `level-wait:${RUN}`,
+        key: 'ASF-8',
+        app: 'web',
+        runId: RUN,
+        levelNeeded: 'build',
+        expiresAt: AT,
+      }),
+    ).toContain(t.AGENT_TITLE);
     expect(
       t.rowCleared({
         kind: 'level-wait',

@@ -178,4 +178,15 @@ describe.skipIf(!hasDatabase)('Inbox reads: history', () => {
     const after = await history(w.t.ctx, { states: ['failed'], limit: 3, before: h.next as string }, caller());
     expect(after).toEqual({ items: [], next: null });
   });
+
+  it('the largest cursor reads every row; a longer one reads as no cursor, never a database error', async () => {
+    const all = keys(await history(w.t.ctx, {}, caller()));
+    const id = '00000000-0000-4000-8000-000000000000';
+    const largest = await history(w.t.ctx, { before: `9999999999999999_${id}` }, caller());
+    expect(keys(largest)).toEqual(all);
+    // The schema refuses these first; the store still must not pass them to Postgres.
+    for (const before of [`99999999999999999999_${id}`, `9223372036854775807_${id}`]) {
+      expect(keys(await history(w.t.ctx, { before }, caller()))).toEqual(all);
+    }
+  });
 });

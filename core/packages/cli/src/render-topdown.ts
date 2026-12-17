@@ -421,9 +421,19 @@ function needsYouRowLine(r: NeedsYouRow): string {
     case 'question':
       return itemLine(r.key, r.app, r.title ?? `${plural(r.count, 'question')}`, `answer: ${answerRunCommand(r.key)}`);
     case 'blocked':
-      return itemLine(r.key, r.app, r.title, `blocked (${r.blocker.kind}): factory kill ${r.key}, or it expires`);
+      return itemLine(
+        r.key,
+        r.app,
+        r.title ?? 'blocked run',
+        `blocked (${r.blocker.kind}): factory kill ${r.key}, or it expires`,
+      );
     case 'level-wait':
-      return itemLine(r.key, r.app, r.title, `waiting: its person no longer holds ${r.levelNeeded}`);
+      return itemLine(
+        r.key,
+        r.app,
+        r.title ?? 'run waiting for a level',
+        `waiting: its person no longer holds ${r.levelNeeded}`,
+      );
     case 'raised':
       return itemLine(r.key, r.app, `raised by ${r.raisedBy}`, `decide: ${acceptCommand(r.key)} or factory close`);
     case 'run-pr':

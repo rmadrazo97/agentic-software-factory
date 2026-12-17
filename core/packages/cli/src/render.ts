@@ -626,9 +626,9 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}question  ${r.count} parked until ${r.expiresAt}  ${answerRunCommand(r.key)}`;
     // GH-143: the ways out of a blocked run are `factory kill` or its expiry.
     case 'blocked':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  blocked (${r.blocker.kind})${r.blocker.reason ? `: ${line(r.blocker.reason)}` : ''}  until ${r.expiresAt}  factory kill ${r.key}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}blocked (${r.blocker.kind})${r.blocker.reason ? `: ${line(r.blocker.reason)}` : ''}  until ${r.expiresAt}  factory kill ${r.key}`;
     case 'level-wait':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  waiting: its person no longer holds ${r.levelNeeded}  until ${r.expiresAt}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}waiting: its person no longer holds ${r.levelNeeded}  until ${r.expiresAt}`;
   }
 }
 

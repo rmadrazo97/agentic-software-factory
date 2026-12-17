@@ -64,12 +64,15 @@ click.
 
 - **`whoami`.** With the console's token alone: `login: null` (nobody signed in), `level` the
   owner's, `owner`, `canDecide` and `canAct` false. With `x-asf-user-token`: that person. `canDecide`
-  is true only for the owner on a door that is on in `decisionDoors`; `canAct` means Build or
-  above, signed in. Each action still checks for itself.
+  is true only for the owner on the CLI, or on the console while it is on in `decisionDoors`: the
+  doors that hold `accept`, `adjust`, `cancel` and the owner's `answer` on any run. It is false on
+  MCP and Slack, where `answer` keeps the requester rule and Slack's chat decisions are their own
+  route. `canAct` means Build or above, signed in. Each action still checks for itself.
 - **`needsYou` rows.** Besides the earlier kinds: `blocked` (a build or fix step stopped; the
   blocker kind, its reason off Slack, `expiresAt`: the way out is `kill`) and `level-wait` (the
-  run's person no longer holds `levelNeeded`; `expiresAt`). `question` rows carry the item's
-  `title`. `raised` rows carry their brief's `title` on the console only (never to an agent), and
+  run's person no longer holds `levelNeeded`; `expiresAt`). `question`, `blocked` and `level-wait`
+  rows carry the item's `title` as `status` shows it: a private or unaccepted agent item's only on
+  the CLI and the console. `raised` rows carry their brief's `title` on the console only (never to an agent), and
   `expiresAt`. `run-pr` rows carry `expiresAt` when the wait expires.
 - **`history`.** `items[]`: `key`, `app`, `title` (as `status` shows it), `state` (`merged`,
   `taken-back`, `cancelled`, `expired`, `failed`), `reason`, `actor`, `at`, `prUrl`, and

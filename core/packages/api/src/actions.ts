@@ -413,7 +413,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
   /**
    * v0.3 §3.1: a run parked on `answer`. Never the question text (`status` with the key shows it
    * in the CLI): the key, how many questions, and when the run expires. The item's title is
-   * optional, so a list needs no `status` call per row (absent: an older service).
+   * optional, so a list needs no `status` call per row (absent: an older service, or a private or
+   * unaccepted agent item off the CLI and the console, as `status` shows it).
    */
   z
     .object({
@@ -513,7 +514,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
   /**
    * A run a build or fix step stopped (GH-143, wait `blocked`): nothing was published, and it waits
    * for the owner to kill it, or for its expiry. `blocker.reason` is the step's masked reason, on the
-   * doors that show open questions (never Slack).
+   * doors that show open questions (never Slack). `title` follows `status`'s rule: a private or
+   * unaccepted agent item's only on the CLI and the console.
    */
   z
     .object({
@@ -522,7 +524,7 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       key: WorkItemKeySchema,
       app: AppNameSchema,
       runId: UuidSchema,
-      title,
+      title: title.optional(),
       blocker: z
         .object({
           kind: z.enum(STEP_BLOCKER_KINDS),
@@ -534,7 +536,7 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
     .strict(),
   /**
    * A run whose accountable person no longer holds the level its next step needs (v0.8 3.5, wait
-   * `level`): it waits for that level back, or for its expiry.
+   * `level`): it waits for that level back, or for its expiry. `title` as on a `blocked` row.
    */
   z
     .object({
@@ -543,7 +545,7 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       key: WorkItemKeySchema,
       app: AppNameSchema,
       runId: UuidSchema,
-      title,
+      title: title.optional(),
       levelNeeded: z.enum(PERSON_LEVELS),
       expiresAt: TimestampSchema,
     })
@@ -576,8 +578,11 @@ export type HistoryState = (typeof HISTORY_STATES)[number];
 /** The most rows one `history` page holds, and how many when `limit` is absent. */
 export const HISTORY_LIMIT_MAX = 100;
 export const HISTORY_LIMIT_DEFAULT = 50;
-/** A page's place: opaque to a door, which sends back the `next` it got. */
-export const HistoryCursorSchema = z.string().regex(/^[0-9]{1,20}_[0-9a-f-]{36}$/);
+/**
+ * A page's place: opaque to a door, which sends back the `next` it got. The number is at most 16
+ * digits (microseconds up to the year 2286), so a longer one is refused `invalid-input`.
+ */
+export const HistoryCursorSchema = z.string().regex(/^[0-9]{1,16}_[0-9a-f-]{36}$/);
 
 export const HistoryRowSchema = z
   .object({
@@ -1797,8 +1802,12 @@ export const ACTIONS = {
    * Inbox reads: who the caller is on this door, so a door offers only the buttons that would work.
    * `login` null: the console's token with nobody signed in (reads run at the owner's level, every
    * change is refused `sign-in-again`). `level` null: no level was read (no applied config: the
-   * owner acts as before). `canDecide`: the owner's decisions (accept, adjust, cancel, answer) on
-   * this door now; `canAct`: the run control actions (retry, close, pause, resume, kill, onboard).
+   * owner acts as before). `canDecide`: the owner may call the decision actions on this door now:
+   * `accept`, `adjust`, `cancel`, and `answer` on any parked run. Only the CLI and the console (while
+   * on in `decisionDoors`) take these, so it is false on MCP and Slack. There `answer` still works
+   * under the requester rule (a person answers their own item, the owner included),
+   * and Slack's chat decisions (`chat` in `decisionDoors`) are their own route; `canDecide` covers
+   * neither. `canAct`: the run control actions (retry, close, pause, resume, kill, onboard).
    * The console may send when its GitHub sign-in finished (`signedInAt`); `signInFreshUntil` is
    * then the end of the 8-hour proof window a console decision needs.
    */

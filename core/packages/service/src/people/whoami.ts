@@ -6,6 +6,8 @@
 // - Decisions (`intake/decision.ts`, `intake/accept.ts`): owner only, on a door that holds `accept`
 //   and is on in `decisionDoors`. On the CLI the API token is the owner's, and a user token through
 //   it must be the owner's (`decision.ts` checks the person); the console's are the verified owner's.
+//   So false on MCP and Slack. Not covered: `answer` under the requester rule (every door), and
+//   Slack's chat decisions (`intake/chat-decision.ts`), which have their own route.
 // - Run control: Build or above, and on the console a signed-in person (`CONSOLE_SIGNED_IN_ACTIONS`).
 import {
   type ActionInput,

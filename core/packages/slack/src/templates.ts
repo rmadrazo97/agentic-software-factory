@@ -154,7 +154,8 @@ export function whoami(w: ActionOutput<'whoami'>): string {
   return join([
     w.login === null ? 'Nobody signed in' : `${field(w.login)}${w.owner ? ' (the owner)' : ''}`,
     `level ${w.level ?? 'not read'}`,
-    `decide here: ${w.canDecide ? 'yes' : 'no'}`,
+    // `canDecide` is the owner's decision actions (CLI and console); answering your own item works here.
+    `accept, adjust, cancel here: ${w.canDecide ? 'yes' : 'no'}`,
     `run control here: ${w.canAct ? 'yes' : 'no'}`,
     `decision doors: ${w.decisionDoors.join(', ')}`,
   ]);
@@ -750,14 +751,15 @@ export function needsYouRow(r: NeedsYouRow): string {
       return join([
         `${r.key} blocked`,
         `kind ${r.blocker.kind}`,
-        title(r.title),
+        // No title: a private or unaccepted agent item's (`status`'s rule).
+        r.title === undefined ? AGENT_TITLE : title(r.title),
         `kill it on the CLI (${code(`factory kill ${r.key}`)}) or it expires ${r.expiresAt}`,
       ]);
     case 'level-wait':
       return join([
         `${r.key} waiting for a level`,
         `its person no longer holds ${r.levelNeeded}`,
-        title(r.title),
+        r.title === undefined ? AGENT_TITLE : title(r.title),
         `expires ${r.expiresAt}`,
       ]);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.

@@ -12,7 +12,9 @@
 // with `handOver` saying whether it is ready or needs a decision, and why; a failed run says why too.
 // Inbox reads: `blocked` rows (a run a build or fix step stopped) and `level-wait` rows (a run whose
 // person lost the level it needs), each with its expiry; question rows carry the item's title and
-// raised rows their brief's title on the console only; rows that expire say when.
+// raised rows their brief's title on the console only; rows that expire say when. The title of a
+// question, blocked or level-wait row follows `status`'s rule (`mayShowBrief`): a private or
+// unaccepted agent item's title only on the CLI and the console.
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -38,6 +40,7 @@ import type { Caller, LaneReads, ServiceContext } from '../context.js';
 import { ACCOUNTABLE_LEVEL } from '../people/levels.js';
 import { failedText, handOverField, handOverOf } from '../review/hand-over.js';
 import { openBlocker } from '../run/blocked.js';
+import { mayShowBrief } from '../run/status.js';
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
@@ -73,13 +76,15 @@ export async function handleNeedsYou(
   // inv-41: the CLI reads it on the accept screen); a blocked run's reason on the doors that show
   // open questions (never Slack).
   const door = caller?.door;
+  // An agent item's title on a run's row: as `status` shows it (CLI and console only when private).
+  const agentBriefs = door === 'cli' || door === 'console';
   const briefs = await briefRows(ctx, app, now);
   const raised = await raisedRows(ctx, app, door === 'console');
   unavailable ||= raised === null;
-  const questions = await questionRows(ctx, app, now);
+  const questions = await questionRows(ctx, app, now, agentBriefs);
   const runPrs = await runPrRows(ctx, app);
   const failed = await failedRunRows(ctx, app);
-  const parked = await parkedRows(ctx, app, now, door !== undefined && door !== 'slack', runPrs.rows);
+  const parked = await parkedRows(ctx, app, now, door !== undefined && door !== 'slack', agentBriefs, runPrs.rows);
   unavailable ||= questions.missing || runPrs.missing || failed.missing || parked.missing;
 
   // Session rows: every configured app is read (the open count and the lane counts are across
@@ -255,6 +260,7 @@ async function questionRows(
   ctx: ServiceContext,
   app: string | undefined,
   now: Date,
+  agentBriefs: boolean,
 ): Promise<{ rows: Row<'question'>[]; missing: boolean }> {
   const runs = await ctx.store.listRuns({
     states: ['waiting'],
@@ -281,7 +287,9 @@ async function questionRows(
       key: item.key,
       app: run.app,
       runId: run.id,
-      ...(brief && !brief.redactedAt ? { title: displayLine(brief.body.title) } : {}),
+      ...(brief && !brief.redactedAt && mayShowBrief(item, agentBriefs)
+        ? { title: displayLine(brief.body.title) }
+        : {}),
       count,
       expiresAt: run.expiresAt.toISOString(),
     });
@@ -361,13 +369,14 @@ async function runPrRows(
  * fix step stopped; its kind, and its masked reason where `reason` is true) and `level-wait` (the
  * accountable person no longer holds the level the next step needs). A run already listed as a
  * pull request to decide is not listed again. A run past its expiry is the sweep's; a run whose
- * facts cannot be read is missing, not dropped.
+ * facts cannot be read is missing, not dropped. The title only where `mayShowBrief` allows it.
  */
 async function parkedRows(
   ctx: ServiceContext,
   app: string | undefined,
   now: Date,
   reason: boolean,
+  agentBriefs: boolean,
   prRows: readonly Row<'run-pr'>[],
 ): Promise<{ rows: (Row<'blocked'> | Row<'level-wait'>)[]; missing: boolean }> {
   const listed = new Set(prRows.map((r) => r.runId));
@@ -385,7 +394,8 @@ async function parkedRows(
         missing = true;
         continue;
       }
-      const base = { key: facts.key, app: run.app, runId: run.id, title: facts.title };
+      const shown = mayShowBrief(facts.item, agentBriefs) ? { title: facts.title } : {};
+      const base = { key: facts.key, app: run.app, runId: run.id, ...shown };
       const expiresAt = run.expiresAt.toISOString();
       if (blocker) {
         const why = { kind: blocker.kind, ...(reason ? { reason: blocker.reason } : {}) };
@@ -481,10 +491,10 @@ export async function failedRunNoChange(
 async function runFacts(
   ctx: ServiceContext,
   run: Run,
-): Promise<{ key: string; title: string; repo: Repo | null } | null> {
+): Promise<{ key: string; title: string; repo: Repo | null; item: WorkItem } | null> {
   const [item, brief] = await Promise.all([ctx.store.getWorkItem(run.workItemId), ctx.store.getBrief(run.briefId)]);
   if (!item || !brief) return null;
-  return { key: item.key, title: displayLine(brief.body.title), repo: await runRepo(ctx, run, item) };
+  return { key: item.key, title: displayLine(brief.body.title), repo: await runRepo(ctx, run, item), item };
 }
 
 /**

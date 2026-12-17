@@ -245,7 +245,7 @@ describe('whoami on the console', () => {
 });
 
 describe('whoami on Slack and MCP', () => {
-  it('the owner’s door, where no decision is taken: owner, acts, never decides', async () => {
+  it('the owner’s door, where no decision action is taken: owner, acts, never decides', async () => {
     expect(await slack().whoami({})).toMatchObject({ login: 'octo', owner: true, canDecide: false, canAct: true });
     expect(await api.invoker.call('whoami', {}, { door: 'mcp' })).toMatchObject({
       login: 'octo',
@@ -253,6 +253,11 @@ describe('whoami on Slack and MCP', () => {
       canDecide: false,
       canAct: true,
     });
+    // `mcp` and `chat` on in `decisionDoors`: still false. Neither door takes `accept`, `adjust` or
+    // `cancel`, and `answer` there keeps the requester rule; chat decisions are their own route.
+    doors = ['cli', 'console', 'mcp', 'chat'];
+    expect(await slack().whoami({})).toMatchObject({ owner: true, canDecide: false });
+    expect(await api.invoker.call('whoami', {}, { door: 'mcp' })).toMatchObject({ owner: true, canDecide: false });
     // An MCP session of another person: that person.
     expect(await api.invoker.call('whoami', {}, { door: 'mcp', user: BEA })).toMatchObject({
       login: 'bea',

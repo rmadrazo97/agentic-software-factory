@@ -103,8 +103,11 @@ export async function listWorkItems(
   return rows.map(toWorkItem);
 }
 
-/** A `listFinishedItems` cursor: the row's `updated_at` in microseconds since the epoch, and its id. */
-const FINISHED_CURSOR = /^([0-9]{1,20})_([0-9a-f-]{36})$/;
+/**
+ * A `listFinishedItems` cursor: the row's `updated_at` in microseconds since the epoch, and its id.
+ * At most 16 digits (dates up to the year 2286), so the number always fits Postgres' bigint.
+ */
+const FINISHED_CURSOR = /^([0-9]{1,16})_([0-9a-f-]{36})$/;
 
 /**
  * Inbox `history`: items in `states`, the most recently moved first (then by id), after `before`.

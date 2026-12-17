@@ -57,6 +57,10 @@ describe('Inbox reads (catalogue)', () => {
     expect(input.safeParse({ limit: HISTORY_LIMIT_MAX + 1 }).success).toBe(false);
     expect(input.safeParse({ before: `1797502498448983_${RUN}` }).success).toBe(true);
     expect(input.safeParse({ before: 'drop table' }).success).toBe(false);
+    // Past 16 digits the number may not fit Postgres' bigint: refused here, never a 500.
+    expect(input.safeParse({ before: `9999999999999999_${RUN}` }).success).toBe(true);
+    expect(input.safeParse({ before: `99999999999999999999_${RUN}` }).success).toBe(false);
+    expect(input.safeParse({ before: `9223372036854775807_${RUN}` }).success).toBe(false);
     const row = {
       key: 'ASF-2',
       app: 'web',
