@@ -15,6 +15,7 @@
 // raised rows their brief's title on the console only; rows that expire say when. The title of a
 // question, blocked or level-wait row follows `status`'s rule (`mayShowBrief`): a private or
 // unaccepted agent item's title only on the CLI and the console.
+// A failed run whose pull request was merged all the same stays a row, with `prMerged` (`failed-pr-merged.ts`).
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -43,6 +44,7 @@ import { openBlocker } from '../run/blocked.js';
 import { mayShowBrief } from '../run/status.js';
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
+import { type FailedPr, failedPrsMerged } from './failed-pr-merged.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
 import { parseParkedQuestions } from './parked.js';
 import {
@@ -425,6 +427,8 @@ async function failedRunRows(
 ): Promise<{ rows: (Row<'failed-run'> | Row<'failed-triage'>)[]; missing: boolean }> {
   const items = await ctx.store.listWorkItems({ states: ['failed'], ...(app ? { app } : {}), limit: 1000 });
   const rows: (Row<'failed-run'> | Row<'failed-triage'>)[] = [];
+  // The failed runs that opened a pull request: whether it was merged all the same is read after.
+  const asks: { row: Row<'failed-run'>; pr: FailedPr }[] = [];
   let missing = false;
   for (const item of items) {
     const [run] = await ctx.store.listRuns({ workItemId: item.id, limit: 1 });
@@ -451,7 +455,7 @@ async function failedRunRows(
       continue;
     }
     const pushed = run.headSha !== null;
-    rows.push({
+    const row: Row<'failed-run'> = {
       kind: 'failed-run',
       id: `failed-run:${run.id}`,
       key: item.key,
@@ -466,8 +470,18 @@ async function failedRunRows(
       ...controlPr(ctx, run),
       ...(await failedRunNoChange(ctx, run)),
       handOver: { state: 'decision', reason: await failedText(ctx, item, run) },
-    });
+    };
+    rows.push(row);
+    if (run.prNumber !== null) asks.push({ row, pr: { repo, branch: run.branch, prNumber: run.prNumber } });
   }
+  const merged = await failedPrsMerged(
+    ctx.forge,
+    asks.map((a) => a.pr),
+    ctx.clock.now().getTime(),
+  );
+  asks.forEach(({ row }, i) => {
+    if (merged[i]) row.prMerged = true;
+  });
   return { rows, missing };
 }
 

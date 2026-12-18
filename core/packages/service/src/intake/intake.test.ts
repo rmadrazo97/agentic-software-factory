@@ -876,6 +876,70 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
       w.forge.closedPRs = real;
     }
   });
+
+  it('a failed run whose pull request was merged all the same stays a row, with prMerged', async () => {
+    const store = w.db.store;
+    const failRun = async (title: string) => {
+      const d = await drafted(w, { ...BRIEF, title });
+      const { runId } = await w.http.call(
+        'accept',
+        { key: d.key, confirmKey: d.key, version: d.brief.version, sha256: d.brief.sha256, userToken: USER_TOKEN },
+        caller(),
+      );
+      await store.moveRun(runId, {
+        from: 'queued',
+        to: 'running',
+        actor: 'service',
+        item: { from: 'queued', to: 'running' },
+      });
+      const run = await store.getRun(runId);
+      if (!run) throw new Error('no run');
+      const sha = await w.forge.pushAs(w.repo, run.branch, {
+        authorId: w.forge.appId,
+        files: { [`${d.key}.txt`]: d.key },
+      });
+      const pr = await w.forge.openPrAs(w.repo, { branch: run.branch, title, authorId: w.forge.appId });
+      await store.updateRun(runId, { headSha: sha, prNumber: pr.number });
+      await store.moveRun(runId, {
+        from: 'running',
+        to: 'failed',
+        reason: 'checks',
+        actor: 'service',
+        item: { from: 'running', to: 'failed' },
+      });
+      return { key: d.key, pr, sha };
+    };
+    const landed = await failRun('Landed anyway');
+    const open = await failRun('Still open');
+    const main = (await w.forge.defaultBranch(w.repo)).name;
+    const rules = await w.forge.branchRules(w.repo, main);
+    w.forge.setBranchRules(w.repo, main, { ...rules, requiresPR: false, approvals: 0, codeOwnerReview: false });
+    await w.forge.mergeByOwner(w.repo, landed.pr.number, landed.sha, 'landed');
+    w.forge.setBranchRules(w.repo, main, rules);
+
+    const failedRows = async () =>
+      (await w.http.call('needsYou', {}, caller())).rows.flatMap((r) => (r.kind === 'failed-run' ? [r] : []));
+    const rows = await failedRows();
+    expect(rows.find((r) => r.key === landed.key)).toMatchObject({ prNumber: landed.pr.number, prMerged: true });
+    expect(rows.find((r) => r.key === open.key)).toMatchObject({ prNumber: open.pr.number });
+    expect(rows.find((r) => r.key === open.key)).not.toHaveProperty('prMerged');
+
+    // The lookup failing leaves the rows, unmarked where not known, and the answer is not missing.
+    const real = w.forge.closedPRs.bind(w.forge);
+    w.t.clock.advance(NOT_MERGED_TTL_MS);
+    w.forge.closedPRs = async () => {
+      throw new Error('down');
+    };
+    try {
+      const out = await w.http.call('needsYou', {}, caller());
+      const again = out.rows.flatMap((r) => (r.kind === 'failed-run' ? [r] : []));
+      // Merged is kept for good; the open one is not known now.
+      expect(again.find((r) => r.key === landed.key)).toMatchObject({ prMerged: true });
+      expect(again.find((r) => r.key === open.key)).not.toHaveProperty('prMerged');
+    } finally {
+      w.forge.closedPRs = real;
+    }
+  });
 });
 
 describe.skipIf(!hasDatabase)('intake: accept through Handover (v0.2 §3.5, inv-20)', () => {

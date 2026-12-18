@@ -409,6 +409,11 @@ function said(r: Extract<NeedsYouRow, { kind: 'run-pr' | 'failed-run' }>): strin
   return r.handOver ? `${line(r.handOver.reason)} · ` : '';
 }
 
+/** A failed run whose pull request was merged on the forge all the same. */
+function merged(r: Extract<NeedsYouRow, { kind: 'failed-run' }>): string {
+  return r.prMerged ? '(PR merged) ' : '';
+}
+
 function needsYouRowLine(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
@@ -449,10 +454,21 @@ function needsYouRowLine(r: NeedsYouRow): string {
       );
     case 'failed-run':
       // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
+      // Its pull request was merged all the same: the row says so.
       if (r.noChange && isNoChangeKind(r.reason)) {
-        return itemLine(r.key, r.app, r.title, line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key)));
+        return itemLine(
+          r.key,
+          r.app,
+          r.title,
+          `${merged(r)}${line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key))}`,
+        );
       }
-      return itemLine(r.key, r.app, r.title, `${said(r) || `failed (${r.reason}): `}factory retry ${r.key}`);
+      return itemLine(
+        r.key,
+        r.app,
+        r.title,
+        `${merged(r)}${said(r) || `failed (${r.reason}): `}factory retry ${r.key}`,
+      );
     case 'failed-triage':
       return itemLine(r.key, r.app, null, `triage failed (${r.reason}): request again`);
     case 'session-review':
