@@ -87,6 +87,9 @@ export interface AppSessionRows {
 export const MERGED_HEADS_MAX = 2000;
 /** How long a "not merged at this head" answer is reused: a merge can happen at any time. */
 export const NOT_MERGED_TTL_MS = 5 * 60_000;
+/** The owner's own pull requests whose reviews and checks are read at the same time. */
+const OWN_PR_READS = 4;
+type PrReads = readonly [Review[], { name: string; status: ForgeCheckStatus }[]];
 
 /**
  * Issue #64 review: whether a merged pull request has head `sha` on `branch`. "Merged" never
@@ -150,12 +153,23 @@ export async function readSessionRows(
   const own = open
     .filter((p) => p.state === 'open' && p.authorId === ownerId && !isFactoryBranch(p.headRef) && named(p.headRef))
     .sort((a, b) => a.number - b.number);
-  const prs: SessionPrRow[] = [];
   const heads = new Map<number, string>();
-  for (const p of own) {
-    heads.set(p.number, p.headSha);
-    const [reviews, checks] = await Promise.all([forge.reviews(repo, p.number), forge.checks(repo, p.headSha)]);
-    prs.push({
+  for (const p of own) heads.set(p.number, p.headSha);
+  // Each pull request's reviews and checks, `OWN_PR_READS` pull requests at a time (each read was one
+  // after another, about half a second per open pull request); rows keep the number order of `own`.
+  const read = new Array<PrReads>(own.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < own.length) {
+      const at = next++;
+      const p = own[at] as Pr;
+      read[at] = await Promise.all([forge.reviews(repo, p.number), forge.checks(repo, p.headSha)]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(OWN_PR_READS, own.length) }, worker));
+  const prs: SessionPrRow[] = own.map((p, at) => {
+    const [reviews, checks] = read[at] as PrReads;
+    return {
       kind: 'session-pr',
       id: `session-pr:${app}:${p.number}`,
       app,
@@ -166,8 +180,8 @@ export async function readSessionRows(
       title: displayLine(p.title),
       states: sessionStates(p, reviews, checks),
       sharedFiles: sharedFiles(p, open),
-    });
-  }
+    };
+  });
   const withPr = new Set(open.map((p) => p.headRef));
   const candidates = branches.filter(
     (b) =>

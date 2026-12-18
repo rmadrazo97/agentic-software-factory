@@ -173,9 +173,13 @@ export function createOps(d: OpsDeps): Ops {
       if (access) {
         try {
           await access.listen();
-        } catch {
+        } catch (err) {
           // Inv-84's record is the cloud audit log; the digest's view is lost until this is fixed.
-          d.log.error('ops.access_unavailable');
+          // The reason is an error code or class name only (never the message, which may carry a path).
+          const reason = (err as { code?: unknown } | null)?.code;
+          d.log.error('ops.access_unavailable', {
+            reason: typeof reason === 'string' ? reason : err instanceof Error ? err.name : 'unknown',
+          });
         }
       }
       timer = setInterval(() => void tick(), OPS_TICK_MS);
