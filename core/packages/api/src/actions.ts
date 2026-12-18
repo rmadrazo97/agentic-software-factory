@@ -394,6 +394,12 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       branchUrl: url.nullable(),
       prNumber: z.number().int().positive().nullable(),
       prUrl: url.nullable(),
+      /**
+       * The run's pull request was merged on the forge all the same, so the row is likely done
+       * with. The service sends only true. Absent: not merged, not looked up yet (the service looks
+       * up a few rows per answer), or an older service.
+       */
+      prMerged: z.boolean().optional(),
       /** v0.3: an onboarding run's control-repo pull request, when one was opened. */
       controlPr: ControlPrSchema.optional(),
       /**

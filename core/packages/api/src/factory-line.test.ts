@@ -139,6 +139,13 @@ describe('needsYou: the hand-over', () => {
     expect(NeedsYouRowSchema.parse(row)).toEqual(row);
     expect(NeedsYouRowSchema.safeParse({ ...failed, handOver: { state: 'ready', reason: 'x' } }).success).toBe(false);
   });
+
+  it('a failed run may say its pull request was merged all the same', () => {
+    const row = { ...failed, prNumber: 4, prUrl: ROW.prUrl, prMerged: true };
+    expect(NeedsYouRowSchema.parse(row)).toEqual(row);
+    expect(NeedsYouRowSchema.parse(failed)).not.toHaveProperty('prMerged');
+    expect(NeedsYouRowSchema.safeParse({ ...failed, prMerged: 'yes' }).success).toBe(false);
+  });
 });
 
 describe('verify.done: the open promises', () => {
