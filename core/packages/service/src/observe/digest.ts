@@ -10,7 +10,10 @@
 // v0.7's month line (`digest-launch.ts`), each read on its own and left out when it cannot be read.
 // Dashboard PRD 8.1: the runs and items of the week's rows (batched, `digest-reads.ts`) and the merged
 // undos, read with the rest; a read that fails leaves out only the dashboard parts that need it.
+// Review 2026-12-18: builds share one `needsYou` sweep per door (`NeedsYouShare`), so a burst of
+// weekly digests (the dashboard reads 12 weeks) costs one sweep, not one each.
 import {
+  type ActionOutput,
   BranchNameSchema,
   DIGEST_NEEDS_YOU_MAX,
   type DigestView,
@@ -67,12 +70,55 @@ export interface DigestOptions {
   launch?: boolean;
   /** AU-12: the forge cache's window and concurrency (defaults in `digest-reads.ts`). */
   forge?: { ttlMs?: number; concurrency?: number };
+  /** How long a finished `needsYou` sweep is reused, in ms (default `NEEDS_YOU_REUSE_MS`; 0: only while in flight). */
+  needsYouReuseMs?: number;
+}
+
+/**
+ * A finished `needsYou` sweep is reused for this long. Long enough for the dashboard's burst of
+ * weekly digests, short enough that "Needs you" is never older than a few seconds.
+ */
+export const NEEDS_YOU_REUSE_MS = 5_000;
+
+type NeedsYouOutput = ActionOutput<'needsYou'>;
+/** The `needsYou` sweep per door, shared by every build in this process (see `needsYouShare`). */
+type NeedsYouShare = (door: Caller['door'], read: () => Promise<NeedsYouOutput>) => Promise<NeedsYouOutput>;
+
+/**
+ * One `needsYou` sweep per door at a time: a build that asks while one is in flight waits for it,
+ * and one that asks within `reuseMs` of its end takes its answer. The window counts from the end
+ * and is not extended by reuse. A failed sweep is never kept: the next build reads again.
+ */
+function needsYouShare(clock: DigestContext['clock'], reuseMs: number): NeedsYouShare {
+  const inFlight = new Map<string, Promise<NeedsYouOutput>>();
+  const done = new Map<string, { at: number; out: NeedsYouOutput }>();
+  return (door, read) => {
+    const now = clock.now().getTime();
+    const kept = done.get(door);
+    if (kept !== undefined && now - kept.at < reuseMs) return Promise.resolve(kept.out);
+    const running = inFlight.get(door);
+    if (running !== undefined) return running;
+    const p = read().then(
+      (out) => {
+        inFlight.delete(door);
+        done.set(door, { at: clock.now().getTime(), out });
+        return out;
+      },
+      (e: unknown) => {
+        inFlight.delete(door);
+        throw e;
+      },
+    );
+    inFlight.set(door, p);
+    return p;
+  };
 }
 
 export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digests {
   // AU-12 (#22): forge reads remembered across builds (`digest-reads.ts`).
   const forgeCache = createForgeCache(o.forge);
   const requests: MergedRequests = new Map();
+  const needs = needsYouShare(ctx.clock, o.needsYouReuseMs ?? NEEDS_YOU_REUSE_MS);
   return {
     async build(week, reader) {
       // AU-12 (#22): this build's reads, batched and remembered; the three parts read at once.
@@ -80,11 +126,11 @@ export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digest
       // Decision 80: local mode heads the digest (absent in cloud mode).
       const local = localModeViewOf(c.config);
       if (o.launch === false) {
-        return { ...(await buildFor(c, week, reader, requests)), ...(local ? { localMode: local } : {}) };
+        return { ...(await buildFor(c, week, reader, requests, needs)), ...(local ? { localMode: local } : {}) };
       }
       const { start, end } = weekBounds(week);
       const [base, launch, defence] = await Promise.all([
-        buildFor(c, week, reader, requests),
+        buildFor(c, week, reader, requests, needs),
         launchDigest(c, week, start, end),
         // v0.8 agentic defence (VS-6): the watch's and the alerts' lines, each absent while off.
         defenceDigest(c, start, end),
@@ -135,6 +181,7 @@ async function buildFor(
   week: IsoWeek,
   reader: Caller,
   requests: MergedRequests,
+  share: NeedsYouShare,
 ): Promise<DigestView> {
   const { start, end } = weekBounds(week);
   const now = ctx.clock.now();
@@ -200,7 +247,7 @@ async function buildFor(
     revertsRead,
     revertsRead.then((rv) => laterChanged(ctx, amRuns, rv, horizon)),
     ctx.store.exportBacklog(),
-    needsYou(ctx, reader, now),
+    needsYou(ctx, reader, now, share),
     limitFailures(ctx, limitFailedRuns(rows, start, end)),
     ctx.store.digestRefusals({ from: start, to: end }),
     readHealth(ctx, config, rows, hbFrom, end),
@@ -476,13 +523,15 @@ async function revertsOrNull(
  * title. Rows keep the action's order; the total adds the briefs and raised items beyond the
  * action's own rows. Age: days
  * since the item's last state move; a session row with no item key has no age source and reads 0.
+ * The sweep is shared with the other builds of the door (`share`); the ages are this build's own.
  */
 async function needsYou(
   ctx: DigestContext,
   reader: Caller,
   now: Date,
+  share: NeedsYouShare,
 ): Promise<{ rows: DigestView['needsYou']; total: number }> {
-  const out = await ctx.invoker.call('needsYou', {}, { door: reader.door });
+  const out = await share(reader.door, () => ctx.invoker.call('needsYou', {}, { door: reader.door }));
   const briefRows = out.rows.filter((r) => r.kind === 'brief').length;
   const raisedRows = out.rows.filter((r) => r.kind === 'raised').length;
   // v0.5: checked raised items beyond the action's own rows count too (never unverified, pending or private).

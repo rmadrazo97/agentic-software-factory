@@ -30,7 +30,7 @@ import { type ForgeCheckStatus, type ForgeReviewEvent, git } from '@asf/seams';
 import { FakeClock } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
-import { createDigests, DIGEST_ROW_LIMIT, type DigestContext } from './digest.js';
+import { createDigests, DIGEST_ROW_LIMIT, type DigestContext, NEEDS_YOU_REUSE_MS } from './digest.js';
 import { autoMergeBlock, autoMergeRuns } from './digest-automerge.js';
 import { heartbeatWindow, MERGED_OVER_RED_NOTE, raisedBlock, requestEffort } from './digest-build.js';
 import { HEALTH_PRS_MAX, healthCandidates, healthReading } from './digest-health.js';
@@ -187,6 +187,10 @@ interface CtxOpts {
   itemBatches?: string[][];
   /** The warnings logged, by event and fields. */
   warns?: [string, unknown][];
+  /** Review 2026-12-18: the `needsYou` answer per call (absent: `needsYou` at once). */
+  invoke?: (door: string) => Promise<ActionOutput<'needsYou'>>;
+  /** Review 2026-12-18: `DigestOptions.needsYouReuseMs`. */
+  needsYouReuseMs?: number;
 }
 
 function makeCtx(o: CtxOpts) {
@@ -322,13 +326,15 @@ function makeCtx(o: CtxOpts) {
       call: async (name: string, _input: unknown, c: { door: string }) => {
         expect(name).toBe('needsYou');
         reads.needsYouDoors.push(c.door);
+        if (o.invoke) return o.invoke(c.door);
         return o.needsYou ?? { rows: [], briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false };
       },
     },
     log: { info: () => {}, warn: (e: string, f: unknown) => o.warns?.push([e, f]), error: () => {} },
   } as unknown as DigestContext;
   // The v0.8 fields have their own tests (`digest-launch.test.ts`).
-  return { digests: createDigests(ctx, { launch: false }), reads };
+  const options = { launch: false, ...(o.needsYouReuseMs === undefined ? {} : { needsYouReuseMs: o.needsYouReuseMs }) };
+  return { digests: createDigests(ctx, options), reads, clock: ctx.clock as FakeClock };
 }
 
 const hb = (view: { heartbeat: { n: number; value: number | null; count: number; note?: string }[] }, n: number) => {
@@ -781,6 +787,61 @@ describe('digest below the block', () => {
     }).digests.build(WEEK, caller());
     expect(v.export).toEqual({ on: true, backlog: 42, oldestAgeSeconds: 3600 });
     expect(v.unverified).toBe(0);
+  });
+
+  it('review 2026-12-18: concurrent builds share one needs-you sweep, and each view is what its own sweep gives', async () => {
+    const log = new Log();
+    tenInWeek(log);
+    const out: ActionOutput<'needsYou'> = {
+      rows: [{ kind: 'failed-triage', id: 'failed-triage:ASF-2', key: 'ASF-2', app: 'web', reason: 'harness' }],
+      briefsTotal: 0,
+      openSessionPrs: 0,
+      forgeUnavailable: false,
+    } as ActionOutput<'needsYou'>;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const { digests, reads } = makeCtx({
+      log,
+      needsYouReuseMs: 0,
+      invoke: async () => {
+        await held;
+        return out;
+      },
+    });
+    const both = Promise.all([digests.build(WEEK, caller()), digests.build('2026-W48', caller())]);
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    const [a, b] = await both;
+    expect(reads.needsYouDoors).toEqual(['cli']);
+    // The same views as builds that each ran their own sweep.
+    const alone = (week: string) => makeCtx({ log, needsYou: out }).digests.build(week, caller());
+    expect(a).toEqual(await alone(WEEK));
+    expect(b).toEqual(await alone('2026-W48'));
+    // Reuse 0: a build after the sweep ended reads again.
+    await digests.build(WEEK, caller());
+    expect(reads.needsYouDoors).toEqual(['cli', 'cli']);
+  });
+
+  it('review 2026-12-18: a sweep is reused only within the window, only for its door, and never when it failed', async () => {
+    let fail = true;
+    const { digests, reads, clock } = makeCtx({
+      log: new Log(),
+      invoke: async () => {
+        if (fail) throw new Error('forge down');
+        return { rows: [], briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false };
+      },
+    });
+    await expect(digests.build(WEEK, caller())).rejects.toThrow('forge down');
+    fail = false;
+    await digests.build(WEEK, caller()); // the failure was not kept
+    await digests.build('2026-W48', caller()); // within the window: reused
+    await digests.build(WEEK, caller('slack')); // another door: its own sweep
+    expect(reads.needsYouDoors).toEqual(['cli', 'cli', 'slack']);
+    clock.advance(NEEDS_YOU_REUSE_MS);
+    await digests.build(WEEK, caller());
+    expect(reads.needsYouDoors).toEqual(['cli', 'cli', 'slack', 'cli']);
   });
 
   it('every door gets the same view, and no person field leaves (strict schema, no ID or login)', async () => {
