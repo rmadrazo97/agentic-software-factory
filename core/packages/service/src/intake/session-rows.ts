@@ -157,13 +157,20 @@ export async function readSessionRows(
   for (const p of own) heads.set(p.number, p.headSha);
   // Each pull request's reviews and checks, `OWN_PR_READS` pull requests at a time (each read was one
   // after another, about half a second per open pull request); rows keep the number order of `own`.
+  // After a failed read no worker takes another pull request: the answer is thrown away anyway.
   const read = new Array<PrReads>(own.length);
   let next = 0;
+  let failed = false;
   const worker = async (): Promise<void> => {
-    while (next < own.length) {
+    while (!failed && next < own.length) {
       const at = next++;
       const p = own[at] as Pr;
-      read[at] = await Promise.all([forge.reviews(repo, p.number), forge.checks(repo, p.headSha)]);
+      try {
+        read[at] = await Promise.all([forge.reviews(repo, p.number), forge.checks(repo, p.headSha)]);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(OWN_PR_READS, own.length) }, worker));
