@@ -76,7 +76,9 @@ export interface DigestOptions {
 
 /**
  * A finished `needsYou` sweep is reused for this long. Long enough for the dashboard's burst of
- * weekly digests, short enough that "Needs you" is never older than a few seconds.
+ * weekly digests. A build that joins a sweep in flight gets rows read since that sweep started, so
+ * "Needs you" can be as old as one sweep plus this window, and can still list an item decided
+ * during that time.
  */
 export const NEEDS_YOU_REUSE_MS = 5_000;
 
