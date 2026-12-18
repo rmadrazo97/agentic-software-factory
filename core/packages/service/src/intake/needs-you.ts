@@ -478,6 +478,7 @@ async function failedRunRows(
     ctx.forge,
     asks.map((a) => a.pr),
     ctx.clock.now().getTime(),
+    ctx.log,
   );
   asks.forEach(({ row }, i) => {
     if (merged[i]) row.prMerged = true;
