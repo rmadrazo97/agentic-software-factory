@@ -51,6 +51,7 @@ describe('assumptions in the brief view', () => {
         undo: { kind: 'take-back', key: 'GH-1', commit: 'a'.repeat(40), head: 'b'.repeat(40), tree: 'c'.repeat(40) },
       },
       assumptions: { assumptions: ASSUMPTIONS },
+      onboardApp: { onboardApp: { related: ['other-app'] } },
     };
     const optional = Object.entries(BriefBodySchema.shape)
       .filter(([name, field]) => name !== 'crossApp' && field.safeParse(undefined).success)
