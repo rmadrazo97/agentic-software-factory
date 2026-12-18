@@ -924,7 +924,7 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
     expect(rows.find((r) => r.key === open.key)).toMatchObject({ prNumber: open.pr.number });
     expect(rows.find((r) => r.key === open.key)).not.toHaveProperty('prMerged');
 
-    // The lookup failing leaves the rows, unmarked where not known, and the answer is not missing.
+    // The lookup failing leaves the failed rows, unmarked where not known (session rows go missing as before).
     const real = w.forge.closedPRs.bind(w.forge);
     w.t.clock.advance(NOT_MERGED_TTL_MS);
     w.forge.closedPRs = async () => {
