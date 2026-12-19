@@ -739,9 +739,12 @@ export class FakeForge implements Forge {
     const main = await revParse(s.origin, `refs/heads/${s.defaultBranch}`);
     const tree = (await git(['rev-parse', `${pr.headSha}^{tree}`], { gitDir: s.origin })).stdout.trim();
     const sha = (
-      await git(['commit-tree', tree, '-p', main as string, '-m', title, ...(message ? ['-m', message] : [])], {
-        gitDir: s.origin,
-      })
+      await git(
+        ['commit-tree', tree, '-p', main as string, '-m', title, ...(message !== undefined ? ['-m', message] : [])],
+        {
+          gitDir: s.origin,
+        },
+      )
     ).stdout.trim();
     await git(['update-ref', `refs/heads/${s.defaultBranch}`, sha, main as string], { gitDir: s.origin });
     p.frozen = { ...pr, state: 'merged', mergeSha: sha };

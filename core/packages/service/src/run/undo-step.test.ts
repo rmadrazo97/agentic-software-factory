@@ -17,6 +17,7 @@ import type { Publisher } from '../context.js';
 import { handleAccept } from '../intake/accept.js';
 import { handleUndo, prepareUndo } from '../intake/undo.js';
 import { createDigests, type DigestContext } from '../observe/digest.js';
+import { readReverts } from '../observe/digest-reverts.js';
 import { createPublisher } from '../publish/publisher.js';
 import { finishMerged, tryMerge } from '../review/merge.js';
 import { needsPersonToMerge } from '../review/needs-person.js';
@@ -222,6 +223,9 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
     const main = await forge.defaultBranch(repo);
     expect(main.sha).toBe(second.mergeSha);
     expect(await messageOf(w, main.sha)).toContain(`This reverts commit ${first.mergeSha}.`);
+    // ...and the digest's number 3 reads it there: the take-back counts as a revert of the first.
+    const reverts = await readReverts(forge, [repo], new Date(Date.now() - DAY), new Date(Date.now() + DAY));
+    expect(reverts).toContainEqual(expect.objectContaining({ reverted: first.mergeSha }));
 
     // The digest's week: the first request, merged in it, is taken back; the second is not.
     const mergedAt = (await store.latestRunLog({ runId: first.runId, event: 'merge.decision' }))?.at;
