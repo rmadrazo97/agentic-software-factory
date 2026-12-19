@@ -8,13 +8,17 @@ import {
   HistoryViewSchema,
   OpenItemRowSchema,
   ownerActor,
+  type RaiseInput,
   type Repo,
+  type Run,
   type WorkItem,
 } from '@asf/api';
+import { prepareRaise } from '@asf/raise';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ServiceContext } from '../context.js';
 import { intakeModule } from '../intake/index.js';
+import { closeDecisionWorld, type DecisionWorld, decisionWorld, running } from '../intake/testing/decisions.js';
 import {
   caller,
   clockOnDbDay,
@@ -328,3 +332,144 @@ describe.skipIf(!hasDatabase)(
     });
   },
 );
+
+describe.skipIf(!hasDatabase)('Inbox reads: the run is the latest, agents asked, zero is a cost', () => {
+  const END = { exitCode: 0, timedOut: false, turns: 3, permissionDenials: 0, errorCode: null, wallMs: 5 };
+  const health = (async () => ({})) as unknown as HealthProvider;
+  let w: DecisionWorld;
+  beforeAll(async () => {
+    w = await decisionWorld('history_more');
+  });
+  afterAll(() => closeDecisionWorld(w));
+
+  async function stepWith(run: Pick<Run, 'id' | 'workItemId'>, usd: number | null, kind: 'build' | 'verify' = 'build') {
+    const step = await w.db.store.startStep({
+      runId: run.id,
+      workItemId: run.workItemId,
+      kind,
+      mcpTokenHash: null,
+      actor: 'service',
+    });
+    await w.db.store.finishStep(step.id, { ...END, state: 'ok', reportedCostUsd: usd }, 'service');
+  }
+
+  async function failRun(runId: string): Promise<void> {
+    await w.db.store.moveRun(runId, {
+      from: 'running',
+      to: 'failed',
+      reason: 'checks',
+      actor: 'service',
+      item: { from: 'running', to: 'failed' },
+    });
+  }
+
+  const rowOf = async (key: string) => (await history(w.t.ctx, {}, caller())).items.find((r) => r.key === key);
+
+  it("a retried request names its latest run, and its cost is every run's steps", async () => {
+    const store = w.db.store;
+    const first = await running(w);
+    const run = await store.getRun(first.runId);
+    if (!run) throw new Error('no run');
+    await stepWith(run, 0.75);
+    await failRun(run.id);
+    const retry = await store.createRetryRun({
+      workItemId: run.workItemId,
+      run: {
+        workItemId: run.workItemId,
+        app: run.app,
+        lane: run.lane,
+        agent: run.agent,
+        route: run.route,
+        spendNote: run.spendNote,
+        isolationDelivered: run.isolationDelivered,
+        egressDelivered: run.egressDelivered,
+        harnessType: run.harnessType,
+        harnessVersion: run.harnessVersion,
+        modelTier: run.modelTier,
+        modelId: run.modelId,
+        factoryCommit: run.factoryCommit,
+        appCommit: run.appCommit,
+        branch: `factory/${first.key}-retry`,
+        startClass: 'person-accepted',
+      },
+      actor: 'service',
+      startFrom: 'base',
+      sessionPr: null,
+    });
+    await store.moveRun(retry.id, {
+      from: 'queued',
+      to: 'running',
+      actor: 'service',
+      item: { from: 'queued', to: 'running' },
+    });
+    await stepWith(retry, 0.25);
+    await failRun(retry.id);
+    expect(retry.id).not.toBe(run.id);
+    const row = await rowOf(first.key);
+    expect(row).toMatchObject({ state: 'failed', runId: retry.id, origin: 'person' });
+    expect(row?.reportedCostUsd).toBeCloseTo(1, 9);
+  });
+
+  it("an agent's request says so", async () => {
+    const { runId } = await running(w);
+    const input: RaiseInput = {
+      app: 'my-app',
+      title: 'Export drops the last row',
+      text: 'The export command drops the last row of every table.',
+      dedupeKey: 'history-agent-origin',
+      private: false,
+      evidence: { kind: 'command', script: 'npm test -- --grep export' },
+    };
+    const r = await w.db.store.admitRaise({
+      runId,
+      raisedBy: 'core:implementer',
+      raise: prepareRaise(input),
+      facts: { toolAllowed: true, appAllowed: true, hiddenText: false, caps: { perDay: 100, open: 100 } },
+      now: w.t.clock.now(),
+      decide: () => ({ kind: 'new', regressionOf: null }),
+    });
+    if (!('admitted' in r)) throw new Error(`raise refused: ${r.refused}`);
+    const item = await w.db.store.getWorkItem(r.itemId);
+    if (!item) throw new Error('no item');
+    expect(item.origin).toBe('agent');
+    await w.db.store.moveItem(item.id, { from: item.state, to: 'cancelled', actor: 'service' });
+    expect(await rowOf(item.key)).toMatchObject({ origin: 'agent', runId: null, reportedCostUsd: null });
+  });
+
+  it("a step that reported $0 is a cost of 0, not none; status's merged rows carry it", async () => {
+    const store = w.db.store;
+    const free = await running(w);
+    const run = await store.getRun(free.runId);
+    if (!run) throw new Error('no run');
+    await stepWith(run, 0);
+    const paid = await running(w);
+    const paidRun = await store.getRun(paid.runId);
+    if (!paidRun) throw new Error('no run');
+    await stepWith(paidRun, 0.4);
+    await stepWith(paidRun, 0.1, 'verify');
+    for (const item of [free.item, paid.item]) {
+      let at: WorkItem['state'] = 'running';
+      for (const to of ['in_review', 'merged'] as const) {
+        await store.moveItem(item.id, { from: at, to, actor: 'service' });
+        at = to;
+      }
+    }
+    const factory = (await status(w.t.ctx, {}, health, caller())) as FactoryStatus;
+    const merged = new Map((factory.merged ?? []).map((r) => [r.key, OpenItemRowSchema.parse(r)]));
+    expect(merged.get(free.key)?.reportedCostUsd).toBe(0);
+    expect(merged.get(paid.key)?.reportedCostUsd).toBeCloseTo(0.5, 9);
+    expect((await rowOf(free.key))?.reportedCostUsd).toBe(0);
+  });
+
+  it('reportedCostByItem: a duplicate id counts once, an id that is not a UUID is ignored', async () => {
+    const store = w.db.store;
+    const r = await running(w);
+    const run = await store.getRun(r.runId);
+    if (!run) throw new Error('no run');
+    await stepWith(run, 2);
+    const got = await store.reportedCostByItem([r.item.id, r.item.id, 'not-a-uuid', "1'; DROP TABLE run_steps; --"]);
+    expect([...got.entries()]).toEqual([[r.item.id, 2]]);
+    expect((await store.reportedCostByItem(['not-a-uuid'])).size).toBe(0);
+    expect((await store.reportedCostByItem([])).size).toBe(0);
+  });
+});

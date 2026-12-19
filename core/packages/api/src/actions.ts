@@ -620,7 +620,7 @@ export const HistoryRowSchema = z
     /*
      * The three below are optional only so an older service's answer parses; every producer sets them.
      */
-    /** The item's latest run; null: it never ran (an expired draft, a request cancelled before its run). */
+    /** The item's latest run; null: no run was ever created (an expired draft, a request cancelled before accept). */
     runId: UuidSchema.nullable().optional(),
     /** Who asked: a person or an agent (as `status` rows' `origin`). */
     origin: z.enum(ITEM_ORIGINS).optional(),

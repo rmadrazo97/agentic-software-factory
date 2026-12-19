@@ -76,7 +76,12 @@ click.
   `expiresAt`. `run-pr` rows carry `expiresAt` when the wait expires.
 - **`history`.** `items[]`: `key`, `app`, `title` (as `status` shows it), `state` (`merged`,
   `taken-back`, `cancelled`, `expired`, `failed`), `reason`, `actor`, `at`, `prUrl`, and
-  `takenBackBy` on a taken-back one. `next` is the cursor for the page after; null at the end.
+  `takenBackBy` on a taken-back one. Each row also has `runId` (the item's latest run; null when
+  no run was ever created), `origin` (`person` or `agent`: who asked) and `reportedCostUsd`. That
+  is the harness-reported step cost (`step.ended.reportedCostUsd`, list price, not a bill), summed
+  over all the item's steps with triage included, and null when no step reported one. `status`
+  rows carry the same `reportedCostUsd`. All three are optional, so an older service's answer
+  still parses. `next` is the cursor for the page after; null at the end.
   A page may hold fewer rows than `limit` while `next` is set.
 
 Not here, on purpose: snooze ("later") stays in the console, there are no bulk decisions, and
