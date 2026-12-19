@@ -384,6 +384,8 @@ export function meet(a: AsfPolicySpec, b: AsfPolicySpec): AsfPolicySpec {
       ...autonomy(a, b),
       // AU-17: off wins.
       learn: both(a.learn, b.learn),
+      // Context auto-merge: off wins.
+      context: prune({ autoMerge: both(a.context?.autoMerge, b.context?.autoMerge) }),
       // AU-16
       autopilot: both(a.autopilot, b.autopilot),
       autoMergeMaxRisk: autoMergeMaxRisk(a.autoMergeMaxRisk, b.autoMergeMaxRisk),

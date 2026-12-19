@@ -323,6 +323,7 @@ The guardrails. One block now, not several policy files, so nothing combines acr
 | `fixSteps`, `conflictSteps`, `followUpOnExhausted` | Fix and conflict step budgets per run |
 | `reviewAgent` | The read-only review agent after verify |
 | `learn` | The learning switch |
+| `context.autoMerge` | How the curator's context pull requests merge. Absent or `false`: a person merges them. `true`: the factory merges a context-only one when every guard holds (see [the context management system](#the-context-management-system)) |
 
 The detailed rules for `onboarding.secretScan` globs and `ciRunners` labels are unchanged. See
 [onboarding](../onboarding/README.md) §3 and [declared CI runners](../decisions/drafts/declared-ci-runners.md).

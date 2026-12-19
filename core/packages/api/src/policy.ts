@@ -103,4 +103,10 @@ export interface PolicySpec {
   // ---- AU-17: `learn`, the learning switch (fixed-field lessons, the lessons proposal, rule
   // suggestions). A local policy only (a pack policy cannot set it). Absent or false: off. ----
   learn?: boolean;
+  // ---- context auto-merge (owner's request 2026-12-19): how context updates land. A local policy
+  // only (a pack policy cannot set it). `autoMerge: true`: the factory merges the curator's own
+  // context pull requests (`core:context-review`'s proposals and its lessons proposal) with no
+  // person, when every changed path is context and every guard holds. Absent or false: a person
+  // merges them (today's behaviour). ----
+  context?: { autoMerge?: boolean };
 }

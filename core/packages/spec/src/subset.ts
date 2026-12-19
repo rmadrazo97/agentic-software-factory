@@ -411,6 +411,19 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
       ),
     );
   }
+  // Context auto-merge: only the factory's own policy lets context pull requests merge with no person.
+  if (spec?.context !== undefined) {
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'context']),
+        'context is not supported in a pack policy: only the factory policy, merged by a person, sets how context updates merge',
+        'Remove context.',
+      ),
+    );
+  }
   // ---- AU-16: only the factory's own policy turns the autopilot on or sets the merge risk limit ----
   for (const field of ['autopilot', 'autoMergeMaxRisk'] as const) {
     if (spec?.[field] === undefined) continue;

@@ -741,6 +741,12 @@ export function renderConfig(c: ConfigView, now: Date = new Date(), local: Confi
   if (c.decisionDoors) {
     out.push(`decision doors ${c.decisionDoors.doors.join(', ')} (${c.decisionDoors.origin})`);
   }
+  // Context auto-merge: who merges the curator's context pull requests (absent from an older service).
+  if (c.context) {
+    out.push(
+      `context merge  ${c.context.autoMerge ? 'the factory, when every guard holds (context.autoMerge)' : 'a person'}`,
+    );
+  }
   if (c.runner) {
     const r = c.runner;
     out.push(

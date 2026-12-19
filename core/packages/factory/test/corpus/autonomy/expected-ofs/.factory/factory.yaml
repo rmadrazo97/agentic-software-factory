@@ -108,6 +108,8 @@ x-asf:
       fixOn:
         - high
     learn: true
+    context:
+      autoMerge: true
     autopilot: true
     autoMergeMaxRisk: low
   deployment:

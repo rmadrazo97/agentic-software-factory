@@ -456,10 +456,11 @@ describe('GH-107: the config pack view carries packs.core git and path', () => {
     commit: 'a'.repeat(40),
     contentHash: `sha256:${'b'.repeat(64)}`,
   };
-  const viewOf = (pack: LockedPack | null, apps: Record<string, unknown> = {}) => {
+  const viewOf = (pack: LockedPack | null, apps: Record<string, unknown> = {}, policy?: Record<string, unknown>) => {
     const applied = {
       commit: 'c'.repeat(40),
       apps,
+      ...(policy ? { policy } : {}),
       runner: { harness: { type: 'claude-code', version: '1.0.0' }, model: 'tier/t', maxTurns: 1, timeoutMinutes: 1 },
       models: { provider: 'anthropic', plan: 'seat', tiers: {} },
       lane: { maxOpenPRs: 1 },
@@ -499,6 +500,16 @@ describe('GH-107: the config pack view carries packs.core git and path', () => {
     expect(out.pack && 'git' in out.pack).toBe(false);
     expect(out.pack && 'path' in out.pack).toBe(false);
     expect(ConfigViewSchema.safeParse(out).success).toBe(true);
+  });
+
+  it('context auto-merge: served read-only, off unless the applied policy says context.autoMerge: true', async () => {
+    const off = await viewOf(null, {}, { decisionDoors: ['cli', 'console'] });
+    expect(off.context).toEqual({ autoMerge: false });
+    // A config built before the setting (no policy block in this fake): off, never a guess.
+    expect((await viewOf(null)).context).toEqual({ autoMerge: false });
+    const on = await viewOf(null, {}, { decisionDoors: ['cli', 'console'], context: { autoMerge: true } });
+    expect(on.context).toEqual({ autoMerge: true });
+    expect(ConfigViewSchema.parse(on).context).toEqual({ autoMerge: true });
   });
 
   it('no applied pack: null, as before', async () => {

@@ -357,6 +357,8 @@ const HISTORY =
   'none: no history analysis; aggregates (the built-in default): onboarding computes history statistics by fixed tools, and runs get shallow checkouts';
 const CHAT_HISTORY =
   'the team chat door (only while DeployConfig.chat is set): false, the default, works through /factory in DMs only with the minimal Slack scopes; true, the install asks for the channel history scopes and the door reads mentions in the channels its bot is in';
+const CONTEXT_AUTO_MERGE_REASON =
+  'context auto-merge: true lets the factory merge the curator own context-only pull requests (AGENTS.md, context/**) with no person, under every guard; absent or false: a person merges them';
 const PACK_TRUST =
   'the resolve layer refuses a packs.core URL outside packs.allow; local lines replace the official default, pack policies intersect';
 const RAISE_ONLY = `v0.5 registers one tool, ${RAISE_TOOL}: a build or fix step carries it only when the agent's tools and ceilings.tools both list it`;
@@ -1016,6 +1018,9 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     reason:
       'AU-17: true records fixed-field lessons per app, lets the curator propose context/lessons.md for a person to merge, and shows rule suggestions; absent or false: off',
   },
+  // Context auto-merge (a local policy only; `checkSubset` refuses it in a pack policy).
+  { path: 'policy:spec.context', class: 'enforced', reason: CONTEXT_AUTO_MERGE_REASON },
+  { path: 'policy:spec.context.autoMerge', class: 'enforced', reason: CONTEXT_AUTO_MERGE_REASON },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
   { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
   // AU-1

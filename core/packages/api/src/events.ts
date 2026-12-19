@@ -4,6 +4,7 @@
 // is strict, so an unknown field is refused rather than stored.
 import { z } from 'zod';
 import { ASK_REFUSALS } from './ask.js';
+import { CONTEXT_AUTO_MERGE_SETTING, CURATOR_AGENT } from './context-review.js';
 import { DOOR_KINDS, type DoorKind } from './door.js';
 import { NoOwnerSchema, ValueNoteDataSchema } from './heartbeat.js';
 import {
@@ -384,6 +385,16 @@ const id = UuidSchema;
  * before the launch migration's rewrite.
  */
 export const PersonRefSchema = z.union([ForgeUserIdSchema, PersonIdSchema]);
+
+/**
+ * The `mode` of a `merge.auto` row: the switch's two "on" modes (decision 68, AU-5), and `context`,
+ * the curator's own context pull request merged under `policy.spec.context.autoMerge`.
+ */
+export const MERGE_AUTO_ROW_MODES = ['low-risk', 'agent-reviewed', 'context'] as const satisfies readonly (
+  | Exclude<AutoMergeMode, 'report-only'>
+  | 'context'
+)[];
+export type MergeAutoRowMode = (typeof MERGE_AUTO_ROW_MODES)[number];
 
 export const LOG_EVENTS = {
   /** A door created an item. */
@@ -892,15 +903,30 @@ export const LOG_EVENTS = {
    */
   'merge.auto': z
     .object({
-      // autonomy AU-5: `agent-reviewed` too.
-      mode: z.enum(['low-risk', 'agent-reviewed'] as const satisfies readonly AutoMergeMode[]),
+      // autonomy AU-5: `agent-reviewed` too. Context auto-merge: `context`, the curator's own context
+      // pull request merged under `policy.spec.context.autoMerge` (not a switch mode: `AUTO_MERGE_MODES`
+      // is unchanged).
+      mode: z.enum(MERGE_AUTO_ROW_MODES),
       merged: z.boolean(),
       headSha: ShaSchema,
       refusals: z.array(z.enum(AUTO_MERGE_REFUSALS)).max(AUTO_MERGE_REFUSALS.length),
       blockers: z.array(z.enum(AUTO_MERGE_BLOCKERS)).max(AUTO_MERGE_BLOCKERS.length),
       mergeSha: ShaSchema.nullable(),
+      /** Context auto-merge: the agent whose pull request it is (`core:context-review`); with mode `context` only. */
+      agent: z.literal(CURATOR_AGENT).optional(),
+      /** Context auto-merge: the setting that allowed it; with mode `context` only. */
+      setting: z.literal(CONTEXT_AUTO_MERGE_SETTING).optional(),
+      /** Context auto-merge: the pull request's number (a curator run's row has no item); with mode `context` only. */
+      pr: z.number().int().positive().optional(),
     })
     .strict()
+    .refine(
+      (d) =>
+        (d.mode === 'context') === (d.agent !== undefined) &&
+        (d.mode === 'context') === (d.setting !== undefined) &&
+        (d.mode === 'context') === (d.pr !== undefined),
+      { message: 'agent, setting and pr exactly with mode context' },
+    )
     .refine((d) => d.merged === (d.refusals.length === 0), { message: 'merged exactly when no refusal' })
     .refine((d) => d.merged === (d.mergeSha !== null), { message: 'a merge commit exactly when merged' })
     .refine((d) => d.refusals.includes('report-blocked') === d.blockers.length > 0, {
