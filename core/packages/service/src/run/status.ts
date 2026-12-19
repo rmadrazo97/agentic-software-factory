@@ -127,15 +127,19 @@ async function factoryStatus(
   const running = await ctx.store.getRunningStep();
   const liveItem = running ? await ctx.store.getWorkItem(running.workItemId) : null;
   const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
-  const items: OpenItemRow[] = [];
-  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs, state.paused)).row);
   // V1 plan: the last merged requests. Nothing moves an item after its merge, so `updatedAt` is its merge.
   const done = await ctx.store.listWorkItems({ states: ['merged'], limit: MERGED_READ_MAX });
   done.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+  const last = done.slice(0, STATUS_MERGED_MAX);
+  // One query for every listed row's step cost, never one per row.
+  const listed = [...open, ...last].map((i) => i.id);
+  const cost = listed.length > 0 ? await ctx.store.reportedCostByItem(listed) : new Map<string, number>();
+  const items: OpenItemRow[] = [];
+  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs, state.paused, undefined, cost)).row);
   const merged: OpenItemRow[] = [];
   const gone = done.length > 0 ? takenBackBy(await ctx.store.mergedUndos()) : undefined;
-  for (const item of done.slice(0, STATUS_MERGED_MAX)) {
-    merged.push((await itemRow(ctx, item, agentBriefs, undefined, gone)).row);
+  for (const item of last) {
+    merged.push((await itemRow(ctx, item, agentBriefs, undefined, gone, cost)).row);
   }
   // Decisions 68 and 75: the switch and the review-optional repos, from the applied config.
   const config = ctx.factory.current();
@@ -355,8 +359,11 @@ async function itemRow(
   agentBriefs: boolean,
   paused?: boolean,
   gone?: ReadonlyMap<string, string>,
+  /** Each item's summed step cost, when the caller read it for a whole list; else read for this item. */
+  cost?: ReadonlyMap<string, number>,
 ): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
   const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
+  const costs = cost ?? (await ctx.store.reportedCostByItem([item.id]));
   const latest = await ctx.store.getLatestBrief(item.id);
   // v0.4 §3.4 step 3: a redacted brief has no title or view; the item and its log events stay.
   const redacted = latest?.redactedAt ? null : latest;
@@ -384,6 +391,7 @@ async function itemRow(
       ...v07RunFields(run),
       // GH-104
       verifyIncomplete: run?.verifyIncomplete ?? null,
+      reportedCostUsd: costs.get(item.id) ?? null,
       ...(await plainFields(ctx, item, run, redacted, { paused, takenBack })),
       ...(item.state === 'triaged' && brief?.status === 'draft' ? { questionCount: brief.body.questions.length } : {}),
       ...(takenBack ? { takenBackBy: takenBack } : {}),

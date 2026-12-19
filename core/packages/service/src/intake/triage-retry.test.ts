@@ -138,6 +138,14 @@ class MemoryStore {
   async listSteps(f: { workItemId?: string }): Promise<RunStep[]> {
     return this.steps.filter((s) => s.workItemId === f.workItemId);
   }
+  async reportedCostByItem(ids: readonly string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const s of this.steps) {
+      if (s.reportedCostUsd === null || !ids.includes(s.workItemId)) continue;
+      out.set(s.workItemId, (out.get(s.workItemId) ?? 0) + s.reportedCostUsd);
+    }
+    return out;
+  }
   async listLog(f: { workItemId?: string; afterId?: number; limit?: number }): Promise<RunLogEntry[]> {
     return this.log.filter((r) => r.workItemId === f.workItemId && r.id > (f.afterId ?? 0)).slice(0, f.limit ?? 1000);
   }
