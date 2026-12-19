@@ -271,6 +271,10 @@
 // and `status` rows gain optional `reportedCostUsd` (harness-reported step cost, list price). Only the
 // `history` and `status` output schemas' hashes moved; every input, every other output and every MCP
 // tool's listed schema are unchanged. Re-recorded for those two outputs only, on the owner's yes (2026-12-19).
+//
+// App display names (PR #238): `apps.<app>.display.name` is an optional, trimmed 1-60 character
+// name, served in the `config` output. Only the `config` output schema's hash moved; every input,
+// every other output and every MCP tool's listed schema are unchanged. Re-recorded for that output only, on the owner's yes (2026-12-19).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
