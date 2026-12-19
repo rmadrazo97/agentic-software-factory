@@ -26,7 +26,8 @@ On the CLI and console they are owner-only and the console needs console in the 
 - **`cancel` action** (`ACTIONS.cancel`, path `/v1/cancel`), input `{ key, reason?, nonce? }`:
   - The item has an active run: the run is cancelled as `kill { key }` does it, and the item goes `cancelled`.
   - The item is undecided (`created` or `triaged`), whoever raised it: the item is closed, state `cancelled`, with `reason` (from `PERSON_CLOSE_REASONS`, default `not-worth-it`). Agent-raised items keep their key block. Person items get none.
-  - Anything else (merged, failed, already cancelled): `conflict` with rule `already-decided`.
+  - The item is `failed` (its run or its triage failed; no run is active), added in #239: closed the same way, state `cancelled`, with `reason`, so it leaves `needsYou`. Its failed run stays `failed`. An agent item nobody accepted (its triage failed) keeps its key block, as `close` does; a person's item, or one a person accepted, gets none.
+  - Anything else (merged, already cancelled): `conflict` with rule `already-decided`.
   - The output is `{ key, state: 'cancelled', runId? }`.
 - **`answer`**: unchanged in shape. On the console it also takes `nonce`.
 - **Door on.** `adjust`, `cancel` and `answer` on a decision door first check that the door is on (`decisionDoorOn`). A door not in `decisionDoors` is refused with rule `door-off` and nothing changes. `cli` is always on. In this change that applies to the CLI and console only: `answer` on MCP and Slack keeps today's rules whatever the setting, until changes 4 and 5.

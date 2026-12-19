@@ -82,9 +82,14 @@ function readyRow({ item }: Facts): Row {
   return item.route === 'onboard' || item.route === 'program' ? READY[item.route] : READY.change;
 }
 
-/** Why it ended. GitHub still offers Approve on a change it left behind, where it does nothing. */
+/**
+ * Why it ended. GitHub still offers Approve on a change it left behind, where it does nothing. A
+ * `cancelled` item borrows its run's reason only from a run that was cancelled too: an item the owner
+ * cancelled after its run failed (`cancel` of a `failed` item) is closed, not a failure to decide.
+ */
 function endedRow(f: Facts, state: 'failed' | 'cancelled'): Row {
-  const reason = f.item.reason ?? f.run?.reason ?? null;
+  const runReason = state === 'cancelled' && f.run?.state !== 'cancelled' ? null : (f.run?.reason ?? null);
+  const reason = f.item.reason ?? runReason;
   let row: Row = STATES[state];
   if (state === 'cancelled' && reason === 'review') row = STATES['handed-on'];
   else if (state === 'failed' && reason === 'expired') row = STATES.unread;

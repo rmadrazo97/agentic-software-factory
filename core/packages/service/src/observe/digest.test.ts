@@ -1841,6 +1841,69 @@ describe('digest dashboard fields (dashboard PRD 8.1)', () => {
     expect(v.failedRuns).toEqual({ total: 1, byReason: [{ app: 'web', reason: 'checks', count: 1 }] });
   });
 
+  it('failed → cancelled: an expiry is still an ending (carved out as expired); a close of a failed triage is not', async () => {
+    const log = new Log();
+    const agent = (n: number, closeReason: 'expired' | 'wrong', app = 'web') =>
+      itemOf(n, { app, origin: 'agent', raise: { closeReason } as WorkItem['raise'] });
+    // A person's failed item expired (reason `expired`): an ending, classed `expired`.
+    move(log, 1, t(-3), 'running', 'failed', 'limit');
+    move(log, 1, t(1), 'failed', 'cancelled', 'expired');
+    // An agent finding whose triage failed, then the daily tick expired it: no request, left out.
+    move(log, 2, t(1), 'created', 'failed', 'harness');
+    move(log, 2, t(2), 'failed', 'cancelled', 'expired');
+    // An agent finding whose triage failed, then the owner closed it (no reason on the move): failed, once.
+    move(log, 3, t(1), 'created', 'failed', 'harness');
+    move(log, 3, t(2), 'failed', 'cancelled');
+    // The same close a week after the failure: no ending this week.
+    move(log, 4, t(-2), 'created', 'failed', 'harness');
+    move(log, 4, t(2), 'failed', 'cancelled');
+    const v = await makeCtx({
+      log,
+      items: [itemOf(1, { app: 'api' }), agent(2, 'expired'), agent(3, 'wrong'), agent(4, 'wrong', 'ops')],
+    }).digests.build(WEEK, caller());
+    expect(v.ended).toEqual([
+      { app: 'api', state: 'expired', count: 1 },
+      { app: 'web', state: 'failed', count: 1 },
+    ]);
+  });
+
+  it('failed, cancelled, retried and ended again: one ending per item, the last real one', async () => {
+    const log = new Log();
+    // Item 1: its run fails, the owner cancels, then retries; the new run merges. Merged, once.
+    runFailed(log, 21, 1, t(1), 'checks');
+    move(log, 1, t(1), 'running', 'failed', 'checks');
+    move(log, 1, t(1.5), 'failed', 'cancelled');
+    move(log, 1, t(1.6), 'cancelled', 'queued');
+    change(log, { n: 1, opened: t(2), merged: t(3), cost: 1 });
+    // Item 2: failed last week, cancelled and retried this week, and its new run fails again: failed, once.
+    move(log, 2, t(-3), 'running', 'failed', 'checks');
+    move(log, 2, t(1), 'failed', 'cancelled');
+    move(log, 2, t(1.1), 'cancelled', 'queued');
+    runFailed(log, 22, 2, t(2), 'limit');
+    move(log, 2, t(2), 'running', 'failed', 'limit');
+    const v = await makeCtx({
+      log,
+      items: [itemOf(1), itemOf(2, { app: 'api' })],
+      runs: [
+        runOf(1),
+        runOf(21, { workItemId: uuid('1', 1), reason: 'checks' }),
+        runOf(22, { workItemId: uuid('1', 2), app: 'api', reason: 'limit' }),
+      ],
+    }).digests.build(WEEK, caller());
+    expect(v.window.mergedInWeek).toBe(1);
+    expect(v.ended).toEqual([
+      { app: 'api', state: 'failed', count: 1 },
+      { app: 'web', state: 'merged', count: 1 },
+    ]);
+    expect(v.failedRuns).toEqual({
+      total: 2,
+      byReason: [
+        { app: 'api', reason: 'limit', count: 1 },
+        { app: 'web', reason: 'checks', count: 1 },
+      ],
+    });
+  });
+
   it('expired is carved out of cancelled and failed; an agent finding that expired is not a request', async () => {
     const log = new Log();
     move(log, 1, t(1), 'triaged', 'cancelled', 'expired'); // a draft nobody accepted

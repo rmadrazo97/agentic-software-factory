@@ -448,6 +448,8 @@ async function handOver(ctx: ServiceContext, f: FixRequest, seen: readonly LogEn
         to: 'cancelled',
         reason: 'review',
         actor: SERVICE,
+        // An item with a live run is never `failed` (a new run always moves its item to `queued` first), so
+        // `failed -> cancelled` (allowed for the owner's `cancel` since #239) is unreachable here.
         ...(canMoveItem(f.item.state, 'cancelled') ? { item: { from: f.item.state, to: 'cancelled' as const } } : {}),
       });
     });
