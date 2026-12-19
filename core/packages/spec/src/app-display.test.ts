@@ -2,6 +2,8 @@
 // `apps.<app>.related`): absent stays absent (X-1), present is carried as written, and validate
 // refuses a related app the factory does not list, the app itself, or one listed twice. `explain`
 // shows both rows.
+import { readFileSync } from 'node:fs';
+import { APP_DISPLAY_NAME_RE } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { explainTree } from './explain/index.js';
 import { validateFactory } from './loader.js';
@@ -103,5 +105,18 @@ describe('apps.<app>.display.name (legacy)', () => {
     );
     expect(r.problems.length).toBeGreaterThan(0);
     expect(r.config).toBeNull();
+  });
+});
+
+describe('apps.<app>.display.name: one rule in both JSON schemas and the api', () => {
+  const nameOf = (rel: string) =>
+    JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8')).$defs.appDisplay.properties.name;
+  const legacy = nameOf('../schemas/asf.dev/v1alpha1/factory.schema.json');
+  const ofs = nameOf('../../factory/schemas/x-asf/repository.x-asf.schema.json');
+
+  it('the legacy and OFS blocks are equal, and the pattern is the api regex', () => {
+    expect(ofs).toEqual(legacy);
+    expect(legacy.pattern).toBe(APP_DISPLAY_NAME_RE.source);
+    expect(legacy).toMatchObject({ type: 'string', minLength: 1, maxLength: 60 });
   });
 });

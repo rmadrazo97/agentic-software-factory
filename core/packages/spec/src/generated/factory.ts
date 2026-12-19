@@ -195,7 +195,7 @@ export interface AppDisplay {
    */
   color?: "blue" | "green" | "orange" | "violet" | "rose" | "slate" | "amber" | "teal";
   /**
-   * The app's name for people in the doors ("Get Rusty" for getrusty): trimmed, 1 to 60 characters, no control character. Text for people: it decides nothing. Absent: the doors show the app's id.
+   * The app's name for people in the doors ("Get Rusty" for getrusty): trimmed, 1 to 60 characters, no control character. Text for people: it decides nothing. Served folded (NFKC, invisible characters removed) and masked, so "™" becomes "TM" and a phone number "[phone]"; a name the mask puts out of shape is not served. Absent: the doors show the app's id.
    */
   name?: string;
 }

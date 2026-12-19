@@ -66,7 +66,7 @@ describe('apps.<app>.display.name (OFS)', () => {
   });
 
   it('present: carried into the effective config as written, with or without a colour', () => {
-    for (const display of [{ name: 'Get Rusty' }, { name: 'Get Rusty', color: 'rose' }]) {
+    for (const display of [{ name: 'Get Rusty' }, { name: 'Get Rusty', color: 'rose' }, { name: '🦀'.repeat(60) }]) {
       const c = configOf(run(withWeb({ display: { ...display } })));
       expect(c.apps.web?.display).toEqual(display);
       const r = validate(withWeb({ display }));
@@ -80,6 +80,9 @@ describe('apps.<app>.display.name (OFS)', () => {
     ['a leading space', ' Get Rusty', 'pattern'],
     ['a trailing space', 'Get Rusty ', 'pattern'],
     ['a newline', 'Get\nRusty', 'pattern'],
+    ['a tab', 'Get\tRusty', 'pattern'],
+    ['a C1 control', 'Get\u0085Rusty', 'pattern'],
+    ['61 emoji', '🦀'.repeat(61), 'maxLength'],
   ])('validate refuses %s (the schema)', (_, name, keyword) => {
     const r = validate(withWeb({ display: { name } }));
     expect(r.ok).toBe(false);

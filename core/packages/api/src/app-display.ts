@@ -14,18 +14,23 @@ export type AppColor = (typeof APP_COLORS)[number];
 /** The longest display name, in code points (`apps.<app>.display.name`). */
 export const APP_DISPLAY_NAME_MAX = 60;
 
-const DISPLAY_NAME_RE =
+/**
+ * A display name's shape: no leading or trailing whitespace, no control character. Its `source` is
+ * the `pattern` of both JSON schemas (`app-display.test.ts` in `spec` checks they agree).
+ */
+export const APP_DISPLAY_NAME_RE =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
-  /^[^\s\u0000-\u001f\u007f-\u009f](?:[^\u0000-\u001f\u007f-\u009f]*[^\s\u0000-\u001f\u007f-\u009f])?$/u;
+  /^[^\s\u0000-\u001f\u007f-\u009f]([^\u0000-\u001f\u007f-\u009f]*[^\s\u0000-\u001f\u007f-\u009f])?$/u;
 
 /**
  * `apps.<app>.display.name`: the app's name for people ("Get Rusty" for `getrusty`). Trimmed (no
  * leading or trailing space), 1 to 60 code points, no control character; the JSON schemas
- * (`factory.schema.json`, `repository.x-asf.schema.json`) say the same.
+ * (`factory.schema.json`, `repository.x-asf.schema.json`) say the same. `/v1/config` serves it
+ * folded (NFKC, invisible characters removed) and masked: "™" becomes "TM", a phone number "[phone]".
  */
 export const AppDisplayNameSchema = z
   .string()
-  .regex(DISPLAY_NAME_RE)
+  .regex(APP_DISPLAY_NAME_RE)
   .refine((s) => [...s].length <= APP_DISPLAY_NAME_MAX, `at most ${APP_DISPLAY_NAME_MAX} characters`);
 
 /** `apps.<app>.display`: how people see the app. */
