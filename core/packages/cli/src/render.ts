@@ -586,6 +586,11 @@ function said(r: Extract<NeedsYouRow, { kind: 'run-pr' | 'failed-run' }>): strin
   return r.handOver ? `  ${line(r.handOver.reason)}` : '';
 }
 
+/** A failed run whose pull request was merged on the forge all the same. */
+function prMerged(r: Extract<NeedsYouRow, { kind: 'failed-run' }>): string {
+  return r.prMerged ? ' (PR merged)' : '';
+}
+
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     // v0.5: never a title or text, only the agent's name, codes and counts (inv-41). The person
@@ -599,10 +604,11 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' && !r.handOver ? '  needs you: conflict (merge the base branch and push)' : ''}${said(r)}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
     case 'failed-run':
       // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
+      // Its pull request was merged all the same: the row says so.
       if (r.noChange && isNoChangeKind(r.reason)) {
-        return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key))}`;
+        return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}${prMerged(r)}  ${line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key))}`;
       }
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${said(r)}${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${said(r)}${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${prMerged(r)}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
       // GH-118: `retry` triages the stored request text again (refused when none is stored). An
       // agent-raised one is closed instead (v0.5 review F1); the row does not say which it is.
