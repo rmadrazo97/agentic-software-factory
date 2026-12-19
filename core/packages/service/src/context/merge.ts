@@ -9,9 +9,10 @@
 //   - every changed path is context (`contextRefusal`: `AGENTS.md` or `context/**` Markdown, the
 //     repo's context-review scope, minus `dataBoundaries.deny`, never a dot folder), and none is an
 //     always-human path (`.factory/**`, `.github/**`, `CODEOWNERS`), checked by name again on its own;
-//   - the size caps the curator enforces: one file; a proposal changes at most
-//     `CURATOR_MAX_CHANGED_LINES` lines (added plus deleted, so never more than the curator's own
-//     count); a lessons file is the app's `context/lessons.md`, at most `LESSONS_MAX_LINES` lines;
+//   - the size caps the curator enforces, counted from git and never looser: one file; at most
+//     `CURATOR_MAX_CHANGED_LINES` lines added plus deleted (the curator counts a replaced line once,
+//     git twice, so a proposal replacing more than 10 lines waits for a person); a lessons file is
+//     the app's `context/lessons.md`, at most `LESSONS_MAX_LINES` lines;
 //   - the repo's CI on the head is all finished and green (no CI at all is never green);
 //   - decision 75, as for every merge with no person: the app's repo is marked
 //     `apps.<name>.reviews: optional` in the applied Policy, its default branch's rules want no

@@ -496,7 +496,7 @@ in its own repository, so they travel with the code. They are not part of the OF
   them is one setting, `x-asf.policy.context.autoMerge` (legacy `policy.spec.context.autoMerge`):
   absent or `false`, a person; `true`, the factory, at the curator's next scheduled run, when every
   changed path is `AGENTS.md` or `context/**` (never `.factory/**` or `.github/**`), the curator's
-  size caps hold (one file, 20 changed lines; a lessons file 40 lines), checks are green, the pull
+  size caps hold (one file, 20 lines added plus deleted; a lessons file 40 lines), checks are green, the pull
   request is mergeable, its head is the one the curator published, and the repo is review-optional
   (decision 75). The merge is logged as `merge.auto` mode `context`, naming the agent and the
   setting. See [context](../context/README.md) "How context learns".

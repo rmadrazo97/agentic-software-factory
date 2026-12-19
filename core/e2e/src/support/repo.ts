@@ -83,6 +83,8 @@ export interface FactoryOptions {
   appTriggers?: string[];
   /** Decision 75: `apps.my-app.reviews` (absent: required, the default). */
   reviews?: 'required' | 'optional';
+  /** Context auto-merge: the local policy's `context.autoMerge` (absent: not set, a person merges). */
+  contextAutoMerge?: boolean;
   /** v0.8 (3.6): `runners.next`, the candidate runner replay measures (same pin, tier and limits). */
   nextRunner?: boolean;
   /** v0.8 (3.4, (ca)): no app yet; the factory's only app comes through onboarding. */
@@ -180,7 +182,7 @@ spec:
   apps: {${o.noApps ? '' : o.mapPolicyApps ? ` ${o.mapPolicyApps.join(', ')} ` : ` my-app: { triggers: ${list(o.appTriggers ?? ['request'])}${o.reviews ? `, reviews: ${o.reviews}` : ''} }${foreign} `}}
   mergeTiers: { ${auto}approveMerge: { maxLines: 200, require: ${list(o.require ?? ['factory/verify'])} } }
   ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${budget}${tools}${sb} }
-  dataBoundaries: { deny: [".env*", "secrets/**"] }${o.levels ? levelsYaml(o.levels) : ''}${o.mapAreas ? `\n  areas: [${o.mapAreas.join(', ')}]` : ''}
+  dataBoundaries: { deny: [".env*", "secrets/**"] }${o.levels ? levelsYaml(o.levels) : ''}${o.mapAreas ? `\n  areas: [${o.mapAreas.join(', ')}]` : ''}${o.contextAutoMerge !== undefined ? `\n  context: { autoMerge: ${o.contextAutoMerge} }` : ''}
 `;
 }
 

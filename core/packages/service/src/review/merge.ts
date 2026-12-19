@@ -238,7 +238,9 @@ export async function mergeContextPr(
   }
   try {
     await ctx.store.appendLog({
+      // A curator run has no item: the store reads its null `work_item_id` back as ''.
       ...runRow(m.run),
+      workItemId: m.run.workItemId === '' ? null : m.run.workItemId,
       event: 'merge.auto',
       data: {
         mode: 'context',

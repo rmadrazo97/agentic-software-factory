@@ -123,7 +123,8 @@ async function world(files: Record<string, string>, deletes: string[], autoMerge
     n += 1;
     const run = {
       id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
-      workItemId: null,
+      // The store reads a curator run's null item back as '' (alert runs have none).
+      workItemId: '',
       app,
       agent: CURATOR_AGENT,
       trigger: 'schedule',
