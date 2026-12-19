@@ -20,10 +20,23 @@ describe('factory config: the colour and related apps', () => {
     expect(lines).toContain(`  ${''.padEnd(16)} related: my-app`);
   });
 
+  it('prints the display name first, through the terminal line filter', () => {
+    const c = configView();
+    c.apps = [
+      { ...(c.apps[0] as ConfigViewApp), display: { name: 'Get Rusty', color: 'rose' } },
+      { ...(c.apps[1] as ConfigViewApp), display: { name: 'Web Shop' } },
+    ];
+    expect(ConfigViewSchema.safeParse(c).success).toBe(true);
+    const lines = renderConfig(c).split('\n');
+    expect(lines).toContain(`  ${''.padEnd(16)} name: Get Rusty  colour: rose`);
+    expect(lines).toContain(`  ${''.padEnd(16)} name: Web Shop`);
+  });
+
   it('an older service: no field, no line', () => {
     const out = renderConfig(configView());
     expect(out).not.toContain('colour:');
     expect(out).not.toContain('related:');
+    expect(out).not.toContain('name:');
   });
 });
 

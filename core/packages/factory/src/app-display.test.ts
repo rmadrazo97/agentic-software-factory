@@ -58,3 +58,35 @@ describe('apps.<app>.display and related (OFS)', () => {
     expect(message(withWeb({ display: { color: 'pink' } }))).toContain('/apps/web/display/color: enum');
   });
 });
+
+describe('apps.<app>.display.name (OFS)', () => {
+  it('absent: no name in the effective display (X-1)', () => {
+    const c = configOf(run(withWeb({ display: { color: 'teal' } })));
+    expect(c.apps.web?.display).toEqual({ color: 'teal' });
+  });
+
+  it('present: carried into the effective config as written, with or without a colour', () => {
+    for (const display of [{ name: 'Get Rusty' }, { name: 'Get Rusty', color: 'rose' }, { name: '🦀'.repeat(60) }]) {
+      const c = configOf(run(withWeb({ display: { ...display } })));
+      expect(c.apps.web?.display).toEqual(display);
+      const r = validate(withWeb({ display }));
+      expect(r.ok, JSON.stringify(r.ok ? '' : r.problems)).toBe(true);
+    }
+  });
+
+  it.each([
+    ['empty', '', 'minLength'],
+    ['61 characters', 'x'.repeat(61), 'maxLength'],
+    ['a leading space', ' Get Rusty', 'pattern'],
+    ['a trailing space', 'Get Rusty ', 'pattern'],
+    ['a newline', 'Get\nRusty', 'pattern'],
+    ['a tab', 'Get\tRusty', 'pattern'],
+    ['a C1 control', 'Get\u0085Rusty', 'pattern'],
+    ['61 emoji', '🦀'.repeat(61), 'maxLength'],
+  ])('validate refuses %s (the schema)', (_, name, keyword) => {
+    const r = validate(withWeb({ display: { name } }));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.problems.map((p) => p.message).join('\n')).toContain(`/apps/web/display/name: ${keyword}`);
+  });
+});

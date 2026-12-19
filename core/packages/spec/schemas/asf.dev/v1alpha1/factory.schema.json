@@ -283,6 +283,13 @@
           "description": "The app's colour in the console. Absent: the console picks one.",
           "type": "string",
           "enum": ["blue", "green", "orange", "violet", "rose", "slate", "amber", "teal"]
+        },
+        "name": {
+          "description": "The app's name for people in the doors (\"Get Rusty\" for getrusty): trimmed, 1 to 60 characters, no control character. Text for people: it decides nothing. Served folded (NFKC, invisible characters removed) and masked, so \"™\" becomes \"TM\" and a phone number \"[phone]\"; a name the mask puts out of shape is not served. Absent: the doors show the app's id.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]([^\\u0000-\\u001f\\u007f-\\u009f]*[^\\s\\u0000-\\u001f\\u007f-\\u009f])?$"
         }
       }
     },

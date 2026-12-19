@@ -276,6 +276,7 @@ const repositoryXAsfRows: ProfileRow[] = [
   e('apps.*.skills[]', 'attachable skill refs (§6.7)'),
   e('apps.*.tracker', VERBATIM),
   i('apps.*.display.color', "the app's colour in the doors; text for people, it decides nothing"),
+  i('apps.*.display.name', "the app's name in the doors, masked when served; text for people, it decides nothing"),
   e('apps.*.related[]', 'listed apps, never the app itself, each once; two-way in meaning'),
   e('apps.*.toolchains.node', VERBATIM),
   e('apps.*.toolchains.rust', VERBATIM),

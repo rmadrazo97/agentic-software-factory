@@ -10,6 +10,7 @@ import {
   type CorePack,
   type FactoryState,
   type LockedPack,
+  mask,
   type PolicySpec,
   type Repo,
   type Store,
@@ -519,5 +520,37 @@ describe('GH-107: the config pack view carries packs.core git and path', () => {
     expect(by.api?.related).toEqual(['web']);
     expect(Object.hasOwn(by.api ?? {}, 'display')).toBe(false);
     expect(Object.hasOwn(by.docs ?? {}, 'related')).toBe(false);
+  });
+
+  it('each app’s display name, with or without a colour; no name key when unset', async () => {
+    const repo = (name: string) => ({ owner: 'owner', name });
+    const out = await viewOf(null, {
+      getrusty: { repo: repo('getrusty'), display: { name: 'Get Rusty' } },
+      web: { repo: repo('web'), display: { color: 'blue', name: 'Web Shop' } },
+      api: { repo: repo('api'), display: { color: 'teal' } },
+      docs: { repo: repo('docs') },
+    });
+    expect(ConfigViewSchema.parse(out).apps).toEqual(out.apps);
+    const by = Object.fromEntries(out.apps.map((a) => [a.name, a]));
+    expect(by.getrusty?.display).toEqual({ name: 'Get Rusty' });
+    expect(by.web?.display).toEqual({ color: 'blue', name: 'Web Shop' });
+    expect(by.api?.display).toEqual({ color: 'teal' });
+    expect(Object.hasOwn(by.docs ?? {}, 'display')).toBe(false);
+  });
+
+  it('the name is masked; one the mask puts out of shape is left out (the id shows)', async () => {
+    const repo = (name: string) => ({ owner: 'owner', name });
+    const token = `ghp_${'a'.repeat(36)}`;
+    const out = await viewOf(null, {
+      short: { repo: repo('short'), display: { name: `Key ${token}` } },
+      // 60 characters; masked, the e-mail grows by one ('[email]') and the name no longer fits.
+      long: { repo: repo('long'), display: { color: 'rose', name: `${'x'.repeat(53)} a@b.co` } },
+    });
+    expect(ConfigViewSchema.parse(out).apps).toEqual(out.apps);
+    const by = Object.fromEntries(out.apps.map((a) => [a.name, a]));
+    expect(JSON.stringify(out.apps)).not.toContain(token);
+    expect(by.short?.display?.name).toBe(mask(`Key ${token}`));
+    expect(by.short?.display?.name).not.toBe(`Key ${token}`);
+    expect(by.long?.display).toEqual({ color: 'rose' });
   });
 });

@@ -254,9 +254,22 @@ Most fields moved verbatim from the legacy kinds, so their meaning is unchanged.
 | `maxParallelRuns` | At most this many runs of the app at once |
 | `reviews` | `required` (default) or `optional` (decision 75) |
 | `display.color` | The app's colour in the console: `blue`, `green`, `orange`, `violet`, `rose`, `slate`, `amber` or `teal`. Text for people; it decides nothing. Absent: the console picks one |
+| `display.name` | The app's name for people in the doors, for example `Get Rusty` for the app `getrusty`. Trimmed, 1 to 60 characters, no control characters. Text for people; it decides nothing. `/v1/config` serves it folded (NFKC, invisible characters removed) and masked, so `™` becomes `TM` and a phone number `[phone]`; a name the mask puts out of shape (over 60 characters) is not served. Absent: the doors show the app's id |
 | `related` | Other apps of this factory that share context with this one for planning |
 
 The app root is the repository plus `path`.
+
+`display.name` is set as code only: onboarding does not set it (`factory onboard` and the MCP
+`onboard` tool take the colour and related apps, not the name). Add it to the app's entry in a
+control-repo pull request:
+
+```yaml
+        getrusty:
+          triggers: [request]
+          display:
+            name: Get Rusty
+            color: rose
+```
 
 `related` names apps this factory lists, never the app itself, each once; `factory validate` refuses
 anything else (`guardrail.app-related`). It is two-way: list it on one side, and every reader treats

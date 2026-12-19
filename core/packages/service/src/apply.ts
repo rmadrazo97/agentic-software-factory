@@ -10,6 +10,8 @@
 // fails start check `lock` (first start after v0.2).
 import {
   ApiError,
+  type AppDisplay,
+  AppDisplayNameSchema,
   type ConfigView,
   type CorePack,
   DELIVERED_ISOLATION,
@@ -27,6 +29,7 @@ import {
   isKeyRoute,
   type LockedPack,
   MCP_SESSION_PATH,
+  mask,
   type PackRefusal,
   type PolicySpec,
   type Repo,
@@ -776,6 +779,19 @@ export function sessionMcpUrl(mcpUrl: string): string {
   }
 }
 
+/**
+ * An app's `display` as `/v1/config` serves it: the colour, and the name masked (invariant 15). A
+ * name the mask changes out of shape (`AppDisplayNameSchema`) is left out, so the doors show the id.
+ * Neither set: no `display` key (X-1).
+ */
+function displayView(display: AppDisplay | undefined): { display?: AppDisplay } {
+  const color = display?.color;
+  const masked = display?.name === undefined ? undefined : mask(display.name);
+  const name = masked !== undefined && AppDisplayNameSchema.safeParse(masked).success ? masked : undefined;
+  if (color === undefined && name === undefined) return {};
+  return { display: { ...(color !== undefined ? { color } : {}), ...(name !== undefined ? { name } : {}) } };
+}
+
 /** The `config` action's view of the applied configuration. */
 export async function buildConfigView(
   ctx: ServiceContext,
@@ -803,7 +819,7 @@ export async function buildConfigView(
               url: `${GITHUB}/${repo.owner}/${repo.name}`,
               ...(triggers ? { triggers: [...triggers] } : {}),
               ...(path ? { path } : {}),
-              ...(display?.color !== undefined ? { display: { color: display.color } } : {}),
+              ...displayView(display),
               ...(related.length > 0 ? { related } : {}),
             };
           })
