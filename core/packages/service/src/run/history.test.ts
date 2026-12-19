@@ -1,7 +1,16 @@
 // Inbox `history` on the real store: finished requests newest first, paged with no row skipped or
 // repeated, filtered by state (`expired` and `taken-back` read from the stored state), scoped to an
 // app, with titles as `status` shows them.
-import { type ActionOutput, type DraftBrief, type HistoryRow, ownerActor, type Repo, type WorkItem } from '@asf/api';
+import {
+  type ActionOutput,
+  type DraftBrief,
+  type HistoryRow,
+  HistoryViewSchema,
+  OpenItemRowSchema,
+  ownerActor,
+  type Repo,
+  type WorkItem,
+} from '@asf/api';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ServiceContext } from '../context.js';
@@ -234,11 +243,22 @@ describe.skipIf(!hasDatabase)(
       return item;
     }
 
-    it('a request cancelled before its run: no run and no cost; a run whose two steps reported: their sum', async () => {
+    it('a request cancelled before its run: no run, and no cost when no step reported one; a run whose two steps reported: their sum', async () => {
       const store = w.db.store;
       // Cancelled before its run: a draft nobody accepted.
       const never = await drafted();
       await store.moveItem(never.id, { from: 'triaged', to: 'cancelled', actor });
+      // Expired before its run, but its triage step reported a cost: no run, and that cost (triage counts).
+      const triagedOnly = await drafted();
+      const triage = await store.startStep({
+        runId: null,
+        workItemId: triagedOnly.id,
+        kind: 'triage',
+        mcpTokenHash: null,
+        actor: 'service',
+      });
+      await store.finishStep(triage.id, { ...END, state: 'ok', reportedCostUsd: 0.05 }, 'service');
+      await store.moveItem(triagedOnly.id, { from: 'triaged', to: 'cancelled', reason: 'expired', actor });
 
       // Accepted and running; its build and verify steps each report a cost, a fix step none.
       const ran = await drafted();
@@ -263,7 +283,8 @@ describe.skipIf(!hasDatabase)(
 
       // `status` lists it open, with the sum; the item's own status says the same.
       const factory = (await status(w.t.ctx, {}, health, caller())) as FactoryStatus;
-      expect(factory.items.find((r) => r.key === ran.key)?.reportedCostUsd).toBeCloseTo(1.5, 9);
+      const open = factory.items.find((r) => r.key === ran.key);
+      expect(OpenItemRowSchema.parse(open).reportedCostUsd).toBeCloseTo(1.5, 9);
       const one = (await status(w.t.ctx, { key: ran.key }, health, caller())) as ItemStatus;
       expect(one.item.reportedCostUsd).toBeCloseTo(1.5, 9);
 
@@ -278,7 +299,10 @@ describe.skipIf(!hasDatabase)(
       });
       expect(rows.get(ran.key)).toMatchObject({ state: 'failed', runId, origin: 'person' });
       expect(rows.get(ran.key)?.reportedCostUsd).toBeCloseTo(1.5, 9);
-      // Every row carries the three fields, and the page parses as the action's output.
+      expect(rows.get(triagedOnly.key)).toMatchObject({ state: 'expired', runId: null, origin: 'person' });
+      expect(rows.get(triagedOnly.key)?.reportedCostUsd).toBeCloseTo(0.05, 9);
+      expect(HistoryViewSchema.parse(h)).toEqual(h);
+      // Every row carries the three fields, and the page parses as the action's output (above).
       for (const r of h.items)
         expect(Object.keys(r)).toEqual(expect.arrayContaining(['runId', 'origin', 'reportedCostUsd']));
     });
