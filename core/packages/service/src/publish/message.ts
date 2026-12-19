@@ -56,17 +56,36 @@ export function commitMessage(i: {
   reverts?: readonly string[];
 }): string {
   const title = i.title ? oneLine(noIssueRefs(i.mask(i.title)), SUBJECT_MAX - i.key.length - 2) : `${i.kind} step`;
-  const reverts = (i.reverts ?? []).filter((sha) => /^([0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha));
+  const reverts = revertLines(i.reverts);
   return [
     `${i.key}: ${title}`,
     '',
     `Factory ${i.kind} step; ${i.changed} path(s) changed.`,
     '',
-    ...(reverts.length > 0 ? [...reverts.map((sha) => `This reverts commit ${sha}.`), ''] : []),
+    ...(reverts.length > 0 ? [...reverts, ''] : []),
     `${TRAILER_REFS}: ${i.key}`,
     `${TRAILER_RUN}: ${i.runId}`,
     '',
   ].join('\n');
+}
+
+/** git's own `This reverts commit <sha>.` line for each full SHA in `reverts`; anything else is dropped. */
+function revertLines(reverts: readonly string[] | undefined): string[] {
+  return (reverts ?? [])
+    .filter((sha) => /^([0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha))
+    .map((sha) => `This reverts commit ${sha}.`);
+}
+
+/**
+ * The squash body of a take-back's merge: its revert lines and trailers, passed to the forge's
+ * merge explicitly so they reach the default branch whatever the repo's "default squash commit
+ * message" setting (PR #231 relied on GitHub's default, which carries the head commit's message).
+ * Null when there is no revert line: the forge's default body is used, as for any other merge.
+ */
+export function takeBackMergeMessage(i: { key: string; runId: string; reverts: readonly string[] }): string | null {
+  const reverts = revertLines(i.reverts);
+  if (reverts.length === 0) return null;
+  return [...reverts, '', `${TRAILER_REFS}: ${i.key}`, `${TRAILER_RUN}: ${i.runId}`, ''].join('\n');
 }
 
 export function prTitle(i: { key: string; title: string | null; mask: Mask }): string {

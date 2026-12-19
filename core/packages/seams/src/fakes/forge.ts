@@ -690,8 +690,8 @@ export class FakeForge implements Forge {
     return [...(this.state(r).reviews.get(n) ?? [])].map((x) => ({ ...x }));
   }
 
-  async merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }> {
-    return this.mergeIn(r, n, expectHeadSha, title, this.mergeGuard);
+  async merge(r: Repo, n: number, expectHeadSha: string, title: string, message?: string): Promise<{ sha: string }> {
+    return this.mergeIn(r, n, expectHeadSha, title, this.mergeGuard, message);
   }
 
   /**
@@ -711,6 +711,7 @@ export class FakeForge implements Forge {
     expectHeadSha: string,
     title: string,
     guard: boolean,
+    message?: string,
   ): Promise<{ sha: string }> {
     const s = this.state(r);
     const p = this.pr(r, n);
@@ -738,7 +739,9 @@ export class FakeForge implements Forge {
     const main = await revParse(s.origin, `refs/heads/${s.defaultBranch}`);
     const tree = (await git(['rev-parse', `${pr.headSha}^{tree}`], { gitDir: s.origin })).stdout.trim();
     const sha = (
-      await git(['commit-tree', tree, '-p', main as string, '-m', title], { gitDir: s.origin })
+      await git(['commit-tree', tree, '-p', main as string, '-m', title, ...(message ? ['-m', message] : [])], {
+        gitDir: s.origin,
+      })
     ).stdout.trim();
     await git(['update-ref', `refs/heads/${s.defaultBranch}`, sha, main as string], { gitDir: s.origin });
     p.frozen = { ...pr, state: 'merged', mergeSha: sha };

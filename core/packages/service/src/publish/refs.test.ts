@@ -3,7 +3,7 @@
 // cannot link or close a tracker item with `#n`, `owner/repo#n` or an issue URL after a closing word.
 import { mask } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { commitMessage, noIssueRefs, prBody, prTitle } from './message.js';
+import { commitMessage, noIssueRefs, prBody, prTitle, takeBackMergeMessage } from './message.js';
 
 const HOSTILE = 'Fixes #12, closes owner/tracker#3 and resolves https://github.com/owner/tracker/issues/4';
 const REF = /(?:^|[^\w-])#[0-9]|\/issues\/[0-9]/u;
@@ -52,6 +52,14 @@ describe('inv-73: no issue reference but the Refs trailer', () => {
     expect(commitMessage({ key: 'GH-7', runId: RUN, kind: 'build', title: null, changed: 1, mask })).not.toContain(
       'reverts',
     );
+  });
+
+  it("a take-back's squash body is its revert line and trailers; none without a full SHA", () => {
+    const sha = 'b'.repeat(40);
+    expect(takeBackMergeMessage({ key: 'GH-9', runId: RUN, reverts: [sha, 'abc'] })).toBe(
+      `This reverts commit ${sha}.\n\nRefs: GH-9\nRun: ${RUN}\n`,
+    );
+    expect(takeBackMergeMessage({ key: 'GH-9', runId: RUN, reverts: ['abc'] })).toBeNull();
   });
 
   it('a pull request title and body carry no reference either', () => {

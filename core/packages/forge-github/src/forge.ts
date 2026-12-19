@@ -681,7 +681,7 @@ export class GitHubForge implements Forge {
     return out;
   }
 
-  async merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }> {
+  async merge(r: Repo, n: number, expectHeadSha: string, title: string, message?: string): Promise<{ sha: string }> {
     const kit = this.kit(r, 'merge');
     const { data: pull } = await call('GET pull request', () =>
       kit.rest.pulls.get({ owner: r.owner, repo: r.name, pull_number: n }),
@@ -696,6 +696,9 @@ export class GitHubForge implements Forge {
         sha: expectHeadSha,
         merge_method: 'squash',
         commit_title: cut(title, TEXT_LIMITS.commitTitle),
+        // Given: the squash body, whatever the repo's "default squash commit message" setting (a
+        // take-back's `This reverts commit <sha>.` line must land). Absent: GitHub's default, as before.
+        ...(message !== undefined ? { commit_message: cut(message, TEXT_LIMITS.body) } : {}),
       });
       if (!data.merged || !isSha(data.sha)) throw new ForgeError('not-mergeable', 'GitHub did not merge');
       return { sha: data.sha };
