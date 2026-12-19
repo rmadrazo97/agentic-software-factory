@@ -172,11 +172,9 @@ export async function moveItemIn(
   if (!asList(m.from).includes(item.state) || !canMoveItem(item.state, m.to)) {
     throw new StoreConflictError('state', `item is ${item.state}, cannot move to ${m.to}`);
   }
-  // v0.5 review F1: `failed -> cancelled` closes or expires an agent item whose triage failed
-  // (no requester), nothing else; a person's failed item still only goes back to `queued`.
-  if (item.state === 'failed' && m.to === 'cancelled' && !(item.origin === 'agent' && item.requesterId === null)) {
-    throw new StoreConflictError('state', 'only an unaccepted agent item moves from failed to cancelled');
-  }
+  // `failed -> cancelled` is the owner's `cancel` of any failed item, or (v0.5 review F1) the close
+  // or expiry of an agent item whose triage failed; `closeRaised` and `expireRaised` check
+  // `isUndecidedItem` themselves, so an accepted item never gets a close reason that way.
   // GH-118: `failed -> created` re-triages an item whose triage failed; an item with a run never.
   // GH-136: nor one with a brief (a failed triage wrote none).
   if (item.state === 'failed' && m.to === 'created') {

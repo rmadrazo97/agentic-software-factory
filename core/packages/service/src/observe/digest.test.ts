@@ -1817,6 +1817,30 @@ describe('digest dashboard fields (dashboard PRD 8.1)', () => {
     expect(v.spend).toEqual([{ app: 'web', model: MODEL, stepKind: 'build', usd: 1.5 }]);
   });
 
+  it('a failed item the owner cancels ends once, as failed, in the week it failed; its failed run still counts', async () => {
+    const log = new Log();
+    // Item 1: its run fails and the owner cancels it the same week. Item 2: failed last week,
+    // cancelled this week. Item 3: its triage failed, then cancelled. Item 4: cancelled while undecided.
+    runFailed(log, 1, 1, t(1), 'checks');
+    move(log, 1, t(1), 'running', 'failed', 'checks');
+    move(log, 1, t(2), 'failed', 'cancelled');
+    move(log, 2, t(-3), 'running', 'failed', 'limit');
+    move(log, 2, t(2), 'failed', 'cancelled');
+    move(log, 3, t(1), 'created', 'failed', 'harness');
+    move(log, 3, t(3), 'failed', 'cancelled');
+    move(log, 4, t(1), 'triaged', 'cancelled');
+    const v = await makeCtx({
+      log,
+      items: [1, 2, 3, 4].map((n) => itemOf(n)),
+      runs: [runOf(1, { reason: 'checks' })],
+    }).digests.build(WEEK, caller());
+    expect(v.ended).toEqual([
+      { app: 'web', state: 'cancelled', count: 1 },
+      { app: 'web', state: 'failed', count: 2 },
+    ]);
+    expect(v.failedRuns).toEqual({ total: 1, byReason: [{ app: 'web', reason: 'checks', count: 1 }] });
+  });
+
   it('expired is carved out of cancelled and failed; an agent finding that expired is not a request', async () => {
     const log = new Log();
     move(log, 1, t(1), 'triaged', 'cancelled', 'expired'); // a draft nobody accepted

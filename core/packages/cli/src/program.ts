@@ -366,7 +366,7 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
   program
     .command('cancel')
     .description(
-      'Cancel an item: stops its run, or closes it while undecided (an agent item cannot be raised again for a while)',
+      'Cancel an item: stops its run, or closes it while undecided or failed (an agent item nobody accepted cannot be raised again for a while)',
     )
     .argument('<key>', 'the item key', parseKey)
     .option('--reason <reason>', `one of ${PERSON_CLOSE_REASONS.join(', ')} (default not-worth-it)`, parseCloseReason)

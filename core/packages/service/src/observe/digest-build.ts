@@ -573,12 +573,16 @@ function stepApp(i: DigestInput, r: RunLogEntry): string | null {
  * finding that expired unaccepted (`raise.closeReason`) is not a request and is left out. Only that
  * one (PRD 8.1's words): a finding a person closed (`cancelled`, no reason) or whose triage failed
  * still counts here, an open question for the PRD's owner (the `raised` block counts it too).
+ * A `failed → cancelled` move with no reason (the owner's `cancel` or `close` of a failed item) is
+ * no new ending: the request already ended `failed`, and it stays counted so, in the week it failed,
+ * once. Cancelling a failed item clears "needs you"; it never hides the failure from the Dashboard.
  */
 function endedPart(i: DigestInput, week: readonly RunLogEntry[]): NonNullable<DigestView['ended']> {
   const items = need(i.items, 'items');
   const last = new Map<string, RunLogEntry>();
   for (const r of week) {
     if (r.event !== 'item.transition' || r.workItemId === null || !ENDING_STATES.has(r.data.to)) continue;
+    if (r.data.from === 'failed' && r.data.to === 'cancelled' && r.reason !== 'expired') continue;
     const seen = last.get(r.workItemId);
     if (seen === undefined || r.id > seen.id) last.set(r.workItemId, r);
   }

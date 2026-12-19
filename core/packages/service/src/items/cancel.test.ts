@@ -2,6 +2,8 @@
 // has its run cancelled (as `kill`) and goes `cancelled`; a triaged person item closes with no key
 // block; an agent item keeps its block; a merged item is `already-decided`. Owner only; on the
 // console the nonce and the owner's proof. Each test asserts the row's event, door and identity.
+// A failed item (its run or its triage failed) closes too and leaves "needs you"; its run stays
+// failed; only an agent item nobody accepted keeps a key block; `retry` still behaves after.
 import { ownerActor, type RaiseInput, type WorkItem } from '@asf/api';
 import { prepareRaise } from '@asf/raise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -16,9 +18,14 @@ import {
   onConsole,
   refusal,
   running,
+  SPEC_BRIEF,
+  USER_TOKEN,
   withConsoleOff,
 } from '../intake/testing/decisions.js';
 import { caller, hasDatabase, OWNER } from '../intake/testing/harness.js';
+import { triageNext } from '../intake/triage.js';
+import { retry } from '../run/actions.js';
+import { history } from '../run/history.js';
 
 let raises = 0;
 /** One admitted agent item (the raise module's admitting transaction), still undecided. */
@@ -45,6 +52,54 @@ async function agentItem(w: DecisionWorld): Promise<WorkItem> {
   const item = await w.db.store.getWorkItem(r.itemId);
   if (!item) throw new Error('no item');
   return item;
+}
+
+/** A person's item whose run failed (`checks`): the item is `failed`, no run is active. */
+async function failedRun(w: DecisionWorld) {
+  const r = await running(w);
+  await w.db.store.moveRun(r.runId, {
+    from: 'running',
+    to: 'failed',
+    reason: 'checks',
+    actor: 'service',
+    item: { from: 'running', to: 'failed' },
+  });
+  return r;
+}
+
+/** A person's request whose triage failed (bad output): `failed`, no run, no brief. */
+async function failedTriage(w: DecisionWorld): Promise<WorkItem> {
+  const { key } = await w.http.call('request', { app: 'my-app', text: 'Rename a flag' }, caller());
+  w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: { bad: 'output' } } });
+  expect(await triageNext(w.t.ctx)).toBe(key);
+  const item = await w.db.store.getWorkItemByKey(key);
+  if (item?.state !== 'failed') throw new Error('triage did not fail');
+  return item;
+}
+
+/** An agent item the owner accepted (triaged, accepted: the requester is set) whose run failed. */
+async function acceptedAgentFailed(w: DecisionWorld): Promise<{ item: WorkItem; runId: string }> {
+  const raised = await agentItem(w);
+  await w.db.store.setEvidence(raised.id, 'checked');
+  w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: SPEC_BRIEF } });
+  expect(await triageNext(w.t.ctx)).toBe(raised.key);
+  const brief = await w.db.store.getLatestBrief(raised.id);
+  if (!brief) throw new Error('no draft');
+  const { runId } = await w.http.call(
+    'accept',
+    { key: raised.key, confirmKey: raised.key, version: brief.version, sha256: brief.sha256, userToken: USER_TOKEN },
+    caller(),
+  );
+  await w.db.store.moveRun(runId, {
+    from: 'queued',
+    to: 'failed',
+    reason: 'checks',
+    actor: 'service',
+    item: { from: 'queued', to: 'failed' },
+  });
+  const item = await w.db.store.getWorkItem(raised.id);
+  if (item?.state !== 'failed' || item.requesterId === null) throw new Error('not an accepted failed agent item');
+  return { item, runId };
 }
 
 describe.skipIf(!hasDatabase)('GH-115 part 3: cancel', () => {
@@ -187,5 +242,130 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: cancel', () => {
     await withConsoleOff(w, async () => {
       expect(await cancel({ key })).toEqual({ key, state: 'cancelled' });
     });
+  });
+
+  const needsYouRows = async (key: string) =>
+    (await w.http.call('needsYou', {}, caller())).rows.filter((r) => r.key === key).map((r) => r.kind);
+
+  it('a failed run: the item closes with its reason, leaves needs you, and its run stays failed', async () => {
+    const { key, item, runId } = await failedRun(w);
+    expect(await needsYouRows(key)).toEqual(['failed-run']);
+    expect(await cancel({ key, reason: 'later' })).toEqual({ key, state: 'cancelled' });
+    const after = await w.db.store.getWorkItem(item.id);
+    expect(after?.state).toBe('cancelled');
+    expect(after?.raise ?? null).toBeNull(); // a person's item: no close reason, no key block
+    expect((await w.db.store.getRun(runId))?.state).toBe('failed');
+    expect(w.killed).not.toContain(runId);
+    expect(await needsYouRows(key)).toEqual([]);
+    const rows = await w.db.store.listLog({ workItemId: item.id, limit: 1000 });
+    expect(rows.some((r) => r.event === 'raise.closed')).toBe(false);
+    expect(rows.at(-2)).toMatchObject({ event: 'item.transition', data: { from: 'failed', to: 'cancelled' } });
+    expect(rows.at(-1)).toMatchObject({
+      event: 'item.cancelled',
+      actor: ownerActor(OWNER.id, 'cli'),
+      runId: null,
+      data: { via: 'close', reason: 'later' },
+    });
+    // History: one row, now `cancelled`; its reason is the failed run's (the item's own is cleared).
+    const ended = (await history(w.t.ctx, {}, caller())).items.filter((r) => r.key === key);
+    expect(ended).toMatchObject([{ state: 'cancelled', reason: 'checks', actor: ownerActor(OWNER.id, 'cli') }]);
+  });
+
+  it('retry after cancelling a failed run: a new queued run from the same accepted brief', async () => {
+    const { key, item, runId } = await failedRun(w);
+    await cancel({ key });
+    const out = await retry(w.t.ctx, { key }, caller());
+    expect(out).toMatchObject({ key, state: 'queued' });
+    expect('runId' in out && out.runId).not.toBe(runId);
+    expect((await w.db.store.getWorkItem(item.id))?.state).toBe('queued');
+  });
+
+  it('a failed triage: closes with the default reason and leaves needs you; retry then refuses', async () => {
+    const item = await failedTriage(w);
+    expect(await needsYouRows(item.key)).toEqual(['failed-triage']);
+    expect(await cancel({ key: item.key })).toEqual({ key: item.key, state: 'cancelled' });
+    expect((await w.db.store.getWorkItem(item.id))?.state).toBe('cancelled');
+    expect(await needsYouRows(item.key)).toEqual([]);
+    expect(await lastRow(w.db.store, item.id)).toMatchObject({
+      event: 'item.cancelled',
+      data: { via: 'close', reason: 'not-worth-it' },
+    });
+    // Cancelled, it is no failed triage any more: no re-triage, no accepted brief, so it stays ended.
+    const e = await refusal(retry(w.t.ctx, { key: item.key }, caller()));
+    expect(e).toMatchObject({ code: 'refused', rule: 'no-accepted-brief' });
+    expect((await w.db.store.getWorkItem(item.id))?.state).toBe('cancelled');
+  });
+
+  it('an agent item whose triage failed (nobody accepted it) closes through the raise path: key blocked', async () => {
+    const raised = await agentItem(w);
+    await w.db.store.setEvidence(raised.id, 'checked');
+    await w.db.store.moveItem(raised.id, { from: 'created', to: 'failed', reason: 'harness', actor: 'service' });
+    expect(await needsYouRows(raised.key)).toEqual(['failed-triage']);
+    expect(await cancel({ key: raised.key, reason: 'wrong' })).toEqual({ key: raised.key, state: 'cancelled' });
+    const view = (await w.db.store.raisedItems()).find((r) => r.itemId === raised.id);
+    expect(view).toMatchObject({ state: 'cancelled', closeReason: 'wrong', accepted: false });
+    expect(view?.closedAt).not.toBeNull();
+    const rows = await w.db.store.listLog({ workItemId: raised.id, limit: 1000 });
+    expect(rows.some((r) => r.event === 'raise.closed')).toBe(true);
+    expect(rows.at(-1)).toMatchObject({ event: 'item.cancelled', data: { via: 'close', reason: 'wrong' } });
+    expect(await needsYouRows(raised.key)).toEqual([]);
+  });
+
+  it('an agent item the owner accepted whose run failed: closes with no key block (accepting was the decision)', async () => {
+    const { item, runId } = await acceptedAgentFailed(w);
+    expect(await needsYouRows(item.key)).toEqual(['failed-run']);
+    expect(await cancel({ key: item.key, reason: 'duplicate' })).toEqual({ key: item.key, state: 'cancelled' });
+    const view = (await w.db.store.raisedItems()).find((r) => r.itemId === item.id);
+    expect(view).toMatchObject({ state: 'cancelled', closeReason: null, closedAt: null, accepted: true });
+    expect((await w.db.store.getRun(runId))?.state).toBe('failed');
+    const rows = await w.db.store.listLog({ workItemId: item.id, limit: 1000 });
+    expect(rows.some((r) => r.event === 'raise.closed')).toBe(false);
+    expect(rows.at(-1)).toMatchObject({ event: 'item.cancelled', data: { via: 'close', reason: 'duplicate' } });
+    expect(await needsYouRows(item.key)).toEqual([]);
+  });
+
+  it('console: a failed item cancels with the owner’s proof; without a nonce it is refused and stays failed', async () => {
+    const { key, item } = await failedRun(w);
+    const { nonce: _used, ...noNonce } = await consoleProof(w, key);
+    expect((await refusal(cancel({ key, ...noNonce }, onConsole()))).rule).toBe('bad-nonce');
+    expect((await w.db.store.getWorkItem(item.id))?.state).toBe('failed');
+    const proof = await consoleProof(w, key);
+    expect(await cancel({ key, ...proof }, onConsole())).toEqual({ key, state: 'cancelled' });
+    expect(await lastRow(w.db.store, item.id)).toMatchObject({
+      event: 'item.cancelled',
+      actor: ownerActor(OWNER.id, 'console'),
+      data: { via: 'close', reason: 'not-worth-it', signedInAt: proof.signedInAt },
+    });
+  });
+
+  it('a failed item retried meanwhile is already-decided; nothing is closed', async () => {
+    const { key, item } = await failedRun(w);
+    const store = w.t.ctx.store;
+    const getActiveRun = store.getActiveRun.bind(store);
+    // The retry lands between the item's read and the close (the active-run read is in between).
+    store.getActiveRun = async () => {
+      store.getActiveRun = getActiveRun;
+      await w.db.store.moveItem(item.id, { from: 'failed', to: 'queued', actor: 'service' });
+      return null;
+    };
+    try {
+      const e = await refusal(cancel({ key }));
+      expect(e).toMatchObject({ code: 'conflict', rule: 'already-decided' });
+    } finally {
+      store.getActiveRun = getActiveRun;
+    }
+    expect((await w.db.store.getWorkItem(item.id))?.state).toBe('queued');
+    expect(await lastRow(w.db.store, item.id)).toMatchObject({
+      event: 'decision.refused',
+      data: { action: 'cancel', check: 'already-decided' },
+    });
+  });
+
+  it('an already cancelled item stays already-decided', async () => {
+    const { key, item } = await failedRun(w);
+    await cancel({ key });
+    const e = await refusal(cancel({ key }));
+    expect(e).toMatchObject({ code: 'conflict', rule: 'already-decided' });
+    expect((await w.db.store.getWorkItem(item.id))?.state).toBe('cancelled');
   });
 });

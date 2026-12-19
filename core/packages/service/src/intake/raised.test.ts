@@ -380,15 +380,20 @@ describe.skipIf(!hasDatabase)('agent items: a failed triage (review F1)', () => 
     expect(after.raisedPrivate).toBe(before.raisedPrivate);
   });
 
-  it('review F1: a person’s failed item never moves to cancelled', async () => {
+  it('review F1: a person’s failed item is never closed as a raise; the owner’s cancel moves it, no key block', async () => {
     const { key } = await w.http.call('request', { app: 'my-app', text: 'Rename a flag' }, caller());
     w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: { bad: 'output' } } });
     expect(await triageNext(w.t.ctx)).toBe(key);
     const item = await w.db.store.getWorkItemByKey(key);
     expect(item?.state).toBe('failed');
-    await expect(
-      w.db.store.moveItem(item?.id ?? '', { from: 'failed', to: 'cancelled', actor: 'service' }),
-    ).rejects.toThrow(/only an unaccepted agent item/);
+    expect(await w.db.store.closeRaised({ key, reason: 'wrong', now: w.t.clock.now(), actor: 'service' })).toEqual({
+      ok: false,
+      error: 'not-agent-raised',
+    });
+    // `cancel` moves it with no close reason (a person's row holds none: `work_items_person_plain`).
+    const moved = await w.db.store.moveItem(item?.id ?? '', { from: 'failed', to: 'cancelled', actor: 'service' });
+    expect(moved.state).toBe('cancelled');
+    expect(moved.raise ?? null).toBeNull();
   });
 
   it('a store that cannot list the items: rows missing (forgeUnavailable), counts absent, never zero', async () => {
