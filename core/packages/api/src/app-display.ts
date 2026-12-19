@@ -1,20 +1,50 @@
-// An app's colour and its related apps, as code (`apps.<app>.display.color`, `apps.<app>.related`).
-// The colour is text for people: the doors show it, nothing decides on it. `related` names the other
+// An app's colour, display name and related apps, as code (`apps.<app>.display.color`,
+// `apps.<app>.display.name`, `apps.<app>.related`). The colour and the name are text for people:
+// the doors show them, nothing decides on them. `related` names the other
 // apps of the factory that share context with this one for planning. The relation is two-way:
 // listing it on one side is enough, and every reader treats the pair as related both ways
-// (`relatedApps`). Absent: no colour (the console picks one) and no related app (X-1).
+// (`relatedApps`). Absent: no colour (the console picks one), no name (the doors show the app's id)
+// and no related app (X-1).
 import { z } from 'zod';
 
 /** The colours an app may take (`apps.<app>.display.color`). */
 export const APP_COLORS = ['blue', 'green', 'orange', 'violet', 'rose', 'slate', 'amber', 'teal'] as const;
 export type AppColor = (typeof APP_COLORS)[number];
 
+/** The longest display name, in code points (`apps.<app>.display.name`). */
+export const APP_DISPLAY_NAME_MAX = 60;
+
+const DISPLAY_NAME_RE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
+  /^[^\s\u0000-\u001f\u007f-\u009f](?:[^\u0000-\u001f\u007f-\u009f]*[^\s\u0000-\u001f\u007f-\u009f])?$/u;
+
+/**
+ * `apps.<app>.display.name`: the app's name for people ("Get Rusty" for `getrusty`). Trimmed (no
+ * leading or trailing space), 1 to 60 code points, no control character; the JSON schemas
+ * (`factory.schema.json`, `repository.x-asf.schema.json`) say the same.
+ */
+export const AppDisplayNameSchema = z
+  .string()
+  .regex(DISPLAY_NAME_RE)
+  .refine((s) => [...s].length <= APP_DISPLAY_NAME_MAX, `at most ${APP_DISPLAY_NAME_MAX} characters`);
+
 /** `apps.<app>.display`: how people see the app. */
 export interface AppDisplay {
   color?: AppColor;
+  /** The app's name for people. Absent: the doors show the app's id. */
+  name?: string;
 }
 
-export const AppDisplaySchema = z.object({ color: z.enum(APP_COLORS).optional() }).strict();
+/** `apps.<app>.display` as code and in `/v1/config`: the colour and the display name. */
+export const AppDisplaySchema = z
+  .object({ color: z.enum(APP_COLORS).optional(), name: AppDisplayNameSchema.optional() })
+  .strict();
+
+/**
+ * What onboarding may set of `display` (the onboard action's input and the estimate's
+ * `onboardApp`): the colour only. The display name is set as code, not by onboarding.
+ */
+export const AppOnboardDisplaySchema = z.object({ color: z.enum(APP_COLORS).optional() }).strict();
 
 /** An app name as `factory.yaml` lists it: a DNS label. */
 const APP_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;

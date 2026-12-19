@@ -505,7 +505,7 @@ export interface EffectiveConfig {
       skills?: EffectiveAppSkill[];
       /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */
       tracker?: 'issues';
-      /** `apps.<n>.display`: how people see the app (its colour). Text for people. Absent: none set. */
+      /** `apps.<n>.display`: how people see the app (its colour, its name). Text for people. Absent: none set. */
       display?: AppDisplay;
       /**
        * `apps.<n>.related`, as written: other listed apps that share context for planning. Two-way
@@ -757,7 +757,10 @@ export const ConfigViewSchema = z
           url: z.url(),
           triggers: z.array(z.string()).optional(),
           path: z.string().min(1).optional(),
-          /** `apps.<n>.display`: the app's colour. Absent: none set (the console picks one), or an older service. */
+          /**
+           * `apps.<n>.display`: the app's colour and its name for people (masked). Each absent: none
+           * set (the console picks a colour, and shows the id for the name), or an older service.
+           */
           display: AppDisplaySchema.optional(),
           /**
            * The apps related to this one, both ways (`relatedApps`): those it lists and those that

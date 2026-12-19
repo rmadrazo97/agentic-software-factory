@@ -11,7 +11,7 @@
 // `Authorization: Bearer <api token>` and `x-asf-door: <kind>`; 200 carries the output,
 // anything else the `ApiErrorBody`. Outputs are already masked by the service.
 import { z } from 'zod';
-import { AppDisplaySchema, AppRelatedSchema } from './app-display.js';
+import { AppOnboardDisplaySchema, AppRelatedSchema } from './app-display.js';
 import { AskInputSchema, AskReplySchema } from './ask.js';
 import {
   ChatLinkCodeInputSchema,
@@ -1772,7 +1772,7 @@ export const ACTIONS = {
       .object({
         repo: OnboardRepoUrlSchema,
         name: AppNameSchema,
-        display: AppDisplaySchema.optional(),
+        display: AppOnboardDisplaySchema.optional(),
         related: AppRelatedSchema.optional(),
       })
       .strict(),

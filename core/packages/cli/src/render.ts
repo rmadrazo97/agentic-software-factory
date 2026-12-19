@@ -761,9 +761,10 @@ export function renderConfig(c: ConfigView, now: Date = new Date(), local: Confi
   for (const a of c.apps) {
     const triggers = a.triggers ? `  triggers: ${a.triggers.map(line).join(', ') || 'none'}` : '';
     out.push(`  ${line(a.name).padEnd(16)} ${a.repo.owner}/${a.repo.name}  ${line(a.url)}${triggers}`);
-    // The app's colour and its related apps (both ways), when set.
-    if (a.display?.color !== undefined || a.related?.length) {
+    // The app's name for people, its colour and its related apps (both ways), when set.
+    if (a.display?.name !== undefined || a.display?.color !== undefined || a.related?.length) {
       const parts = [
+        ...(a.display?.name !== undefined ? [`name: ${line(a.display.name)}`] : []),
         ...(a.display?.color !== undefined ? [`colour: ${a.display.color}`] : []),
         ...(a.related?.length ? [`related: ${a.related.map(line).join(', ')}`] : []),
       ];

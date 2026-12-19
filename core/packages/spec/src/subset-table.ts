@@ -333,6 +333,8 @@ function appTrackerNarrow(v: SubsetValue): Narrowing {
 }
 // An app's colour and related apps, as code.
 const APP_DISPLAY = "text for people: the app's colour in the doors (the console, the CLI); it decides nothing";
+const APP_DISPLAY_NAME =
+  "text for people: the app's name in the doors (the console, the CLI), masked when served; it decides nothing";
 const APP_RELATED =
   'other apps of this factory that share context with this one for planning; two-way (one side is enough); shown in config';
 /** The rule a refused `apps.<app>.related` is reported under. */
@@ -918,6 +920,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // An app's colour (text for people) and its related apps (listed apps, never itself, each once).
   { path: 'factory:spec.apps.*.display', class: 'enforced', reason: APP_DISPLAY },
   { path: 'factory:spec.apps.*.display.color', class: 'enforced', reason: APP_DISPLAY },
+  { path: 'factory:spec.apps.*.display.name', class: 'enforced', reason: APP_DISPLAY_NAME },
   { path: 'factory:spec.apps.*.related', class: 'enforced', reason: APP_RELATED, narrow: appRelatedNarrow },
   // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.
   // Absent: history off (X1: `EffectiveConfig.chat` stays absent, and nothing reads it while

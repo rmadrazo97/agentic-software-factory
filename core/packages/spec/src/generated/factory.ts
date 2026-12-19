@@ -194,6 +194,10 @@ export interface AppDisplay {
    * The app's colour in the console. Absent: the console picks one.
    */
   color?: "blue" | "green" | "orange" | "violet" | "rose" | "slate" | "amber" | "teal";
+  /**
+   * The app's name for people in the doors ("Get Rusty" for getrusty): trimmed, 1 to 60 characters, no control character. Text for people: it decides nothing. Absent: the doors show the app's id.
+   */
+  name?: string;
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

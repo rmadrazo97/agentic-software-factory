@@ -2,7 +2,7 @@
 // validated with these shapes after `parseResult`, then every string is masked. Inputs reach
 // the agent only through the MCP tool `get_step_input` (never argv, environment or a file).
 import { z } from 'zod';
-import { AppDisplaySchema, AppRelatedSchema } from './app-display.js';
+import { AppOnboardDisplaySchema, AppRelatedSchema } from './app-display.js';
 import { AnswerOutputSchema } from './ask.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, TimestampSchema, WorkItemKeySchema } from './ids.js';
@@ -349,7 +349,7 @@ export const UNDO_KEYS_MAX = 1000;
  * triage's output has no such field. Absent: nothing more is written.
  */
 export const BriefOnboardAppSchema = z
-  .object({ display: AppDisplaySchema.optional(), related: AppRelatedSchema.optional() })
+  .object({ display: AppOnboardDisplaySchema.optional(), related: AppRelatedSchema.optional() })
   .strict();
 export type BriefOnboardApp = z.infer<typeof BriefOnboardAppSchema>;
 
