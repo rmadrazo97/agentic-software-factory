@@ -48,27 +48,35 @@ export async function history(
   const agentBriefs = caller.door === 'cli' || caller.door === 'console';
   const gone = states.includes('merged') ? takenBackBy(await ctx.store.mergedUndos()) : new Map<string, string>();
 
-  const items: HistoryRow[] = [];
+  const picked: { item: WorkItem; state: HistoryState }[] = [];
+  const page = async (next: string | null): Promise<ActionOutput<'history'>> => {
+    // One query for the page's step costs, never one per row.
+    const cost =
+      picked.length > 0 ? await ctx.store.reportedCostByItem(picked.map((p) => p.item.id)) : new Map<string, number>();
+    const items: HistoryRow[] = [];
+    for (const { item, state } of picked) items.push(await row(ctx, item, state, gone, agentBriefs, cost));
+    return { items, next };
+  };
   let before = input.before;
   let scanned = 0;
   while (scanned < HISTORY_SCAN_MAX) {
-    const page = await ctx.store.listFinishedItems({
+    const batch = await ctx.store.listFinishedItems({
       states,
       ...(input.app !== undefined ? { app: input.app } : {}),
       ...(before !== undefined ? { before } : {}),
       limit: Math.min(BATCH, HISTORY_SCAN_MAX - scanned),
     });
-    for (const { item, cursor } of page) {
+    for (const { item, cursor } of batch) {
       scanned += 1;
       before = cursor;
       const state = stateOf(item, gone);
       if (!want.has(state)) continue;
-      items.push(await row(ctx, item, state, gone, agentBriefs));
-      if (items.length === limit) return { items, next: cursor };
+      picked.push({ item, state });
+      if (picked.length === limit) return page(cursor);
     }
-    if (page.length < BATCH) return { items, next: null };
+    if (batch.length < BATCH) return page(null);
   }
-  return { items, next: before ?? null };
+  return page(before ?? null);
 }
 
 function stateOf(item: WorkItem, gone: ReadonlyMap<string, string>): HistoryState {
@@ -83,6 +91,7 @@ async function row(
   state: HistoryState,
   gone: ReadonlyMap<string, string>,
   agentBriefs: boolean,
+  cost: ReadonlyMap<string, number>,
 ): Promise<HistoryRow> {
   const [run, latest, moved] = await Promise.all([
     ctx.store.listRuns({ workItemId: item.id, limit: 1 }).then((r) => r[0] ?? null),
@@ -103,5 +112,8 @@ async function row(
     at: item.updatedAt.toISOString(),
     prUrl: run?.prNumber && repo ? prUrl(repo, run.prNumber) : null,
     ...(state === 'taken-back' && by ? { takenBackBy: by } : {}),
+    runId: run?.id ?? null,
+    origin: item.origin ?? 'person',
+    reportedCostUsd: cost.get(item.id) ?? null,
   };
 }

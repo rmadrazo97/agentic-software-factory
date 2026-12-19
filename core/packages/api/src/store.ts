@@ -829,6 +829,12 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   listStepReports(runId: string): Promise<StepReportText[]>;
   getStep(id: string): Promise<RunStep | null>;
   listSteps(f: { runId?: string; workItemId?: string }): Promise<RunStep[]>;
+  /**
+   * Each item's harness-reported step cost (`step.ended.reportedCostUsd`, list price, not a bill),
+   * summed over all its steps (triage included), in one query. An item none of whose steps reported
+   * a cost is left out. Ids that are not UUIDs are ignored.
+   */
+  reportedCostByItem(workItemIds: readonly string[]): Promise<Map<string, number>>;
   /** The `running` step of the lowest slot, if any (with one slot, the one running step). */
   getRunningStep(): Promise<RunStep | null>;
   /** Decision 93: every `running` step, at most one per sandbox slot, by slot. */

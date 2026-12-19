@@ -226,6 +226,16 @@ const VerifyIncompleteStatusField = {
   verifyIncomplete: z.enum(VERIFY_INCOMPLETE_CAUSES).nullable().optional(),
 } as const;
 
+/**
+ * The item's harness-reported step cost (`step.ended.reportedCostUsd`, list price, not a bill),
+ * summed over all its steps, triage included; null when no step reported one. Set on every meter
+ * route, `seat` included (where `spendUsd` and `reportedUsd` stay null). Optional only so an older
+ * service's answer parses; every producer sets it.
+ */
+const ReportedCostField = {
+  reportedCostUsd: z.number().nonnegative().nullable().optional(),
+} as const;
+
 /** V1 plan: the newest merged requests factory `status` lists beside the open ones. */
 export const STATUS_MERGED_MAX = 20;
 
@@ -248,6 +258,7 @@ export const OpenItemRowSchema = z
     ...V06StatusFields,
     ...V07StatusFields,
     ...VerifyIncompleteStatusField,
+    ...ReportedCostField,
     ...PlainStatusFields,
     /**
      * How many questions the draft that waits for its first accept leaves open (0: none): with some, it is
@@ -606,6 +617,14 @@ export const HistoryRowSchema = z
     prUrl: url.nullable(),
     /** The request whose undo took this change back (`taken-back` only). */
     takenBackBy: WorkItemKeySchema.optional(),
+    /*
+     * The three below are optional only so an older service's answer parses; every producer sets them.
+     */
+    /** The item's latest run; null: it never ran (an expired draft, a request cancelled before its run). */
+    runId: UuidSchema.nullable().optional(),
+    /** Who asked: a person or an agent (as `status` rows' `origin`). */
+    origin: z.enum(ITEM_ORIGINS).optional(),
+    ...ReportedCostField,
   })
   .strict();
 export type HistoryRow = z.infer<typeof HistoryRowSchema>;

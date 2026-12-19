@@ -8,6 +8,7 @@ import type { ServiceContext } from '../context.js';
 import { intakeModule } from '../intake/index.js';
 import {
   caller,
+  clockOnDbDay,
   effectiveConfig,
   freshDatabase,
   hasDatabase,
@@ -19,6 +20,7 @@ import {
 } from '../intake/testing/harness.js';
 import { triageNext } from '../intake/triage.js';
 import { history } from './history.js';
+import { type FactoryStatus, type HealthProvider, type ItemStatus, status } from './status.js';
 
 const BRIEF: DraftBrief = {
   route: 'direct',
@@ -190,3 +192,115 @@ describe.skipIf(!hasDatabase)('Inbox reads: history', () => {
     }
   });
 });
+
+describe.skipIf(!hasDatabase)(
+  'Inbox reads: history and status rows say the run, who asked and the reported cost',
+  () => {
+    const USER_TOKEN = 'gho_TestUserToken0123456789abcdefABCDEF';
+    /** The rows are what is checked here, not the health line. */
+    const health = (async () => ({})) as unknown as HealthProvider;
+    const END = { exitCode: 0, timedOut: false, turns: 3, permissionDenials: 0, errorCode: null, wallMs: 5 };
+    let w: World;
+
+    beforeAll(async () => {
+      const db = await freshDatabase('history_cost');
+      const forge = new FakeForge();
+      const repo: Repo = fakeRepo();
+      await forge.addRepo(repo, { 'README.md': '# app\n' });
+      forge.addUser(USER_TOKEN, { ...OWNER });
+      const t = makeCtx({
+        store: db.store,
+        forge,
+        config: effectiveConfig({ 'my-app': repo }),
+        controlRepo: repo,
+        clock: clockOnDbDay(),
+      });
+      const http = new RecordingHttp();
+      intakeModule.register(t.ctx, http);
+      w = { db, forge, t, http };
+    });
+    afterAll(async () => {
+      await w?.db.drop();
+      await w?.forge.cleanup();
+    });
+
+    /** request → triage → the draft. */
+    async function drafted(): Promise<WorkItem> {
+      const { key } = await w.http.call('request', { app: 'my-app', text: 'Add a --json flag' }, caller());
+      w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+      expect(await triageNext(w.t.ctx)).toBe(key);
+      const item = await w.db.store.getWorkItemByKey(key);
+      if (!item) throw new Error('no item');
+      return item;
+    }
+
+    it('a request cancelled before its run: no run and no cost; a run whose two steps reported: their sum', async () => {
+      const store = w.db.store;
+      // Cancelled before its run: a draft nobody accepted.
+      const never = await drafted();
+      await store.moveItem(never.id, { from: 'triaged', to: 'cancelled', actor });
+
+      // Accepted and running; its build and verify steps each report a cost, a fix step none.
+      const ran = await drafted();
+      const brief = await store.getLatestBrief(ran.id);
+      if (!brief) throw new Error('no draft');
+      const accept = { key: ran.key, confirmKey: ran.key, version: brief.version, sha256: brief.sha256 };
+      const { runId } = await w.http.call('accept', { ...accept, userToken: USER_TOKEN }, caller());
+      await store.moveRun(runId, {
+        from: 'queued',
+        to: 'running',
+        actor: 'service',
+        item: { from: 'queued', to: 'running' },
+      });
+      for (const [kind, usd] of [
+        ['build', 1.2],
+        ['fix', null],
+        ['verify', 0.3],
+      ] as const) {
+        const step = await store.startStep({ runId, workItemId: ran.id, kind, mcpTokenHash: null, actor: 'service' });
+        await store.finishStep(step.id, { ...END, state: 'ok', reportedCostUsd: usd }, 'service');
+      }
+
+      // `status` lists it open, with the sum; the item's own status says the same.
+      const factory = (await status(w.t.ctx, {}, health, caller())) as FactoryStatus;
+      expect(factory.items.find((r) => r.key === ran.key)?.reportedCostUsd).toBeCloseTo(1.5, 9);
+      const one = (await status(w.t.ctx, { key: ran.key }, health, caller())) as ItemStatus;
+      expect(one.item.reportedCostUsd).toBeCloseTo(1.5, 9);
+
+      await store.moveItem(ran.id, { from: 'running', to: 'failed', reason: 'checks', actor });
+      const h = await history(w.t.ctx, {}, caller());
+      const rows = new Map(h.items.map((r) => [r.key, r]));
+      expect(rows.get(never.key)).toMatchObject({
+        state: 'cancelled',
+        runId: null,
+        origin: 'person',
+        reportedCostUsd: null,
+      });
+      expect(rows.get(ran.key)).toMatchObject({ state: 'failed', runId, origin: 'person' });
+      expect(rows.get(ran.key)?.reportedCostUsd).toBeCloseTo(1.5, 9);
+      // Every row carries the three fields, and the page parses as the action's output.
+      for (const r of h.items)
+        expect(Object.keys(r)).toEqual(expect.arrayContaining(['runId', 'origin', 'reportedCostUsd']));
+    });
+
+    it("reads every row's cost in one query per page", async () => {
+      let calls = 0;
+      const store = new Proxy(w.db.store, {
+        get(target, p, r) {
+          const v = Reflect.get(target, p, r);
+          if (p === 'reportedCostByItem' && typeof v === 'function') {
+            return async (ids: readonly string[]) => {
+              calls += 1;
+              return v.call(target, ids);
+            };
+          }
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+      const ctx = { ...w.t.ctx, store } as ServiceContext;
+      const h = await history(ctx, {}, caller());
+      expect(h.items.length).toBeGreaterThan(1);
+      expect(calls).toBe(1);
+    });
+  },
+);

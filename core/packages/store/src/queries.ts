@@ -64,6 +64,7 @@ export function bindQueries(db: Db): StoreQueries {
     listStepReports: (runId) => steps.listStepReports(db, runId),
     getStep: (id) => steps.getStep(db, id),
     listSteps: (f) => steps.listSteps(db, f),
+    reportedCostByItem: (ids) => steps.reportedCostByItem(db, ids),
     getRunningStep: () => steps.getRunningStep(db),
     getRunningSteps: () => steps.getRunningSteps(db),
     findRunningStepByTokenHash: (hash) => steps.findRunningStepByTokenHash(db, hash),

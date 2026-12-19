@@ -356,6 +356,25 @@ export async function listSteps(db: Db, f: { runId?: string; workItemId?: string
   return rows.map(toStep);
 }
 
+/**
+ * Each item's summed `reported_cost_usd` (the value its `step.ended` logged: harness-reported, list
+ * price, not a bill), over all its steps, triage included. Summed in SQL, so exact; an item with no
+ * step that reported a cost has no entry.
+ */
+export async function reportedCostByItem(db: Db, workItemIds: readonly string[]): Promise<Map<string, number>> {
+  const ids = [...new Set(workItemIds.filter(isUuid))];
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  const rows = await db.query<{ work_item_id: string; usd: string }>(
+    `SELECT work_item_id, sum(reported_cost_usd) AS usd FROM run_steps
+      WHERE work_item_id = ANY($1::uuid[]) AND reported_cost_usd IS NOT NULL
+      GROUP BY work_item_id`,
+    [ids],
+  );
+  for (const r of rows) out.set(String(r.work_item_id), Number(r.usd));
+  return out;
+}
+
 /** The `running` step of the lowest slot, if any (with one slot, the one running step). */
 export async function getRunningStep(db: Db): Promise<RunStep | null> {
   return (await getRunningSteps(db))[0] ?? null;

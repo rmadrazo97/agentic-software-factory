@@ -6,8 +6,10 @@ import {
   CONSOLE_ACTIONS,
   DigestViewSchema,
   HISTORY_LIMIT_MAX,
+  HistoryRowSchema,
   MCP_SESSION_ACTION_NAMES,
   NeedsYouRowSchema,
+  OpenItemRowSchema,
 } from './actions.js';
 
 const RUN = '7b0e7a40-9f3c-4b8e-8e57-1f2a3b4c5d6e';
@@ -73,6 +75,59 @@ describe('Inbox reads (catalogue)', () => {
     };
     expect(ACTIONS.history.output.safeParse({ items: [row], next: null }).success).toBe(true);
     expect(ACTIONS.history.output.safeParse({ items: [{ ...row, state: 'running' }], next: null }).success).toBe(false);
+  });
+});
+
+describe('Inbox reads (run, origin and reported cost on rows)', () => {
+  const HISTORY = {
+    key: 'ASF-2',
+    app: 'web',
+    title: null,
+    state: 'merged',
+    reason: null,
+    actor: 'service',
+    at: AT,
+    prUrl: null,
+  };
+  const OPEN = {
+    key: 'ASF-3',
+    app: 'web',
+    state: 'running',
+    reason: null,
+    title: null,
+    runState: 'running',
+    waitKind: null,
+    tier: null,
+    prNumber: null,
+    prUrl: null,
+    updatedAt: AT,
+  };
+
+  it("an older service's rows still parse; a new one keeps the fields", () => {
+    expect(HistoryRowSchema.parse(HISTORY)).toEqual(HISTORY);
+    expect(OpenItemRowSchema.parse(OPEN)).toEqual(OPEN);
+    for (const extra of [
+      { runId: RUN, origin: 'agent', reportedCostUsd: 1.25 },
+      { runId: null, origin: 'person', reportedCostUsd: null },
+      { runId: RUN, origin: 'person', reportedCostUsd: 0 },
+    ]) {
+      expect(HistoryRowSchema.parse({ ...HISTORY, ...extra })).toEqual({ ...HISTORY, ...extra });
+    }
+    expect(OpenItemRowSchema.parse({ ...OPEN, reportedCostUsd: 0.5 })).toEqual({ ...OPEN, reportedCostUsd: 0.5 });
+    expect(OpenItemRowSchema.parse({ ...OPEN, reportedCostUsd: null })).toEqual({ ...OPEN, reportedCostUsd: null });
+  });
+
+  it.each([
+    ['a negative cost', { reportedCostUsd: -0.01 }],
+    ['a cost as text', { reportedCostUsd: '1.00' }],
+    ['a run id that is not a UUID', { runId: 'run-1' }],
+    ['an unknown origin', { origin: 'bot' }],
+  ])('history refuses %s', (_label, extra) => {
+    expect(HistoryRowSchema.safeParse({ ...HISTORY, ...extra }).success).toBe(false);
+  });
+
+  it('status refuses a negative cost', () => {
+    expect(OpenItemRowSchema.safeParse({ ...OPEN, reportedCostUsd: -1 }).success).toBe(false);
   });
 });
 
