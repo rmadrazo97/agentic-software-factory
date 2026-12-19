@@ -491,6 +491,15 @@ in its own repository, so they travel with the code. They are not part of the OF
   run's own pull request, in `context/recent/<accept date>-<key>.md`.
 - **Approved.** A note reaches the main branch only through a pull request the owner merges. The
   pull request body shows the learned lines, and lists any other note the run changed.
+- **Curated, manually or automatically.** The scheduled curator (`core:context-review`) proposes small
+  context edits, and with `learn` on a `context/lessons.md`, each in its own pull request. Who merges
+  them is one setting, `x-asf.policy.context.autoMerge` (legacy `policy.spec.context.autoMerge`):
+  absent or `false`, a person; `true`, the factory, at the curator's next scheduled run, when every
+  changed path is `AGENTS.md` or `context/**` (never `.factory/**` or `.github/**`), the curator's
+  size caps hold (one file, 20 changed lines; a lessons file 40 lines), checks are green, the pull
+  request is mergeable, its head is the one the curator published, and the repo is review-optional
+  (decision 75). The merge is logged as `merge.auto` mode `context`, naming the agent and the
+  setting. See [context](../context/README.md) "How context learns".
 - **Seeded.** Onboarding may add `context/product.md` and `context/terms.md` to the app pull request,
   beside `AGENTS.md`. Each is a new file only, at most 80 lines and 16 KB, written from facts read in
   the repo. Any other `context/` file refuses the step. For an app onboarded before that, one plain

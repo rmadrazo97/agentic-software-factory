@@ -10,7 +10,11 @@
 // curator pull request is open; at most one file and 20 changed lines. A proposal the service
 // planned itself (a file whose scope is gone, orphan or losing lines) is checked again through the
 // guard and opened by the service on `factory/context-review/<id>`, a branch a person merges or
-// closes: it never auto-merges (context paths are always human), and the service never merges it.
+// closes. Context auto-merge (owner's request 2026-12-19): only while the applied Policy says
+// `context.autoMerge: true`, the run records the branch and head it pushed on its own run row, and a
+// later scheduled run merges that pull request with no person when every guard of `merge.ts` holds
+// (context paths only, the size caps, green checks, mergeable, the head it published). Off: a person
+// merges it, and the service never does (today's behaviour).
 // A proposal that needs written text (a refresh, a rule) is the `core:context-review` skill's: its
 // step is not wired in this wave (owner call, wave notes), so it is logged and held, never guessed.
 // The run ends `done` whatever it decided; it publishes nothing on its own branch and has no item.
@@ -37,14 +41,17 @@ import { appExclusion, appRootsOf, contextReviewScopeOf, denyFor, outsideAppPath
 import { createScratch } from '../publish/git-objects.js';
 import { CURATOR_BRANCH_PREFIX, isCuratorBranch } from './branch.js';
 import { itemCountEvents } from './counts.js';
+import { contextAutoMergeOn, tryContextMerge } from './merge.js';
 import { readRepoContext } from './stale.js';
 
 export { CURATOR_BRANCH_PREFIX };
 
-export type CuratorDeps = Pick<ServiceContext, 'store' | 'forge' | 'log' | 'clock' | 'factory' | 'defence'>;
+export type CuratorDeps = Pick<ServiceContext, 'store' | 'forge' | 'log' | 'clock' | 'factory' | 'defence' | 'control'>;
 
 export type CuratorOutcome =
   | { decision: 'proposed'; pr: number; path: string }
+  // Context auto-merge: an earlier curator pull request merged with no person; nothing new this run.
+  | { decision: 'merged'; pr: number }
   | { decision: 'held'; reason: 'needs-text' | 'guard' | 'materialize' | 'branch-exists' }
   | { decision: 'idle' | 'blocked' | 'off'; reason: string };
 
@@ -91,7 +98,18 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
     files: read.files.filter((f) => !view?.(f.path) && !matchAny(deny, f.path)),
   };
   const counts = aggregateCounts(await itemCountEvents(ctx, config, run.app), read.commitsBehind);
-  const openPrs = (await ctx.forge.listOpenPRs(repo)).filter((p) => isCuratorBranch(p.headRef));
+  let openPrs = (await ctx.forge.listOpenPRs(repo)).filter((p) => isCuratorBranch(p.headRef));
+  // ---- context auto-merge: with the setting on, an open curator pull request that meets every guard
+  // is merged first, and the run ends there (its snapshot predates that merge). Off: nothing runs. ----
+  const autoMerge = contextAutoMergeOn(config);
+  if (autoMerge && openPrs.length > 0) {
+    for (const pr of openPrs) {
+      const r = await tryContextMerge(ctx, repo, pr);
+      if (r.merged) return { decision: 'merged', pr: r.pr };
+    }
+    openPrs = (await ctx.forge.listOpenPRs(repo)).filter((p) => isCuratorBranch(p.headRef));
+  }
+  // ---- end context auto-merge ----
   // Correctness review w23 finding 2: a curator branch with no open pull request is a proposal a
   // person closed (the IDs are keyed by content, so an unchanged file plans the same ID again).
   // It is never re-opened, and its branch is never reused (security review w23 finding 4).
@@ -125,8 +143,12 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
       writable,
       existing: (path) => snapshot.files.find((f) => f.path === path)?.content ?? null,
       branches: new Set(allBranches.map((b) => b.name)),
+      autoMerge,
     });
-    if (lessons !== null) return lessons;
+    if (lessons !== null) {
+      if (lessons.decision === 'proposed') await recordPublished(ctx, run, autoMerge, lessons.branch, lessons.head);
+      return lessons.decision === 'proposed' ? { decision: 'proposed', pr: lessons.pr, path: lessons.path } : lessons;
+    }
   }
   // ---- end AU-17 ----
   if (plan.decision !== 'propose') {
@@ -141,16 +163,17 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
   // The guard again, at publish (CUR-2's caps, the allowlist, deny, fixed files, hidden text), and
   // the run's own write scope (MAP: its app's context-review scope).
   if (!checkProposal(p, plan, snapshot, deny).ok || !writable(p.path)) return { decision: 'held', reason: 'guard' };
-  const m = materialize(p, snapshot);
+  const m = materialize(p, snapshot, autoMerge ? 'factory' : 'person');
   if (!m.ok) return { decision: 'held', reason: 'materialize' };
   const branch = `${CURATOR_BRANCH_PREFIX}${p.id}`;
   // Security review w23 finding 4: the branch is always the service's own new commit. A branch
   // that already exists (made by someone else, or a proposal a person closed) is never reused:
   // the push refuses it (`expectHead` null: must not exist), and nothing is opened.
   const scratch = await createScratch(gitDir);
+  let commit: string;
   try {
     const file = m.publish.file;
-    const commit = await commitFiles(scratch.gitDir, {
+    commit = await commitFiles(scratch.gitDir, {
       parent: p.baseCommit,
       ...(file.content === null ? { deletes: [file.path] } : { files: { [file.path]: file.content } }),
       message: m.publish.pullRequest.title,
@@ -169,7 +192,28 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
     title: m.publish.pullRequest.title,
     body: m.publish.pullRequest.body,
   });
+  await recordPublished(ctx, run, autoMerge, branch, commit);
   return { decision: 'proposed', pr: pr.number, path: p.path };
+}
+
+/**
+ * Context auto-merge: the branch and head this run pushed, on its own run row, so a later run can
+ * tell the head is the curator's (`merge.ts` `publishedBy`). Only while the setting is on (off: the
+ * row is as before). A failed write is logged: that pull request then waits for a person.
+ */
+async function recordPublished(
+  ctx: CuratorDeps,
+  run: Run,
+  autoMerge: boolean,
+  branch: string,
+  head: string,
+): Promise<void> {
+  if (!autoMerge) return;
+  try {
+    await ctx.store.updateRun(run.id, { branch, headSha: head });
+  } catch (e) {
+    ctx.log.warn('curator.record_failed', { runId: run.id, error: e instanceof Error ? e.name : 'unknown' });
+  }
 }
 
 /** One curator run, logged by codes and counts only (no path text, no file text). */

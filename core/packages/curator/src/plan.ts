@@ -1,6 +1,8 @@
 // The curator's plan for one repo and one scheduled run: findings, then at most one bounded,
 // one-file proposal as data. Nothing here writes: the proposal goes down the factory's normal
-// run and pull-request path, under full human review (context paths never auto-merge).
+// run and pull-request path, under full human review (context paths never auto-merge). The proposal
+// never certifies itself (`review: 'human'`, `autoMerge: false`): only the factory's own Policy
+// (`context.autoMerge`) lets the service merge the curator's pull request, under its guards.
 import { createHash } from 'node:crypto';
 import {
   type ContextCounts,
