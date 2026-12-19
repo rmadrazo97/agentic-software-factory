@@ -266,6 +266,11 @@
 // facts and asks for one plain line when there is no test command. Only `kitText.onboard` moved; every
 // input, output, MCP tool's listed schema, stdin, golden and the session text are unchanged.
 // Re-recorded for that hash only, on the owner's go-ahead for context pack text.
+//
+// Runs table facts (PR #237): `history` rows gain optional `runId`, `origin` and `reportedCostUsd`,
+// and `status` rows gain optional `reportedCostUsd` (harness-reported step cost, list price). Only the
+// `history` and `status` output schemas' hashes moved; every input, every other output and every MCP
+// tool's listed schema are unchanged. Re-recorded for those two outputs only, on the owner's yes (2026-12-19).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
