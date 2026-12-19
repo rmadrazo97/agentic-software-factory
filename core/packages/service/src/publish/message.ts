@@ -48,13 +48,21 @@ export function commitMessage(i: {
   title: string | null;
   changed: number;
   mask: Mask;
+  /**
+   * The merge commits this change takes back (an undo's `take-back`). Each gets git's own
+   * `This reverts commit <sha>.` line, which is what the digest's number 3 counts
+   * (`digest-reverts.ts`), so a factory take-back shows in the change fail rate like a git revert.
+   */
+  reverts?: readonly string[];
 }): string {
   const title = i.title ? oneLine(noIssueRefs(i.mask(i.title)), SUBJECT_MAX - i.key.length - 2) : `${i.kind} step`;
+  const reverts = (i.reverts ?? []).filter((sha) => /^([0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha));
   return [
     `${i.key}: ${title}`,
     '',
     `Factory ${i.kind} step; ${i.changed} path(s) changed.`,
     '',
+    ...(reverts.length > 0 ? [...reverts.map((sha) => `This reverts commit ${sha}.`), ''] : []),
     `${TRAILER_REFS}: ${i.key}`,
     `${TRAILER_RUN}: ${i.runId}`,
     '',

@@ -664,6 +664,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           title: brief?.title ?? null,
           changed,
           mask: deps.mask,
+          ...(brief?.undo?.kind === 'take-back' ? { reverts: [brief.undo.commit] } : {}),
         });
         // AU-12: a conflict fix's commit is a merge (the head, then the base): a fast-forward of the head.
         const commit = merge

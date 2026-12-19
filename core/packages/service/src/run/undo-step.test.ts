@@ -67,6 +67,12 @@ async function pushedOf(world: World, commit: string | null | undefined): Promis
   return (await git(['show', '-s', '--format=%T %P', commit as string], { gitDir })).stdout.trim().split(' ');
 }
 
+/** The message of a pushed commit. */
+async function messageOf(world: World, commit: string | null | undefined): Promise<string> {
+  const gitDir = world.forge.originDir(world.repo);
+  return (await git(['show', '-s', '--format=%B', commit as string], { gitDir })).stdout;
+}
+
 const draftOf = (u: BriefUndo): DraftBrief => ClassifiedDraftSchema.parse(undoBrief(u));
 
 /** A file of the run's branch, or null. */
@@ -95,6 +101,8 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
       { kind: 'undo', state: 'ok', commitSha: now?.headSha },
     ]);
     expect(await pushedOf(w, now?.headSha)).toEqual([undo.tree, undo.head]);
+    // A take-back's commit says which merge it takes back, as a git revert does (the digest counts it).
+    expect(await messageOf(w, now?.headSha)).toContain(`This reverts commit ${undo.commit}.`);
     expect(await branchFile(w, run.branch, 'a.ts')).toBe('one\ntwo\nthree\nfour\nFIVE\n');
     expect(await branchFile(w, run.branch, 'b.ts')).toBeNull();
     expect(await branchFile(w, run.branch, '.github/ci.yml')).toBe('ci\n'); // protected: stays
@@ -183,6 +191,8 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
     await w.run.worker.tick();
     expect(await w.store.getRun(ok.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
     expect(await branchFile(w, ok.run.branch, 'a.ts')).toBe('ONE\ntwo\nthree\nfour\nfive\n');
+    // Going back to a version takes back no one merge: no revert line.
+    expect(await messageOf(w, (await w.store.getRun(ok.run.id))?.headSha)).not.toContain('This reverts commit');
 
     const other = await queuedRun(w, draftOf({ ...goBack, changes: 2 }));
     await w.run.worker.tick();

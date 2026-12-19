@@ -239,7 +239,7 @@ export async function recordExplain(
   try {
     const checked = checkExplain(i.raw, i.pr ? i.pr.files : null, ctx.mask);
     if ('problem' in checked) {
-      ctx.log.warn('explain.dropped', { ...log, rule: checked.problem.rule, at: checked.problem.at });
+      ctx.log.warn('explain.dropped', { ...log, rule: checked.problem.rule, where: checked.problem.at });
       return false;
     }
     if (!ctx.visuals) {
@@ -265,7 +265,7 @@ export async function recordExplain(
     });
     const body = JSON.stringify(record);
     if (Buffer.byteLength(body, 'utf8') > EXPLAIN_LIMITS.storedBytes) {
-      ctx.log.warn('explain.dropped', { ...log, rule: 'too-large', at: '(record)' });
+      ctx.log.warn('explain.dropped', { ...log, rule: 'too-large', where: '(record)' });
       return false;
     }
     const expiresAt = new Date(ctx.clock.now().getTime() + TEXT_TTL_DAYS * DAY_MS);

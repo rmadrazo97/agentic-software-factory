@@ -441,13 +441,16 @@ export class GitHubForge implements Forge {
 
   async listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]> {
     const kit = this.kit(r);
-    const branches = await this.conditional.list<{ name: string; commit: { sha: string } }>(
-      kit,
-      'GET branches',
-      'GET /repos/{owner}/{repo}/branches',
-      { owner: r.owner, repo: r.name, per_page: 100 },
-    );
-    const pushers = await this.pushers(r);
+    // The branch pages and the activity pages are read at the same time (they do not depend on each other).
+    const [branches, pushers] = await Promise.all([
+      this.conditional.list<{ name: string; commit: { sha: string } }>(
+        kit,
+        'GET branches',
+        'GET /repos/{owner}/{repo}/branches',
+        { owner: r.owner, repo: r.name, per_page: 100 },
+      ),
+      this.pushers(r),
+    ]);
     const out: { name: string; sha: string; authorId: number | null }[] = [];
     for (const b of branches) {
       const ref = `refs/heads/${b.name}`;

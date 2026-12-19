@@ -27,6 +27,33 @@ describe('inv-73: no issue reference but the Refs trailer', () => {
     expect(trailers).toEqual(['Refs: GH-7', `Run: ${RUN}`]);
   });
 
+  it("a take-back's commit carries git's revert line, which the digest's number 3 reads", async () => {
+    const { parseReverts } = await import('../observe/digest-reverts.js');
+    const sha = 'a'.repeat(40);
+    const msg = commitMessage({
+      key: 'GH-9',
+      runId: RUN,
+      kind: 'undo',
+      title: 'Take back GH-7',
+      changed: 2,
+      mask,
+      reverts: [sha, 'not-a-sha'],
+    });
+    expect(msg).toContain(`This reverts commit ${sha}.`);
+    expect(msg).not.toContain('not-a-sha');
+    expect(msg.trimEnd().split('\n').slice(-2)).toEqual(['Refs: GH-9', `Run: ${RUN}`]);
+    const at = new Date('2026-12-13T12:00:00Z');
+    const out = parseReverts(
+      `${at.getTime() / 1000}\n${msg}`,
+      new Date('2026-12-01T00:00:00Z'),
+      new Date('2026-12-31T00:00:00Z'),
+    );
+    expect(out).toEqual([{ reverted: sha, at }]);
+    expect(commitMessage({ key: 'GH-7', runId: RUN, kind: 'build', title: null, changed: 1, mask })).not.toContain(
+      'reverts',
+    );
+  });
+
   it('a pull request title and body carry no reference either', () => {
     expect(prTitle({ key: 'GH-7', title: HOSTILE, mask })).not.toMatch(REF);
     const body = prBody({
