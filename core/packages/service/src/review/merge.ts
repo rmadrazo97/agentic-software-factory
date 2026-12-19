@@ -210,7 +210,9 @@ export interface ContextMergeRequest {
   run: Run;
   repo: Repo;
   /** The pull request as just read: its head is the one every fact was checked on. */
-  pr: Pick<Pr, 'number' | 'headSha' | 'title'>;
+  pr: Pick<Pr, 'number' | 'headSha'>;
+  /** The squash title: the curator's own commit subject (not the pull request's editable title). */
+  title: string;
 }
 
 export type ContextMergeOutcome = 'merged' | 'killed' | 'head-mismatch' | 'not-mergeable';
@@ -231,7 +233,7 @@ export async function mergeContextPr(
   if (!(await stillClear().catch(() => false))) return 'killed';
   let sha: string;
   try {
-    ({ sha } = await forgeMerge(ctx, m.repo, m.pr, maskLine(m.pr.title, 200), undefined));
+    ({ sha } = await forgeMerge(ctx, m.repo, m.pr, maskLine(m.title, 200), undefined));
   } catch (err) {
     if (err instanceof ForgeError && (err.code === 'head-mismatch' || err.code === 'not-mergeable')) return err.code;
     throw err;
@@ -256,8 +258,16 @@ export async function mergeContextPr(
       decision: 'ok',
     });
   } catch (err) {
-    // The merge is done; the forge's merged state is the durable record.
-    ctx.log.warn('context.merge_log_failed', { runId: m.run.id, pr: m.pr.number, error: errorName(err) });
+    // Review hardening: the merge is done (the forge's merged state is its durable record), but its
+    // audit row is missing: an error event, never silence. `tryMerge` writes its row in the merge's
+    // transaction; here there is no run lock to share, so the merge stands and the gap is raised.
+    ctx.log.error('context.merge_audit_failed', {
+      runId: m.run.id,
+      pr: m.pr.number,
+      headSha: m.pr.headSha,
+      mergeSha: sha,
+      error: errorName(err),
+    });
   }
   return 'merged';
 }

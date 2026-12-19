@@ -20,7 +20,7 @@
 // Anything unreadable fails closed for the numbers it feeds: the mirror throws (the caller shows no
 // block); the tracker leaves 1 and 2 "no release data"; review events leave 4 and 7 hidden.
 import { createHash, randomBytes } from 'node:crypto';
-import type { EffectiveConfig, Repo, Run, RunLogEntry, WorkItem } from '@asf/api';
+import { CURATOR_AGENT, type EffectiveConfig, type Repo, type Run, type RunLogEntry, type WorkItem } from '@asf/api';
 import type {
   AppFacts,
   BriefAcceptFact,
@@ -351,6 +351,8 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
       if (end.at < req.from) return null;
       const run = await runOf(runId);
       if (!run || !known.has(run.app) || run.prNumber === null || run.headSha === null) return null;
+      // Context auto-merge: a curator run records its own pull request; it is not a change's run.
+      if (run.agent === CURATOR_AGENT) return null;
       const repo = req.apps.find((a) => a.app === run.app)?.repo;
       if (!repo) return null;
       return ctx.forge.checks(repo, run.headSha).then(

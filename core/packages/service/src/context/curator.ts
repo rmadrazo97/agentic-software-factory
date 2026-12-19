@@ -146,7 +146,8 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
       autoMerge,
     });
     if (lessons !== null) {
-      if (lessons.decision === 'proposed') await recordPublished(ctx, run, autoMerge, lessons.branch, lessons.head);
+      if (lessons.decision === 'proposed')
+        await recordPublished(ctx, run, autoMerge, lessons.branch, lessons.head, lessons.pr);
       return lessons.decision === 'proposed' ? { decision: 'proposed', pr: lessons.pr, path: lessons.path } : lessons;
     }
   }
@@ -192,13 +193,14 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
     title: m.publish.pullRequest.title,
     body: m.publish.pullRequest.body,
   });
-  await recordPublished(ctx, run, autoMerge, branch, commit);
+  await recordPublished(ctx, run, autoMerge, branch, commit, pr.number);
   return { decision: 'proposed', pr: pr.number, path: p.path };
 }
 
 /**
- * Context auto-merge: the branch and head this run pushed, on its own run row, so a later run can
- * tell the head is the curator's (`merge.ts` `publishedBy`). Only while the setting is on (off: the
+ * Context auto-merge: the branch, head and pull request this run pushed and opened, on its own run
+ * row, so a later run can tell the head is the curator's (`merge.ts` `publishedBy`; trusted only
+ * once the run ended `done`, and recovery never adopts a commit onto a curator run). Only while the setting is on (off: the
  * row is as before). A failed write is logged: that pull request then waits for a person.
  */
 async function recordPublished(
@@ -207,10 +209,12 @@ async function recordPublished(
   autoMerge: boolean,
   branch: string,
   head: string,
+  prNumber: number,
 ): Promise<void> {
   if (!autoMerge) return;
   try {
-    await ctx.store.updateRun(run.id, { branch, headSha: head });
+    // Review hardening: the pull request too, so the merge is bound to the one this run opened.
+    await ctx.store.updateRun(run.id, { branch, headSha: head, prNumber });
   } catch (e) {
     ctx.log.warn('curator.record_failed', { runId: run.id, error: e instanceof Error ? e.name : 'unknown' });
   }

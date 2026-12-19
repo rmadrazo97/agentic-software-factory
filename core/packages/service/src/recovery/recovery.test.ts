@@ -1,6 +1,6 @@
 // inv-23 (plan-v0.3 §3.3, §7): a crash loses no pushed work and repeats no side effect. The
 // decision table, then the sweep on an in-memory store, forge and sandbox.
-import { MAX_ATTEMPTS, StoreConflictError } from '@asf/api';
+import { CURATOR_AGENT, MAX_ATTEMPTS, StoreConflictError } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { NotWired, type ServiceContext } from '../context.js';
 import { decideRequeue } from './decide.js';
@@ -134,6 +134,30 @@ describe('inv-23: the crash sweep', () => {
     env.store.addStep({ id: 's1', runId: 'r1', workItemId: 'item-r1' });
     expect(await createRecovery(env.ctx, nothingLive).sweep()).toEqual({ requeued: 1, failed: 0 });
     expect(env.store.requeues[0]?.fromSha).toBeNull();
+  });
+
+  it('context auto-merge: a curator run never adopts a commit on top of its recorded head (fails closed)', async () => {
+    // A crash after the curator recorded its published head: a commit someone pushed on top (even
+    // one naming the run) must never become that head. Other runs still look for their own commit.
+    const sweepOf = async (agent: string, trigger: string) => {
+      const env = sweepEnv();
+      let mirrorReads = 0;
+      (env.forge as unknown as { mirror: () => Promise<never> }).mirror = async () => {
+        mirrorReads += 1;
+        throw new Error('no mirror here');
+      };
+      env.store.addRun({ id: 'r1', headSha: SHA_A, agent, trigger } as never);
+      env.store.addStep({ id: 's1', runId: 'r1', workItemId: 'item-r1' });
+      env.forge.set(APP_REPO, 'factory/r1', SHA_B);
+      const r = await createRecovery(env.ctx, nothingLive).sweep();
+      return { r, mirrorReads, run: env.store.runs.get('r1') };
+    };
+    const curator = await sweepOf(CURATOR_AGENT, 'schedule');
+    expect(curator.mirrorReads).toBe(0);
+    expect(curator.r).toEqual({ requeued: 0, failed: 1 });
+    expect(curator.run?.headSha).toBe(SHA_A);
+    const other = await sweepOf('core:implementer', 'request');
+    expect(other.mirrorReads).toBe(1);
   });
 
   it('requeues a run whose crash came between steps (no running step)', async () => {

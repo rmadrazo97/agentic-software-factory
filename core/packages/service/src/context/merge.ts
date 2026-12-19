@@ -58,6 +58,9 @@ export const CONTEXT_MERGE_REFUSALS = [
   'off',
   'not-curator',
   'not-published',
+  // Review hardening: the pull request must target the repo's default branch, from this repo.
+  'not-default-base',
+  'fork',
   'not-context',
   'always-human',
   'over-cap',
@@ -163,7 +166,7 @@ export async function publishedBy(
   ctx: Pick<ServiceContext, 'store'>,
   config: Pick<EffectiveConfig, 'apps'>,
   repo: Repo,
-  pr: Pick<Pr, 'headRef' | 'headSha'>,
+  pr: Pick<Pr, 'headRef' | 'headSha' | 'number'>,
 ): Promise<Run | null> {
   const same = (a: Repo) =>
     a.owner.toLowerCase() === repo.owner.toLowerCase() && a.name.toLowerCase() === repo.name.toLowerCase();
@@ -171,10 +174,15 @@ export async function publishedBy(
     .filter(([, a]) => same(a.repo))
     .map(([name]) => name);
   for (const app of apps) {
-    const runs = await ctx.store.listRuns({ app, states: ['done', 'running'], limit: 1000 });
+    // Only a run that ended `done`: a crashed or requeued one is not trusted until it finishes.
+    const runs = await ctx.store.listRuns({ app, states: ['done'], limit: 1000 });
     const hit = runs.find(
       (r) =>
-        r.agent === CURATOR_AGENT && r.trigger === 'schedule' && r.branch === pr.headRef && r.headSha === pr.headSha,
+        r.agent === CURATOR_AGENT &&
+        r.trigger === 'schedule' &&
+        r.branch === pr.headRef &&
+        r.headSha === pr.headSha &&
+        r.prNumber === pr.number,
     );
     if (hit) return hit;
   }
@@ -185,6 +193,11 @@ export async function publishedBy(
 async function fileAt(gitDir: string, commit: string, path: string): Promise<string | null> {
   const r = await git(['cat-file', 'blob', `${commit}:${path}`], { gitDir, check: false });
   return r.code === 0 ? r.stdout : null;
+}
+
+/** The published commit's own subject line (the curator's title), never the pull request's current title. */
+async function commitTitle(gitDir: string, commit: string): Promise<string> {
+  return (await git(['log', '-1', '--format=%s', commit, '--'], { gitDir })).stdout.trim();
 }
 
 /** A lessons proposal's branch (`factory/context-review/les-*`). */
@@ -208,6 +221,10 @@ export async function tryContextMerge(ctx: ContextMergeDeps, repo: Repo, listed:
     // The pull request now (the listed one may be stale): its head is what every fact is read on.
     const pr = await ctx.forge.getPR(repo, listed.number);
     if (pr.state !== 'open' || pr.headRef !== listed.headRef) return refuse(['head-moved']);
+    // Review hardening: bound to this repo's default branch, from a branch of this repo (no fork).
+    const full = `${repo.owner}/${repo.name}`.toLowerCase();
+    if (pr.headRepo?.toLowerCase() !== full) return refuse(['fork']);
+    if (pr.baseRef !== (await ctx.forge.defaultBranch(repo)).name) return refuse(['not-default-base']);
     const run = await publishedBy(ctx, config, repo, pr);
     if (run === null) return refuse(['not-published']);
     const { gitDir } = await ctx.forge.mirror(repo);
@@ -250,7 +267,7 @@ export async function tryContextMerge(ctx: ContextMergeDeps, repo: Repo, listed:
     if (now.state !== 'open' || now.headSha !== pr.headSha) return refuse(['head-moved']);
     const out: ContextMergeOutcome = await mergeContextPr(
       ctx,
-      { run, repo, pr: { number: pr.number, headSha: pr.headSha, title: pr.title } },
+      { run, repo, pr: { number: pr.number, headSha: pr.headSha }, title: await commitTitle(gitDir, pr.headSha) },
       () => stillClear(ctx, run.app),
     );
     if (out === 'merged') {

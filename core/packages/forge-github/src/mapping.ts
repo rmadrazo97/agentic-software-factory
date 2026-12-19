@@ -184,8 +184,8 @@ export interface PullLike {
   merged_at: string | null;
   draft?: boolean;
   user: { id: number } | null;
-  head: { ref: string; sha: string };
-  base: { sha: string };
+  head: { ref: string; sha: string; repo?: { full_name?: string | null } | null };
+  base: { sha: string; ref?: string };
   additions?: number;
   deletions?: number;
   mergeable?: boolean | null;
@@ -225,6 +225,9 @@ export function mapPull(p: PullLike, files: PullFileLike[], mergeBase: string): 
     deletions: p.deletions ?? 0,
     mergeable: typeof p.mergeable === 'boolean' ? p.mergeable : null,
     ...(merged && isSha(mergeSha) ? { mergeSha } : {}),
+    // Context auto-merge: where the pull request points and where its head lives (when GitHub says).
+    ...(typeof p.base.ref === 'string' ? { baseRef: p.base.ref } : {}),
+    ...(typeof p.head.repo?.full_name === 'string' ? { headRepo: p.head.repo.full_name } : {}),
   };
 }
 

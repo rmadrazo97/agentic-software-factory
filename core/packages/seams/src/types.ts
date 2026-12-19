@@ -427,6 +427,17 @@ export interface Pr {
    * `merge_commit_sha` before the merge).
    */
   mergeSha?: string | null;
+  /**
+   * Context auto-merge (review hardening): the branch the pull request targets (GitHub's
+   * `base.ref`). Absent: the forge did not say (a reader that needs it refuses).
+   */
+  baseRef?: string;
+  /**
+   * Context auto-merge (review hardening): `owner/name` of the repository the head branch lives in
+   * (GitHub's `head.repo.full_name`; a fork's differs from the base repo's). Absent: the forge did
+   * not say, or the fork was deleted (a reader that needs it refuses).
+   */
+  headRepo?: string;
 }
 
 /** Issue #64: a closed pull request, as `Forge.closedPRs` lists it (no title, no files). */

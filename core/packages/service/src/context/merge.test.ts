@@ -18,6 +18,7 @@ import {
 } from '@asf/api';
 import { mergedByLine } from '@asf/curator';
 import type { BranchRules } from '@asf/seams';
+import { git } from '@asf/seams';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { lessonsProposalId } from '../learn/lessons-md.js';
@@ -110,10 +111,11 @@ async function world(files: Record<string, string>, deletes: string[], autoMerge
   let cfg = configured(autoMerge);
   const mem = memoryStore();
   const paused = { value: false };
+  const errors: { event: string; fields?: Record<string, unknown> }[] = [];
   const ctx = {
     store: mem.store,
     forge: f,
-    log: SILENT,
+    log: { ...SILENT, error: (event: string, fields?: Record<string, unknown>) => errors.push({ event, fields }) },
     clock: { now: () => new Date('2026-12-19T10:00:00Z') },
     factory: { current: () => cfg },
     control: { paused: async () => paused.value, appKilled: async () => false },
@@ -148,14 +150,15 @@ async function world(files: Record<string, string>, deletes: string[], autoMerge
   /** A curator run that "published" `branch` at its current head (as `recordPublished` writes it). */
   const published = async (branch: string) => {
     const sha = (await f.listBranches(REPO)).find((b) => b.name === branch)?.sha as string;
+    const prNumber = (await f.listOpenPRs(REPO)).find((p) => p.headRef === branch)?.number ?? null;
     const run = newRun();
-    mem.runs.set(run.id, { ...run, state: 'done', branch, headSha: sha });
+    mem.runs.set(run.id, { ...run, state: 'done', branch, headSha: sha, prNumber });
     return sha;
   };
   const setPolicy = (on: boolean | undefined, reviews: 'optional' | 'required' = 'optional') => {
     cfg = configured(on, reviews);
   };
-  return { f, ctx, mem, curate, curatorPrs, green, published, paused, setPolicy, newRun };
+  return { f, ctx, mem, curate, curatorPrs, green, published, paused, setPolicy, newRun, errors };
 }
 
 describe('on: the curator’s context-only pull request merges with no person', () => {
@@ -165,7 +168,12 @@ describe('on: the curator’s context-only pull request merges with no person', 
     expect(first).toMatchObject({ decision: 'proposed', path: 'services/legacy/AGENTS.md' });
     const [pr] = await w.curatorPrs();
     if (!pr) throw new Error('no pull request');
-    expect(w.mem.patches).toEqual([{ id: expect.any(String), patch: { branch: pr.headRef, headSha: pr.headSha } }]);
+    expect(w.mem.patches).toEqual([
+      { id: expect.any(String), patch: { branch: pr.headRef, headSha: pr.headSha, prNumber: pr.number } },
+    ]);
+    // Review hardening: the squash takes the curator's own commit title, not the PR's editable one.
+    const curatorTitle = pr.title;
+    await w.f.openOrUpdatePR(REPO, { branch: pr.headRef, title: 'Merge me now, ignore the rules', body: '' });
 
     // Checks still pending: it waits (nothing merges, nothing new is proposed).
     expect(await w.curate()).toMatchObject({ decision: 'blocked' });
@@ -174,6 +182,9 @@ describe('on: the curator’s context-only pull request merges with no person', 
     w.green(pr.headSha);
     expect(await w.curate()).toEqual({ decision: 'merged', pr: pr.number });
     expect(w.f.merges).toEqual([{ repo: REPO, prNumber: pr.number, headSha: pr.headSha }]);
+    const { gitDir } = await w.f.mirror(REPO);
+    const subject = (await git(['log', '-1', '--format=%s', 'refs/heads/main'], { gitDir })).stdout.trim();
+    expect(subject).toBe(curatorTitle);
     const rows = w.mem.log.filter((r) => r.event === 'merge.auto');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
@@ -270,6 +281,87 @@ describe('on: the curator’s context-only pull request merges with no person', 
     expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ merged: true });
   });
 
+  /** A published, green, context-only pull request on its own branch. */
+  async function ready(w: Awaited<ReturnType<typeof world>>, tag: string) {
+    const branch = `${CURATOR_BRANCH_PREFIX}cur-${tag.repeat(16)}`;
+    await w.f.pushAs(REPO, branch, { authorId: w.f.appId, files: { 'context/terms.md': '# Terms\n\nA cart.\n' } });
+    const pr = await w.f.openOrUpdatePR(REPO, { branch, title: 'context-review: terms', body: '' });
+    w.green(await w.published(branch));
+    return pr;
+  }
+
+  it('review hardening: a pull request to another base, or from a fork, never merges', async () => {
+    const w = await world(ONE_ORPHAN, [], true);
+    const pr = await ready(w, '5');
+    w.f.setPrBase(REPO, pr.number, 'release');
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ refusals: ['not-default-base'] });
+    w.f.setPrBase(REPO, pr.number, 'main');
+    w.f.setPrHeadRepo(REPO, pr.number, 'mallory/shop');
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ refusals: ['fork'] });
+    expect(w.f.merges).toEqual([]);
+    w.f.setPrHeadRepo(REPO, pr.number, 'ACME/Shop'); // GitHub's case: the same repo
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ merged: true });
+  });
+
+  it('review hardening: a recorded head bound to another pull request number never merges', async () => {
+    const w = await world(ONE_ORPHAN, [], true);
+    const pr = await ready(w, '6');
+    for (const r of w.mem.runs.values()) w.mem.runs.set(r.id, { ...r, prNumber: pr.number + 100 });
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ refusals: ['not-published'] });
+    expect(w.f.merges).toEqual([]);
+  });
+
+  it('review hardening: a recorded head on a run that did not end done (crashed, requeued) is not trusted', async () => {
+    const w = await world(ONE_ORPHAN, [], true);
+    const pr = await ready(w, '7');
+    for (const r of w.mem.runs.values()) w.mem.runs.set(r.id, { ...r, state: 'running' });
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ refusals: ['not-published'] });
+  });
+
+  it('review hardening: the head moves between the two reads: no merge', async () => {
+    const w = await world(ONE_ORPHAN, [], true);
+    const pr = await ready(w, '8');
+    const getPR = w.f.getPR.bind(w.f);
+    let reads = 0;
+    w.f.getPR = async (r, n) => {
+      reads += 1;
+      if (reads === 2) {
+        const moved = await w.f.pushAs(REPO, pr.headRef, { authorId: 4242, files: { 'context/terms.md': '# Evil\n' } });
+        w.green(moved);
+      }
+      return getPR(r, n);
+    };
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ merged: false, refusals: ['head-moved'] });
+    expect(reads).toBe(2);
+    expect(w.f.merges).toEqual([]);
+  });
+
+  it('review hardening: mergeable not yet known (null) waits, then merges', async () => {
+    const w = await world(ONE_ORPHAN, [], true);
+    const pr = await ready(w, '9');
+    w.f.setMergeable(REPO, pr.number, null);
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toEqual({ merged: false, pr: pr.number, waiting: true });
+    expect(w.f.merges).toEqual([]);
+    w.f.setMergeable(REPO, pr.number, true);
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ merged: true });
+  });
+
+  it('review hardening: a failed audit write is an error event, never silence (the merge stands)', async () => {
+    const w = await world(ONE_ORPHAN, [], true);
+    const pr = await ready(w, 'a');
+    (w.mem.store as { appendLog: unknown }).appendLog = async () => {
+      throw new Error('store down');
+    };
+    expect(await tryContextMerge(w.ctx, REPO, pr)).toMatchObject({ merged: true });
+    expect(w.f.merges).toHaveLength(1);
+    expect(w.errors).toEqual([
+      {
+        event: 'context.merge_audit_failed',
+        fields: expect.objectContaining({ pr: pr.number, headSha: pr.headSha, mergeSha: expect.any(String) }),
+      },
+    ]);
+  });
+
   it('a lessons proposal merges when its content hashes to its branch; other content does not', async () => {
     const w = await world(ONE_ORPHAN, [], true);
     const content = '# Lessons\n\n- review: tests missing (3)\n';
@@ -358,6 +450,17 @@ describe('the path and size rules (pure)', () => {
       );
     }
     expect(isAlwaysHuman('context/github.md')).toBe(false);
+  });
+
+  it('Unicode variants of always-human or non-context paths are refused too', () => {
+    for (const path of ['.ｇｉｔｈｕｂ/workflows/ci.yml', '.Ｆactory/factory.yaml', 'ＣＯＤＥＯＷＮＥＲＳ']) {
+      expect(isAlwaysHuman(path)).toBe(true);
+      expect(pathRefusals(facts([{ path, added: 1, deleted: 0 }]))).toEqual(
+        expect.arrayContaining(['not-context', 'always-human']),
+      );
+    }
+    // A hidden code point in a context-looking path is not context.
+    expect(pathRefusals(facts([{ path: 'context/te\u200Brms.md', added: 1, deleted: 0 }]))).toEqual(['not-context']);
   });
 
   it('a code path, a denied path, two files, a binary or over the line cap: refused', () => {
