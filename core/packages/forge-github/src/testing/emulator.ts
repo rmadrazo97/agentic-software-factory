@@ -229,6 +229,8 @@ export class GitHubEmulator {
     /** Review M3: the answer's status; 304 (not modified) costs no rate limit on GitHub. */
     status?: number;
   }[] = [];
+  /** The body of every merge call (`PUT .../pulls/{n}/merge`), as sent. */
+  readonly mergeBodies: Record<string, unknown>[] = [];
   /** Tokens minted for installations (tests check they never appear in errors). */
   readonly minted: string[] = [];
   /** The `repositories` each minted token was scoped to (null: the whole installation). */
@@ -1360,6 +1362,7 @@ export class GitHubEmulator {
    * the required_status_checks rule, whose every context must pass on the head.
    */
   private async mergePull(e: ERepo, p: EPr, ctx: Ctx, actor: Actor, actorId: number): Promise<Reply> {
+    this.mergeBodies.push({ ...ctx.body });
     if (p.state !== 'open') return [405, { message: 'Pull Request is not mergeable' }];
     const { head, baseTip } = await this.pullShas(e, p);
     if (typeof ctx.body.sha === 'string' && ctx.body.sha !== head) {
@@ -1420,7 +1423,10 @@ export class GitHubEmulator {
     }
     const tree = (await git(['rev-parse', `${head}^{tree}`], { gitDir: e.origin })).stdout.trim();
     const title = String(ctx.body.commit_title ?? p.title);
-    const sha = (await git(['commit-tree', tree, '-p', baseTip, '-m', title], { gitDir: e.origin })).stdout.trim();
+    const body = typeof ctx.body.commit_message === 'string' ? ['-m', ctx.body.commit_message] : [];
+    const sha = (
+      await git(['commit-tree', tree, '-p', baseTip, '-m', title, ...body], { gitDir: e.origin })
+    ).stdout.trim();
     await git(['update-ref', baseRef, sha, baseTip], { gitDir: e.origin });
     this.activity(e, baseRef, baseTip, sha, 'pr_merge', actorId);
     p.state = 'closed';

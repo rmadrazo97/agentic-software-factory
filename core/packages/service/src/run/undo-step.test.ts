@@ -6,6 +6,7 @@ import {
   briefSha256,
   ClassifiedDraftSchema,
   type DraftBrief,
+  isoWeekOf,
   type UndoInput,
   undoBrief,
 } from '@asf/api';
@@ -15,9 +16,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Publisher } from '../context.js';
 import { handleAccept } from '../intake/accept.js';
 import { handleUndo, prepareUndo } from '../intake/undo.js';
+import { createDigests, type DigestContext } from '../observe/digest.js';
+import { readReverts } from '../observe/digest-reverts.js';
 import { createPublisher } from '../publish/publisher.js';
-import { finishMerged } from '../review/merge.js';
+import { finishMerged, tryMerge } from '../review/merge.js';
 import { needsPersonToMerge } from '../review/needs-person.js';
+import { history } from './history.js';
 import { caller, DAY, DEPLOY, hasDatabase, makeWorld, OWNER, queuedRun, type World } from './testing/env.js';
 
 let w: World | undefined;
@@ -176,6 +180,67 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
     const body = (await store.getAcceptedBrief(item?.id as string))?.body;
     expect(Object.keys(body ?? {})).toEqual(['undo']);
     expect([await says(back), await says(first), await says(second)]).toEqual(now);
+  }, 60_000);
+
+  it('a merged request taken back by an undo: the merge carries the revert line, the digest and history count it', async () => {
+    const { w, undo } = await undoWorld('undo_digest');
+    const { ctx, forge, repo, store } = w;
+    Object.assign(ctx, { tracker: new FakeTracker() });
+    ctx.config.deploy = { ...DEPLOY, tracker: { kind: 'github', repo } } as unknown as typeof DEPLOY;
+    const userToken = 'gho_TestUserToken0123456789abcdefABCDEF';
+    forge.addUser(userToken, { ...OWNER });
+    /** Asked for, accepted, published, approved by the owner and merged by the service. */
+    const through = async (input: UndoInput): Promise<{ key: string; runId: string; mergeSha: string }> => {
+      const out = await handleUndo(ctx, input, caller());
+      if (out.state !== 'triaged') throw new Error(out.state);
+      const { key, version, sha256 } = out;
+      const { runId } = await handleAccept(ctx, { key, confirmKey: key, version, sha256, userToken }, caller());
+      await w.run.worker.tick();
+      const published = await store.getRun(runId);
+      if (!published?.headSha || !published.prNumber) throw new Error('not published');
+      // As the review poller leaves it: in review, CI green, the owner's approval on the head.
+      await w.db.admin(`UPDATE runs SET wait_kind = 'review' WHERE id = $1`, [runId]);
+      forge.setCheck(repo, published.headSha, 'ci/test', 'success');
+      forge.addReview(repo, published.prNumber, {
+        authorId: OWNER.id,
+        state: 'approved',
+        commitSha: published.headSha,
+      });
+      const run = await store.getRun(runId);
+      const item = await store.getWorkItemByKey(key);
+      if (!run || !item) throw new Error('gone');
+      const pr = await forge.getPR(repo, published.prNumber);
+      const checks = [{ name: 'ci/test', status: 'success' as const }];
+      expect(await tryMerge(ctx, { run, item, pr, repo, checks }, () => true)).toBe('merged');
+      const merged = await forge.getPR(repo, published.prNumber);
+      expect(merged.state).toBe('merged');
+      return { key, runId, mergeSha: merged.mergeSha as string };
+    };
+    const first = await through({ app: 'my-app', to: undo.commit });
+    const second = await through({ key: first.key });
+    // The squash commit on the default branch says which merge it takes back, whatever GitHub's
+    // default squash message: the service sends the body itself.
+    const main = await forge.defaultBranch(repo);
+    expect(main.sha).toBe(second.mergeSha);
+    expect(await messageOf(w, main.sha)).toContain(`This reverts commit ${first.mergeSha}.`);
+    // ...and the digest's number 3 reads it there: the take-back counts as a revert of the first.
+    const reverts = await readReverts(forge, [repo], new Date(Date.now() - DAY), new Date(Date.now() + DAY));
+    expect(reverts).toContainEqual(expect.objectContaining({ reverted: first.mergeSha }));
+
+    // The digest's week: the first request, merged in it, is taken back; the second is not.
+    const mergedAt = (await store.latestRunLog({ runId: first.runId, event: 'merge.decision' }))?.at;
+    const week = isoWeekOf(new Date(mergedAt ?? Date.now()));
+    // Needs-you is another action's (not wired here); nothing needs anyone.
+    const invoker = { call: async () => ({ rows: [], briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false }) };
+    const digest = await createDigests({ ...ctx, invoker } as unknown as DigestContext).build(week, caller());
+    expect(digest.takenBack).toEqual([{ app: 'my-app', count: 1 }]);
+
+    // History shows the first as taken back, by the second; the second is still merged.
+    const rows = await history(ctx, { app: 'my-app' }, caller());
+    const row = (k: string) => rows.items.find((i) => i.key === k);
+    expect(row(first.key)).toMatchObject({ state: 'taken-back', takenBackBy: second.key });
+    expect(row(second.key)).toMatchObject({ state: 'merged' });
+    expect(row(second.key)).not.toHaveProperty('takenBackBy');
   }, 60_000);
 
   it('goes back to a version, and not when another number of changes would go away', async () => {

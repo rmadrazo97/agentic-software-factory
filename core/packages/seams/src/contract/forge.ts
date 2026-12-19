@@ -388,6 +388,21 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       expect(await f.closedPRs(r, `${branch}-other`)).toEqual([]);
     });
 
+    it('merge with a message: the squash commit has the title, then that body', async () => {
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-4-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      const pr = await f.openOrUpdatePR(r, { branch, title: 'ASF-4: take back', body: '' });
+      await env.arrangeReview(pr.number, { authorId: env.user.id, state: 'approved', commitSha: c1, body: '' });
+      const line = `This reverts commit ${'a'.repeat(40)}.`;
+      const { sha } = await f.merge(r, pr.number, c1, 'ASF-4: take back', `${line}\n\nRefs: ASF-4\n`);
+      const mirror = await f.mirror(r);
+      const body = (await git(['show', '-s', '--format=%B', sha], { gitDir: mirror.gitDir })).stdout;
+      // Exact up to trailing whitespace, which a live GitHub may trim.
+      expect(body.trimEnd()).toBe(`ASF-4: take back\n\n${line}\n\nRefs: ASF-4`);
+    });
+
     it('verifyUserSession accepts the user and rejects a bad token', async () => {
       await expect(f.verifyUserSession(env.user.token)).resolves.toEqual({ login: env.user.login, id: env.user.id });
       await isForgeError(f.verifyUserSession('gho_not-a-real-token'), 'bad-token');

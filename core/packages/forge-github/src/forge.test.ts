@@ -927,6 +927,30 @@ describe('pull requests, checks, reviews, merge', () => {
     expect(pr).toMatchObject({ state: 'merged', headSha: c2, baseSha: e.initial });
   });
 
+  it('merge sends the squash title, and the squash body only when one is given (a take-back line lands)', async () => {
+    const e = await setup();
+    const sha = (n: number) => n.toString(16).padStart(40, '0');
+    const body = `This reverts commit ${sha(7)}.\n\nRefs: ASF-9\nRun: r1\n`;
+    const a = await openPr(e, { 'm1.txt': '1\n' });
+    e.emu.addReview(e.repo, a.n, { authorId: OWNER.id, state: 'APPROVED', commitSha: a.c, body: '' });
+    const merged = await e.forge.merge(e.repo, a.n, a.c, 'ASF-9: undo (ASF-9)', body);
+    expect(e.emu.mergeBodies.at(-1)).toEqual({
+      sha: a.c,
+      merge_method: 'squash',
+      commit_title: 'ASF-9: undo (ASF-9)',
+      commit_message: body,
+    });
+    const gitDir = e.emu.originDir(e.repo);
+    const message = (await git(['show', '-s', '--format=%B', merged.sha], { gitDir })).stdout;
+    expect(message).toContain(`ASF-9: undo (ASF-9)\n\nThis reverts commit ${sha(7)}.`);
+
+    // No body given: none sent, so GitHub writes the repo's default body, as before.
+    const b = await openPr(e, { 'm2.txt': '2\n' });
+    e.emu.addReview(e.repo, b.n, { authorId: OWNER.id, state: 'APPROVED', commitSha: b.c, body: '' });
+    await e.forge.merge(e.repo, b.n, b.c, 'ASF-10: t');
+    expect(e.emu.mergeBodies.at(-1)).toEqual({ sha: b.c, merge_method: 'squash', commit_title: 'ASF-10: t' });
+  });
+
   it('v0.5: a required check not green on the head blocks the merge even with the approval (not-mergeable)', async () => {
     const e = await setup({ rulesets: withRequiredChecks(loadShippedRulesets(), ['code-health']) });
     const { c, n } = await openPr(e);

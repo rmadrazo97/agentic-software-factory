@@ -37,6 +37,7 @@ import { ForgeError, type Pr } from '@asf/seams';
 import { type AutoMergeReport, notBuiltAutoMergeReport, type ServiceContext, type TierDecision } from '../context.js';
 import { joinReports } from '../gates/automerge.js';
 import { ProgramRefused } from '../program/index.js';
+import { takeBackMergeMessage } from '../publish/message.js';
 import { readDiff } from './diff.js';
 import { type Check, ciState } from './rules.js';
 import { errorName, runRow, SERVICE } from './steps.js';
@@ -121,6 +122,13 @@ export async function tryMerge(
   const brief = await ctx.store.getBrief(run.briefId);
   if (!brief) return 'waiting';
   const title = mergeTitle(brief.body.title, m.item.key);
+  // A take-back's squash body is sent as it is (its revert line, which the digest counts); any
+  // other merge sends none and GitHub writes its default body, as before.
+  const undo = brief.body.undo;
+  const message =
+    undo?.kind === 'take-back'
+      ? takeBackMergeMessage({ key: m.item.key, runId: run.id, reverts: [undo.commit] })
+      : null;
   const hooked = hasMergeHook(m.item);
   // v0.8 (3.4, inv-75): on the owner basis the service merges on the configured owner's approval of
   // the head, so the merge row is that person's act (by the opaque ID made at start), which the
@@ -136,7 +144,7 @@ export async function tryMerge(
     if (basis.by === 'auto' && !(await basis.stillClear().catch(() => false))) return { kind: 'killed' };
     let sha: string;
     try {
-      ({ sha } = await ctx.forge.merge(m.repo, pr.number, pr.headSha, title));
+      ({ sha } = await ctx.forge.merge(m.repo, pr.number, pr.headSha, title, message ?? undefined));
     } catch (err) {
       if (err instanceof ForgeError && (err.code === 'head-mismatch' || err.code === 'not-mergeable')) {
         return { kind: err.code };

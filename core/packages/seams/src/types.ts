@@ -566,8 +566,12 @@ export interface Forge {
     description: string,
   ): Promise<void>;
   reviews(r: Repo, n: number): Promise<Review[]>;
-  /** Squash-merges only if the head is `expectHeadSha` (`head-mismatch` otherwise). */
-  merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }>;
+  /**
+   * Squash-merges only if the head is `expectHeadSha` (`head-mismatch` otherwise). `title` is the
+   * squash commit's subject. `message`, when given, is its body, whatever the repo's default squash
+   * message setting; absent, the forge's own default body is used (GitHub: the repo's setting).
+   */
+  merge(r: Repo, n: number, expectHeadSha: string, title: string, message?: string): Promise<{ sha: string }>;
   comment(r: Repo, n: number, body: string): Promise<void>;
   /**
    * plan-ofs WP7a (§7.4): closes open PR `n`, unmerged, when its head is the branch `expectHeadRef`
