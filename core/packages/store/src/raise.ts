@@ -421,7 +421,7 @@ export async function setEvidence(db: Db, itemId: string, state: EvidenceState):
 
 async function closeIn(t: Db, id: string, reason: CloseReason, now: Date, actor: Actor): Promise<void> {
   await moveItemIn(t, id, {
-    // `failed`: only an unaccepted one gets here (the callers' check; `moveItemIn` refuses others).
+    // `failed`: only an unaccepted one gets here (`isUndecidedItem`, the callers' check).
     from: [...UNDECIDED_ITEM_STATES, 'failed'],
     to: 'cancelled',
     reason: reason === 'expired' ? 'expired' : null,

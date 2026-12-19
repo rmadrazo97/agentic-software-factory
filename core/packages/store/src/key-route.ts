@@ -635,6 +635,8 @@ export async function expireBudgetQueued(db: Db, i: { olderThan: Date; actor: Ac
     );
     const cancelled: string[] = [];
     for (const row of rows) {
+      // An item with a live run is never `failed` (a new run always moves its item to `queued` first), so
+      // `failed -> cancelled` (allowed for the owner's `cancel` since #239) is unreachable here.
       const moveItem = canMoveItem(row.item_state, 'cancelled');
       await moveRunIn(t, row.id, {
         from: 'queued',

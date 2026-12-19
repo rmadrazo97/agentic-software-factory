@@ -182,6 +182,32 @@ describe('plainOf', () => {
     });
   });
 
+  it('a failed item the owner cancelled is closed: the failed run’s reason is not borrowed', () => {
+    const cancelledAfterFailure = (reason: RunReason, prNumber: number | null = null, check?: FailCheck): Facts => ({
+      ...facts({
+        item: { state: 'cancelled', route: 'direct', reason: null },
+        run: run({ state: 'failed', reason, prNumber }),
+      }),
+      ...(check ? { check } : {}),
+    });
+    for (const reason of ['checks', 'harness', 'limit', 'expired', 'review'] as const) {
+      expect(plainOf(cancelledAfterFailure(reason), OWNER)).toEqual({ text: 'Closed', who: 'nobody' });
+    }
+    expect(plainOf(cancelledAfterFailure('checks', null, 'tests'), OWNER)).toEqual({ text: 'Closed', who: 'nobody' });
+    // Its change may still be on GitHub: approving it there does nothing.
+    expect(plainOf(cancelledAfterFailure('checks', 7), OWNER)).toEqual({
+      text: 'Closed. Approving its change on GitHub does nothing.',
+      who: 'nobody',
+    });
+    // A run cancelled with the item still lends its reason.
+    expect(plainOf(ended('cancelled', 'review'), OWNER).text).toMatch(/a new request carries on/);
+    const killedRun = {
+      ...ended('cancelled', 'killed'),
+      item: { state: 'cancelled', route: 'direct', reason: null },
+    } as Facts;
+    expect(plainOf(killedRun).text).toBe('Stopped by a person');
+  });
+
   it('a failure names its check, and a hand-over to a new request is no failure', () => {
     expect(plainOf({ ...ended('failed', 'harness'), check: 'more-questions' }).text).toMatch(/asked questions again/);
     // Also a blocker or a changed plan: not only questions.

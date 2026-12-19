@@ -6,7 +6,13 @@
 //   `reason` (default `not-worth-it`). An agent item goes through `closeRaised` and keeps its key
 //   block; a person's item is moved alone and gets none (the block only stops agents re-raising).
 //   `item.cancelled { via: 'close', reason }`.
-// - anything else (merged, failed, already cancelled, in review with no run): `already-decided`.
+// - a `failed` item (its run or its triage failed; no run is active): closed the same way, so it
+//   leaves "needs you" (`failed-run`, `failed-triage`, also one whose pull request was merged all the
+//   same). Its failed run stays `failed`. An agent item nobody accepted (its triage failed:
+//   `isUndecidedItem`) goes through `closeRaised` and keeps its key block, exactly as `close` does;
+//   an item a person accepted (person's or agent's) is moved alone and gets none: accepting it was
+//   the decision, so its key is no rejected finding. `item.cancelled { via: 'close', reason }`.
+// - anything else (merged, already cancelled, in review with no run): `already-decided`.
 // Door on, owner only and, on the console, the nonce and the owner's GitHub proof first
 // (`intake/decision.ts`). Every refusal writes `decision.refused { action: 'cancel', check }`.
 // GH-115 part 5: the team chat door's owner (`ChatOwnerCall`) with `chat` in the decision doors.
@@ -15,6 +21,7 @@ import {
   type ActionOutput,
   ApiError,
   CANCEL_DEFAULT_REASON,
+  isUndecidedItem,
   type LogEventData,
   StoreConflictError,
   V05_ACTION_ERRORS,
@@ -42,6 +49,8 @@ const ALREADY_DECIDED: DecisionRefusal = {
 
 /** The undecided states `cancel` closes an item from (no run yet). */
 const UNDECIDED: readonly WorkItem['state'][] = ['created', 'triaged'];
+/** Every state `cancel` closes an item from when no run is active: undecided, or ended `failed`. */
+const CLOSABLE: readonly WorkItem['state'][] = [...UNDECIDED, 'failed'];
 
 export async function handleCancel(
   ctx: ServiceContext,
@@ -92,19 +101,23 @@ export async function handleCancel(
     return { key: item.key, state: 'cancelled', runId: active.id };
   }
 
-  // 4. An undecided item: closed with the reason.
-  if (!UNDECIDED.includes(item.state))
-    throw await refuseDecision(ctx, 'cancel', caller.actor, item.id, ALREADY_DECIDED);
+  // 4. An undecided or failed item: closed with the reason.
+  if (!CLOSABLE.includes(item.state)) throw await refuseDecision(ctx, 'cancel', caller.actor, item.id, ALREADY_DECIDED);
   const reason = input.reason ?? CANCEL_DEFAULT_REASON;
+  // Only an agent item nobody accepted takes the raise path (undecided, or its triage failed).
+  const raisePath =
+    item.origin === 'agent' && isUndecidedItem({ state: item.state, accepted: item.requesterId !== null });
   try {
     const closed = await ctx.store.tx(async (q) => {
-      if (item.origin === 'agent') {
+      if (raisePath) {
         // The raise path: `cancelled` with its close reason, so its key stays blocked.
         const r = await q.closeRaised({ key: item.key, reason, now: ctx.clock.now(), actor: caller.actor });
         if (!r.ok) return false;
       } else {
-        // A person's item: no close reason is stored, so no key is blocked.
-        await q.moveItem(item.id, { from: UNDECIDED, to: 'cancelled', actor: caller.actor });
+        // A person's item, or one a person accepted: no close reason is stored, so no key is blocked.
+        // A failed item is expected still failed, so one retried meanwhile is refused, not closed.
+        const from = item.state === 'failed' ? 'failed' : UNDECIDED;
+        await q.moveItem(item.id, { from, to: 'cancelled', actor: caller.actor });
       }
       await q.appendLog({
         event: 'item.cancelled',
@@ -120,7 +133,7 @@ export async function handleCancel(
     });
     if (!closed) throw await refuseDecision(ctx, 'cancel', caller.actor, item.id, ALREADY_DECIDED);
   } catch (e) {
-    // The item moved meanwhile (a triage drafted, an accept queued it): nothing was written.
+    // The item moved meanwhile (a triage drafted, an accept or a retry queued it): nothing was written.
     if (!(e instanceof StoreConflictError)) throw e;
     throw await refuseDecision(ctx, 'cancel', caller.actor, item.id, ALREADY_DECIDED);
   }

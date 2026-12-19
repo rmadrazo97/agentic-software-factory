@@ -1107,7 +1107,8 @@ export const DigestViewSchema = z
      */
     /**
      * Requests that ended in the week, one per distinct item, classed by its last ending move in the
-     * week. Agent-raised findings that expired are left out. Summed over weeks: endings, not requests.
+     * week. Agent-raised findings that expired are left out. A failed item cancelled or closed later
+     * is no new ending: it stays `failed`, once. Summed over weeks: endings, not requests.
      */
     ended: z
       .array(z.object({ app: AppNameSchema, state: z.enum(DIGEST_ENDED_STATES), count: dashboardCount }).strict())
@@ -1864,13 +1865,15 @@ export const ACTIONS = {
   /**
    * GH-115 part 3: the owner cancels an item. An item with an active run: the run is cancelled as
    * `kill { key }` does it (`via: 'run'`). An undecided item (`created` or `triaged`), whoever raised
-   * it: closed with `reason` (default `not-worth-it`; `via: 'close'`); an agent item keeps its key
-   * block, a person's item gets none. Anything else: `conflict`, rule `already-decided`. Owner only
+   * it, or a `failed` one (its run or its triage failed): closed with `reason` (default
+   * `not-worth-it`; `via: 'close'`), so it leaves `needsYou`; a failed item's run stays `failed`. An
+   * agent item nobody accepted keeps its key block; a person's item, or one a person accepted, gets
+   * none. Anything else (merged, already cancelled): `conflict`, rule `already-decided`. Owner only
    * (`not-owner`); on the console as `adjust`. Logs `item.cancelled`, or `decision.refused`.
    */
   cancel: action({
     name: 'cancel',
-    summary: 'Cancel an item: stop its run, or close it while undecided',
+    summary: 'Cancel an item: stop its run, or close it while undecided or failed',
     input: CancelFields.strict(),
     consoleInput: CancelFields.extend(ConsoleDecisionProof).strict(),
     output: z.object({ key: WorkItemKeySchema, state: z.literal('cancelled'), runId: UuidSchema.optional() }).strict(),

@@ -494,7 +494,7 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = ['done', 'failed', 'canc
  * v0.3: `running → queued` when its run goes back to the queue (answered, re-accepted, or
  * requeued after a crash: §3.1 steps 3 and 6, §3.3). A parked item stays `running`.
  * v0.5 review F1: `failed → cancelled` is `close` or the expiry of an agent item whose triage
- * failed (`isUndecidedItem`); the store refuses it for any other item.
+ * failed (`isUndecidedItem`), or the owner's `cancel` of any failed item (no run is active).
  * GH-118: `failed → created` is `retry` of an item whose triage failed (no run, no brief): triage
  * runs again from the stored request text. The store refuses it for an item with a run.
  */
