@@ -1,11 +1,13 @@
 import {
   type Actor,
   type AppStepReportText,
+  type AppStepStats,
   type RunStep,
   type RunStepKind,
   ShaSchema,
   type StepEnd,
   type StepReportText,
+  type StepState,
   StoreConflictError,
 } from '@asf/api';
 import type { Db } from './db.js';
@@ -368,6 +370,64 @@ export async function listAppStepReports(db: Db, app: string, o: { limit: number
     createdAt: new Date(r.created_at),
     expiresAt: new Date(r.expires_at),
   }));
+}
+
+/**
+ * The pipeline screen: `app`'s steps grouped by kind, run or no run, and the run's agent where it
+ * tells a stage apart (`core:sre` on a build or fix, an event run's; a scan's agent), else null. Two
+ * branches, so each reads by the app's own rows: a step of a run through `runs.app` (replay runs left
+ * out: they are no pipeline's), a step with no run (triage, a session review) through its work item's
+ * `app`. Only the window's steps and the running ones are read. No migration: no new index (as
+ * `listAppStepReports`); `runs` has no index on `app`, so its branch reads `runs` whole, which is small.
+ */
+export async function appStepStats(db: Db, app: string, o: { since: Date; recent: number }): Promise<AppStepStats> {
+  const recent = Math.max(1, Math.min(50, Math.trunc(o.recent)));
+  const rows = await db.query<{
+    kind: RunStepKind;
+    in_run: boolean;
+    agent: string | null;
+    started: number;
+    running: number;
+    median_ms: number | string | null;
+    recent: StepState[];
+  }>(
+    `WITH s AS (
+       SELECT st.id, st.kind, st.state, st.started_at, st.ended_at, true AS in_run,
+         CASE WHEN st.kind = 'scan' OR (st.kind IN ('build', 'fix') AND r.agent = 'core:sre') THEN r.agent END AS agent
+       FROM runs r
+       JOIN run_steps st ON st.run_id = r.id
+       WHERE r.app = $1 AND r.trigger <> 'replay' AND (st.started_at >= $2 OR st.state = 'running')
+       UNION ALL
+       SELECT st.id, st.kind, st.state, st.started_at, st.ended_at, false AS in_run, NULL AS agent
+       FROM work_items w
+       JOIN run_steps st ON st.work_item_id = w.id AND st.run_id IS NULL
+       WHERE w.app = $1 AND (st.started_at >= $2 OR st.state = 'running')
+     )
+     SELECT kind, in_run, agent,
+       count(*) FILTER (WHERE started_at >= $2)::int AS started,
+       count(*) FILTER (WHERE state = 'running')::int AS running,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at - started_at) * 1000)
+         FILTER (WHERE ended_at IS NOT NULL AND started_at >= $2) AS median_ms,
+       (array_agg(state ORDER BY started_at DESC, id DESC))[1:$3] AS recent
+     FROM s
+     GROUP BY kind, in_run, agent
+     ORDER BY kind, in_run, agent NULLS FIRST`,
+    [app, o.since, recent],
+  );
+  const waits = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM runs WHERE app = $1 AND state = 'waiting' AND wait_kind = 'review'`,
+    [app],
+  );
+  const groups = rows.map((r) => ({
+    kind: r.kind,
+    inRun: r.in_run,
+    agent: r.agent,
+    started: Number(r.started),
+    running: Number(r.running),
+    medianMs: r.median_ms === null ? null : Math.round(Number(r.median_ms)),
+    recent: [...r.recent].reverse(),
+  }));
+  return { groups, reviewWaits: Number(waits[0]?.n ?? 0) };
 }
 
 export async function getStep(db: Db, id: string): Promise<RunStep | null> {

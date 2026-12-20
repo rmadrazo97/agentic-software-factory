@@ -92,6 +92,7 @@ describe('catalogue', () => {
       'operations',
       'contextFiles',
       'contextFile',
+      'pipeline',
     ] as const) {
       expect(OPTIONAL_ACTIONS[n].doors, n).toContain('console');
       expect(OPTIONAL_ACTIONS[n].mutates, n).toBe(false);

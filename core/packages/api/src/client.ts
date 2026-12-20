@@ -81,6 +81,11 @@ export type ApiClient = {
   contextFiles?(input: OptionalActionInput<'contextFiles'>): Promise<OptionalActionOutput<'contextFiles'>>;
   contextFile?(input: OptionalActionInput<'contextFile'>): Promise<OptionalActionOutput<'contextFile'>>;
   /**
+   * The pipeline screen: `pipeline`, an optional action. An older service answers `not-found`.
+   * Optional here so a hand-made client need not carry it.
+   */
+  pipeline?(input: OptionalActionInput<'pipeline'>): Promise<OptionalActionOutput<'pipeline'>>;
+  /**
    * V1 plan, item 7: `undo` (`UNDO_ACTION`). A service that does not serve it answers `not-found`.
    * Optional here so a hand-made client need not carry it.
    */
@@ -206,6 +211,9 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
       post(OPTIONAL_ACTIONS.contextFiles as unknown as Def, input) as Promise<OptionalActionOutput<'contextFiles'>>,
     contextFile: (input: OptionalActionInput<'contextFile'>) =>
       post(OPTIONAL_ACTIONS.contextFile as unknown as Def, input) as Promise<OptionalActionOutput<'contextFile'>>,
+    // The pipeline screen.
+    pipeline: (input: OptionalActionInput<'pipeline'>) =>
+      post(OPTIONAL_ACTIONS.pipeline as unknown as Def, input) as Promise<OptionalActionOutput<'pipeline'>>,
     // V1 plan, item 7.
     undo: (input: UndoInput) => post(UNDO_ACTION as unknown as Def, input) as Promise<UndoOutput>,
   } as Record<string, unknown>;
@@ -269,6 +277,8 @@ export interface ConsoleApiClient {
     input: OptionalActionInput<'contextFile'>,
     userToken?: string,
   ): Promise<OptionalActionOutput<'contextFile'>>;
+  /** The pipeline screen: the blueprint and an app's 30-day step stats per stage. */
+  pipeline(input: OptionalActionInput<'pipeline'>, userToken?: string): Promise<OptionalActionOutput<'pipeline'>>;
   /**
    * Inbox reads. `whoami`: who the console's caller is and what would pass now; with `signedInAt`
    * (when the GitHub sign-in finished) it also says when the 8-hour proof ends. `history`: finished
@@ -344,6 +354,7 @@ export function createConsoleApiClient(
     operations: (input, userToken) => optional(as(userToken).operations)(input),
     contextFiles: (input, userToken) => optional(as(userToken).contextFiles)(input),
     contextFile: (input, userToken) => optional(as(userToken).contextFile)(input),
+    pipeline: (input, userToken) => optional(as(userToken).pipeline)(input),
     // `ActionInput<'whoami'>` reads `{}` as a record of nothing, so the console's own field is cast in.
     whoami: (input, userToken) => as(userToken).whoami(input as ActionInput<'whoami'>),
     history: (input, userToken) => as(userToken).history(input),
