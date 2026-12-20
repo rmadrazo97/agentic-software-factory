@@ -324,6 +324,7 @@ The guardrails. One block now, not several policy files, so nothing combines acr
 | `reviewAgent` | The read-only review agent after verify |
 | `learn` | The learning switch |
 | `context.autoMerge` | How the curator's context pull requests merge. Absent or `false`: a person merges them. `true`: the factory merges a context-only one when every guard holds (see [the context management system](#the-context-management-system)) |
+| `access.fromGitHub`, `access.remoteDecisions` | Operate from the console (`docs/console-v2/operate-from-console-prd.md` §4). Accepted now and not yet read: absent or `false` is today's behaviour. OFS only: a legacy tree cannot set them |
 
 The detailed rules for `onboarding.secretScan` globs and `ciRunners` labels are unchanged. See
 [onboarding](../onboarding/README.md) §3 and [declared CI runners](../decisions/drafts/declared-ci-runners.md).
