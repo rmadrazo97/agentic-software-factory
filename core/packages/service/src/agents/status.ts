@@ -42,6 +42,10 @@ export interface StatusAgent {
   review: boolean;
   /** The onboard stage's worker. */
   onboard: boolean;
+  /** The spec stage's worker (`KIT_STAGES.spec`). */
+  spec: boolean;
+  /** The verify stage's worker (`KIT_STAGES.verify`). */
+  verify: boolean;
   /** The ask stage's worker (`core:answer`). */
   answer: boolean;
   /** A worker of a pinned add-on pack whose stages are scan stages (`scan-*`). */
@@ -110,6 +114,10 @@ function scheduleGap(f: StatusFacts, agent: string): string {
  * - scan agents: a schedule lane the clock fires for the app (`scheduledLanes`, `scheduleAgentRunnable`),
  *   or an alert source of the app whose field set names the agent (`alertAgentOf`), with `alert`
  *   allowed for the app (`triggerAllowed`) on a route other than `seat` (`handleAlert`).
+ * - the development lane's spec worker: the lane runs it whenever triage routes a request to `spec` or
+ *   `program` (`run/worker.ts` `sequence`: `c.route === 'spec' || c.route === 'program'` → `specStep`).
+ * - the development lane's verify worker: the lane runs it in every run, once CI has finished on the
+ *   run's pull request (`review/poller.ts` `ciPhase` → `startVerify`).
  * - onboard: `factory onboard` starts it whenever a person onboards an app.
  * - anything else: `unknown`.
  */
@@ -187,6 +195,15 @@ export function agentStatus(a: StatusAgent, f: StatusFacts): Status {
           : `No schedule lane or alert source runs it for ${app}`,
     };
   }
+  // `run/worker.ts` `sequence`: a `spec` or `program` route runs `specStep` before the build (or CI).
+  if (a.spec)
+    return {
+      status: 'active',
+      reason: `The ${config.lane.name} lane runs it when triage routes a request to spec or program`,
+    };
+  // `review/poller.ts` `ciPhase`: once CI has finished on a run's head, `startVerify` runs the verify step.
+  if (a.verify)
+    return { status: 'active', reason: `The ${config.lane.name} lane runs it in every run, once CI has finished` };
   if (a.onboard) return { status: 'active', reason: 'Runs when a person onboards an app' };
   return NOT_REPORTED;
 }

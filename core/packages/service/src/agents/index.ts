@@ -5,7 +5,8 @@
 // - The agents and their stages: the pipeline read's blueprint source (`readBlueprint`): on OFS the
 //   applied commit's `.factory/` (`factory.yaml` `blueprint`, `workers/<id>/worker.md`), on a legacy
 //   tree the pinned core pack's `ofs/` fragment at its locked commit, plus each pinned add-on pack's
-//   (`packReadOf`). Packs that are not pinned have no source: their aliases are `unpinnedPacks`.
+//   (`packReadOf`). Packs that are not pinned have no source: the aliases of those that define workers
+//   (`WORKER_ADD_ON_PACKS`) are `unpinnedPacks`.
 // - The skills each stage composes, the launch-added skills, and the `raise` holders: the Skills &
 //   tools resolver (`resolveSkillsCatalogue`), never a second table.
 // - The first layer: OFS, the stage's `prompt.file` (`.factory/stages/<file>`); legacy, the kit parts
@@ -20,7 +21,6 @@
 // Text is untrusted data, shown only: a body is refused on a control character or hidden text
 // (`skillText`), then masked (`ctx.mask`) and cut; every name and path served is masked and cut.
 import {
-  ADD_ON_PACKS,
   type AddOnPack,
   AGENT_LAYER_KINDS,
   AGENTS_LIMITS,
@@ -101,6 +101,13 @@ export type AgentsCtx = PipelineCtx &
     /** The ask door's switch as served (`AskServing.on`); absent or null: ask is not served. */
     askOn?: (() => boolean) | null;
   };
+
+/**
+ * The add-on packs (`ADD_ON_PACKS`) that define workers of their own (an `ofs/blueprint.yaml` with
+ * `ofs/workers/`): only these can add agents when pinned, so only these are named in `unpinnedPacks`.
+ * `new-product` and `visual` add skills only. The test checks this list against the packs on disk.
+ */
+export const WORKER_ADD_ON_PACKS: readonly AddOnPack[] = ['security'];
 
 const DAY_MS = 86_400_000;
 const encoder = new TextEncoder();
@@ -913,6 +920,8 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
       session: ids.has(SESSION_STAGE),
       review: ids.has(REVIEW_STAGE),
       onboard: ids.has(KIT_STAGES.onboard),
+      spec: ids.has(KIT_STAGES.spec),
+      verify: ids.has(KIT_STAGES.verify),
       answer: ids.has(KIT_STAGES.ask) || ref === 'core:answer',
       scan: w.pack !== 'core' && w.stages.some((s) => SCAN_STAGE.test(s.id)),
     };
@@ -1007,7 +1016,7 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
   return {
     mode,
     packs: pins.slice(0, AGENTS_LIMITS.packs).map((p) => ({ name: p.alias, pin: p.lock.commit })),
-    unpinnedPacks: ADD_ON_PACKS.filter((a) => !pinned.has(a)),
+    unpinnedPacks: WORKER_ADD_ON_PACKS.filter((a) => !pinned.has(a)),
     runner,
     agentsTruncated: workers.length > AGENTS_LIMITS.agents,
     agents,

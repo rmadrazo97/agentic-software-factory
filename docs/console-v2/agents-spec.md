@@ -255,9 +255,12 @@ Status rules (A2), each mirroring the launcher's own decision:
 - review: `policy.reviewAgent` and the locked core pack's review kit (`reviewKitState`). A missing kit
   is `off`, because every agent review is refused without it.
 - answer: the ask switch (`askServing.on()`). A service that does not serve `ask` shows `off`.
-- spec, verify and the other workers no rule covers: `unknown`, "Not reported". The service
-  makes no decision for them, so the screen does not guess. The blueprint's root worker (the
-  orchestrator) is the service's engine and is `active`.
+- spec and verify: `active`, mirroring the launcher. The development lane runs spec whenever triage
+  routes a request to `spec` or `program` (`run/worker.ts` `sequence`), and verify in every run once
+  CI has finished on the pull request (`review/poller.ts` `ciPhase` → `startVerify`).
+- The workers no rule covers: `unknown`, "Not reported". The service makes no decision for them, so
+  the screen does not guess. The blueprint's root worker (the orchestrator) is the service's engine
+  and is `active`.
 
 Layers (A2):
 - sre's launch uses its own card in place of the implementer's (`sreKitText`). It does not use the
@@ -266,8 +269,8 @@ Layers (A2):
   skill. On OFS it is `.factory/skills/core-checks/SKILL.md` (`CHECKS_SKILL_DIR`).
 - An app's skills reach the review agent's step as `review` (`appSkillRefsFor`). Session reviews
   have no run, so they get none.
-- `unpinnedPacks` lists every add-on alias that is not pinned (security, new-product, visual), even
-  though only security ships workers today.
+- `unpinnedPacks` lists only the add-on packs that define workers (`WORKER_ADD_ON_PACKS`: security
+  today) and are not pinned. new-product and visual add skills only, so they are never listed.
 - A session review is a run-less verify step, so it launches with the verify kit
   (`ctx.pack.kitText.verify`, executor.ts). Its first layer is the verify kit, not `kit/session.md`
   or `stages/session.md`, which are `sessionKitText`, the text of a person's `factory start`. Legacy:

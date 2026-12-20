@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import {
+  ADD_ON_PACKS,
   type AddOnPack,
   AGENTS_LIMITS,
   type Agent,
@@ -33,7 +34,7 @@ import { createHttpApi } from '../http.js';
 import { createPackSource, isKitOrCardFilePath, isOfsOutputPath } from '../packs/source.js';
 import { DEFAULT_PACK_TREE_LIMITS, readPackTree } from '../packs/tree.js';
 import type { SkillsPackReader } from '../skills-catalogue/index.js';
-import { type AgentsCtx, harnessHostOf, readAgents, stageRun, stepKindOf } from './index.js';
+import { type AgentsCtx, harnessHostOf, readAgents, stageRun, stepKindOf, WORKER_ADD_ON_PACKS } from './index.js';
 import { agentStatus, type StatusAgent, type StatusFacts } from './status.js';
 
 const PACKS = new URL('../../../../../packs/', import.meta.url);
@@ -271,7 +272,7 @@ describe('the agents read', { timeout: 60_000 }, () => {
       { name: 'core', pin: CORE.commit },
       { name: 'security', pin: SECURITY.commit },
     ]);
-    expect(out.unpinnedPacks).toEqual(['new-product', 'visual']);
+    expect(out.unpinnedPacks).toEqual([]);
     expect(out.agents.map((a) => a.id).sort()).toEqual(
       [
         'foreman',
@@ -418,7 +419,7 @@ describe('the agents read', { timeout: 60_000 }, () => {
     state.config = { addOnPacks: {} };
     const out = await read();
     expect(out.agents.map((a) => a.id)).not.toContain('scanner');
-    expect(out.unpinnedPacks).toEqual(['security', 'new-product', 'visual']);
+    expect(out.unpinnedPacks).toEqual(['security']);
     expect(out.packs).toEqual([{ name: 'core', pin: CORE.commit }]);
   });
 
@@ -690,8 +691,15 @@ describe('the agents read', { timeout: 60_000 }, () => {
     expect(status(out, 'curator')).toEqual(['active', 'A schedule lane runs it for shop']);
     expect(status(out, 'scanner')).toEqual(['active', 'A schedule lane runs it for shop']);
     expect(status(out, 'log-triage')).toEqual(['off', 'No schedule lane or alert source runs it for shop']);
-    expect(status(out, 'spec')).toEqual(['unknown', expect.stringContaining('Not reported')]);
-    expect(status(out, 'verify')[0]).toBe('unknown');
+    // spec: `run/worker.ts` `sequence` runs it on a spec or program route; verify: `review/poller.ts` `ciPhase`.
+    expect(status(out, 'spec')).toEqual([
+      'active',
+      'The development lane runs it when triage routes a request to spec or program',
+    ]);
+    expect(status(out, 'verify')).toEqual([
+      'active',
+      'The development lane runs it in every run, once CI has finished',
+    ]);
     // sre per app: docs lists ci-failure.
     expect(status(await read('docs'), 'sre')).toEqual(['active', 'docs lists ci-failure']);
     // The curator and the scanner per app: docs lists no schedule trigger.
@@ -981,6 +989,8 @@ describe('the tables', () => {
       session: false,
       review: false,
       onboard: false,
+      spec: false,
+      verify: false,
       answer: false,
       scan: false,
     };
@@ -997,6 +1007,43 @@ describe('the tables', () => {
       status: 'off',
       reason: 'No review kit in the locked core pack: every agent review is refused',
     });
+  });
+
+  it('agentStatus: the lane’s spec and verify workers are active, named by the lane', () => {
+    const a: StatusAgent = {
+      id: 'x',
+      agentRef: null,
+      intake: false,
+      session: false,
+      review: false,
+      onboard: false,
+      spec: false,
+      verify: false,
+      answer: false,
+      scan: false,
+    };
+    const config = { ...baseConfig(), lane: { ...(baseConfig().lane as object), name: 'dev' } };
+    const f = { config, app: 'shop', deploy: undefined, reviewKit: undefined, askOn: null } as unknown as StatusFacts;
+    expect(agentStatus({ ...a, spec: true }, f)).toEqual({
+      status: 'active',
+      reason: 'The dev lane runs it when triage routes a request to spec or program',
+    });
+    expect(agentStatus({ ...a, verify: true }, f)).toEqual({
+      status: 'active',
+      reason: 'The dev lane runs it in every run, once CI has finished',
+    });
+  });
+
+  it('WORKER_ADD_ON_PACKS: exactly the add-on packs on disk that define workers', () => {
+    const withWorkers = ADD_ON_PACKS.filter((p) => {
+      try {
+        return statSync(new URL(`${p}/ofs/workers/`, PACKS)).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+    expect([...WORKER_ADD_ON_PACKS].sort()).toEqual([...withWorkers].sort());
+    expect(WORKER_ADD_ON_PACKS).toEqual(['security']);
   });
 });
 
