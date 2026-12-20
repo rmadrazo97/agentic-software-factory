@@ -386,6 +386,11 @@ export function meet(a: AsfPolicySpec, b: AsfPolicySpec): AsfPolicySpec {
       learn: both(a.learn, b.learn),
       // Context auto-merge: off wins.
       context: prune({ autoMerge: both(a.context?.autoMerge, b.context?.autoMerge) }),
+      // Operate from the console (PRD §4.7): off wins, per key.
+      access: prune({
+        fromGitHub: both(a.access?.fromGitHub, b.access?.fromGitHub),
+        remoteDecisions: both(a.access?.remoteDecisions, b.access?.remoteDecisions),
+      }),
       // AU-16
       autopilot: both(a.autopilot, b.autopilot),
       autoMergeMaxRisk: autoMergeMaxRisk(a.autoMergeMaxRisk, b.autoMergeMaxRisk),

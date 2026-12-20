@@ -466,6 +466,11 @@ export interface EffectivePolicy {
    * merges every curator context pull request (today's behaviour; X-1).
    */
   context?: { autoMerge: true };
+  /**
+   * Operate from the console (PRD §4.7): the `access` keys the policy sets to true, and only those.
+   * Absent (no key true): the switch is off and everything behaves as today (X-1).
+   */
+  access?: { fromGitHub?: true; remoteDecisions?: true };
 }
 
 export interface EffectiveConfig {

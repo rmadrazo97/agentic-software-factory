@@ -241,6 +241,15 @@ export function fromOfs(tree: OfsTree | AsfView, opts: FromOfsOptions): Effectiv
     // Context auto-merge: set only when the combined local policies say `context.autoMerge: true`
     // (absent stays absent: X-1).
     ...(combined.contextAutoMerge === true ? { context: { autoMerge: true as const } } : {}),
+    // Operate from the console (PRD §4.7): only the keys set to true; with none, absent (X-1).
+    ...(combined.accessFromGitHub === true || combined.accessRemoteDecisions === true
+      ? {
+          access: {
+            ...(combined.accessFromGitHub === true ? { fromGitHub: true as const } : {}),
+            ...(combined.accessRemoteDecisions === true ? { remoteDecisions: true as const } : {}),
+          },
+        }
+      : {}),
     ...(combined.autopilot === true ? { autopilot: autopilotNotes(autopilotOf(v)) } : {}),
     ...(combined.autoMergeMaxRisk !== null ? { autoMergeMaxRisk: combined.autoMergeMaxRisk } : {}),
   };

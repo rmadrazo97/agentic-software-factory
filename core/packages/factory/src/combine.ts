@@ -110,6 +110,10 @@ export interface CombinedPolicy {
   learn: boolean | null;
   /** Context auto-merge: `context.autoMerge`; null when no policy sets it. */
   contextAutoMerge: boolean | null;
+  /** Operate from the console (PRD §4.7): `access.fromGitHub`; null when no policy sets it. */
+  accessFromGitHub: boolean | null;
+  /** `access.remoteDecisions`; null when no policy sets it. */
+  accessRemoteDecisions: boolean | null;
   // ---- AU-16 ----
   /** `autopilot` (local policies only); null: not set. */
   autopilot: boolean | null;
@@ -201,6 +205,8 @@ export function toCombined(spec: AsfPolicySpec): CombinedPolicy {
     // AU-17
     learn: spec.learn ?? null,
     contextAutoMerge: spec.context?.autoMerge ?? null,
+    accessFromGitHub: spec.access?.fromGitHub ?? null,
+    accessRemoteDecisions: spec.access?.remoteDecisions ?? null,
     // AU-16
     autopilot: spec.autopilot ?? null,
     autoMergeMaxRisk: spec.autoMergeMaxRisk ?? null,
