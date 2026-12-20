@@ -87,6 +87,11 @@ export const PACK_KIT_COMPOSITION: Readonly<Record<PackKitStepKind, readonly Pac
   ask: ['ask', 'card:answer', 'skill:answer'],
 };
 export const PACK_SESSION_COMPOSITION: readonly PackKitSource[] = ['session'];
+/**
+ * AU-4: the review agent's kit (`autonomy.review.kitText`): these kit parts, then the optional
+ * `core:review` skill (`autonomyOf`). One table for the loader and the Agents read.
+ */
+export const PACK_REVIEW_COMPOSITION = ['run'] as const satisfies readonly PackKitPart[];
 
 /** Kit, skill and role-card text goes into every run's system prompt: kept small. */
 export const PACK_TEXT_MAX_BYTES = 16 * 1024;

@@ -92,7 +92,10 @@ const RAISE_DESCRIPTION =
  * incomplete one (a pack or fragment not read) is kept only `INCOMPLETE_TTL_MS`, so a refused pin is
  * asked again soon, but not on every call.
  */
-const answerCache = new WeakMap<object, Map<string, { answer: SkillsCatalogueOutput; until: number | null }>>();
+const answerCache = new WeakMap<
+  object,
+  Map<string, { answer: SkillsCatalogueOutput; holders: readonly Holder[]; until: number | null }>
+>();
 const ANSWER_CACHE_ENTRIES = 4;
 const INCOMPLETE_TTL_MS = 30_000;
 /**
@@ -147,7 +150,7 @@ function withSiblings(stage: string): string[] {
  * The stages an attached `visual:<name>` joins: AU-19's triage and spec (`STEP_VISUAL_SKILLS`), and
  * AU-20's `explain` at triage, spec and a run's verify (`EXPLAIN_STEP_KINDS`, `explainKitFor`).
  */
-function visualStagesOf(name: string): string[] {
+export function visualStagesOf(name: string): string[] {
   const out = Object.entries(STEP_VISUAL_SKILLS).flatMap(([stage, names]) =>
     (names as readonly string[]).includes(name) ? [stage] : [],
   );
@@ -156,7 +159,7 @@ function visualStagesOf(name: string): string[] {
 }
 
 /** The pinned packs of `config`, in lock order: core (`config.pack`), then each add-on (`addOnPacks`). */
-function pinsOf(
+export function pinsOf(
   config: EffectiveConfig,
 ): { alias: (typeof PACK_ORDER)[number]; lock: LockedPack<'core' | AddOnPack> }[] {
   const out: { alias: (typeof PACK_ORDER)[number]; lock: LockedPack<'core' | AddOnPack> }[] = [];
@@ -289,8 +292,12 @@ async function loadedPack(
   return { failed: 'unavailable' };
 }
 
-/** A run tool's holder: who may be given it, its tools, the step kind it runs, and where it is declared. */
-interface Holder {
+/**
+ * A run tool's holder: who may be given it, its tools, the step kind it runs, and where it is declared.
+ * `name`: the OFS worker id, or the legacy pack agent ref (`core:implementer`). Exported for the Agents
+ * read, which shows each holder's `raise` as the launch decides it.
+ */
+export interface Holder {
   name: string;
   tools: readonly string[] | null | undefined;
   stepKind: string;
@@ -741,6 +748,18 @@ export async function readSkillsCatalogue(
   ctx: SkillsCatalogueCtx,
   input: SkillsCatalogueInput,
 ): Promise<SkillsCatalogueOutput> {
+  return (await resolveSkillsCatalogue(ctx, input)).answer;
+}
+
+/**
+ * The resolver behind `readSkillsCatalogue`, shared with the Agents read: the answer (mode, pins, every
+ * skill with the stages, workers and apps that use it) and the `raise` holders as the launcher decides
+ * them. Same errors, same cache.
+ */
+export async function resolveSkillsCatalogue(
+  ctx: SkillsCatalogueCtx,
+  input: SkillsCatalogueInput,
+): Promise<{ answer: SkillsCatalogueOutput; holders: readonly Holder[] }> {
   const config = ctx.factory.current();
   if (!config || !Object.hasOwn(config.apps, input.app)) throw new ApiError('not-found', 'no such app');
   const commit = config.commit;
@@ -761,7 +780,7 @@ export async function readSkillsCatalogue(
     answerCache.set(ctx.forge, cache);
   }
   const hit = cache.get(key);
-  if (hit && (hit.until === null || hit.until > Date.now())) return hit.answer;
+  if (hit && (hit.until === null || hit.until > Date.now())) return { answer: hit.answer, holders: hit.holders };
   const rq = requestOf(ctx, commit);
   let listing: Map<string, number>;
   try {
@@ -823,11 +842,11 @@ export async function readSkillsCatalogue(
   // A complete answer is kept; an incomplete one only briefly (a pack or fragment not read is asked
   // again after `INCOMPLETE_TTL_MS`).
   cache.delete(key);
-  cache.set(key, { answer, until: rq.complete ? null : Date.now() + INCOMPLETE_TTL_MS });
+  cache.set(key, { answer, holders: packed.holders, until: rq.complete ? null : Date.now() + INCOMPLETE_TTL_MS });
   while (cache.size > ANSWER_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
     cache.delete(oldest);
   }
-  return answer;
+  return { answer, holders: packed.holders };
 }

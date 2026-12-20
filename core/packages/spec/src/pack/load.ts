@@ -47,6 +47,7 @@ import {
   PACK_OPTIONAL_KIT_FILES,
   PACK_OPTIONAL_SKILLS,
   PACK_OPTIONAL_STDIN_KINDS,
+  PACK_REVIEW_COMPOSITION,
   PACK_SCRIPT_MAX_BYTES,
   PACK_SCRIPTS_MAX,
   PACK_SESSION_COMPOSITION,
@@ -561,7 +562,11 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     ...(policies.size > 0 ? { policies: Object.freeze(Object.fromEntries(policies)) } : {}),
     // autonomy AU-4, AU-6: set only when the pack ships the review skill or the checks rule, so an
     // older pack is the same value as before.
-    ...autonomyOf(kit.run, optional.get('review') ?? undefined, checksRule),
+    ...autonomyOf(
+      PACK_REVIEW_COMPOSITION.map((p) => kit[p]).join('\n\n'),
+      optional.get('review') ?? undefined,
+      checksRule,
+    ),
   };
   return { ok: true, pack: Object.freeze(pack), policies };
 }

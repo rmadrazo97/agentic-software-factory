@@ -13,6 +13,7 @@
 // given only when the masked text parses to the same stages. Nothing is stored; the log gets the app
 // and the part that failed, never a word of a file.
 import {
+  type AddOnPack,
   ApiError,
   type AppStepStats,
   type LockedPack,
@@ -37,7 +38,7 @@ export type PipelineCtx = Pick<ServiceContext, 'forge' | 'factory' | 'store' | '
    * The pack source's OFS read (`LockedPackSource.ofsPackFiles`): a pinned pack's `ofs/**` and
    * `x-asf/**` at its locked commit, checked as at apply. Absent: a legacy tree's blueprint cannot be read.
    */
-  packFiles?: (l: LockedPack, allow?: readonly string[]) => Promise<Map<string, Uint8Array>>;
+  packFiles?: (l: LockedPack<'core' | AddOnPack>, allow?: readonly string[]) => Promise<Map<string, Uint8Array>>;
 };
 
 const DAY_MS = 86_400_000;
@@ -54,6 +55,11 @@ export interface Read {
   parsed: ParsedBlueprint;
   /** `worker.md` text by worker id. */
   workerText: (id: string) => string | null;
+  /**
+   * The Agents read: a file of the tree beside the blueprint, by its path relative to `.factory/` (OFS)
+   * or to the pack's `ofs/` (legacy), as a stage's `prompt.file` names it; null when absent or not UTF-8.
+   */
+  fileText: (rel: string) => string | null;
 }
 
 const unavailable = () => new ApiError('unavailable', 'the blueprint could not be read');
@@ -83,7 +89,7 @@ function remember<V>(cache: Map<string, V>, key: string, v: V): void {
 /** A legacy tree's pack reads, by lock entry (per pack read function, a few commits). */
 const packCache = new WeakMap<object, Map<string, Map<string, Uint8Array>>>();
 
-async function packFilesCached(ctx: PipelineCtx, l: LockedPack, allow: readonly string[]) {
+async function packFilesCached(ctx: PipelineCtx, l: LockedPack<'core' | AddOnPack>, allow: readonly string[]) {
   const read = ctx.packFiles as NonNullable<PipelineCtx['packFiles']>;
   let cache = packCache.get(read);
   if (!cache) {
@@ -149,19 +155,39 @@ async function controlRead(ctx: PipelineCtx, commit: string): Promise<Read | 'le
     at: ['blueprint'],
     parsed,
     workerText: (id) => (VALID_WORKER.test(id) ? utf8(files.get(`workers/${id}/worker.md`)) : null),
+    fileText: (rel) => (relPath(rel) ? utf8(files.get(rel)) : null),
   };
   remember(cache, key, read);
   return read;
 }
+
+/** A path inside the tree read: relative, no `..`, no empty or dot segment. */
+const relPath = (rel: string): boolean =>
+  rel.length > 0 && rel.length <= 1024 && rel.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
 
 /** A legacy tree: the pinned core pack's fragment at its locked commit; `unavailable` when it cannot be read. */
 async function packRead(ctx: PipelineCtx, app: string): Promise<Read> {
   const config = ctx.factory.current();
   const lock = config?.pack ?? null;
   if (!config || !lock || !ctx.packFiles) throw unavailable();
+  return packReadOf(ctx, app, lock as LockedPack<'core' | AddOnPack>, packsAllowOf(config));
+}
+
+/**
+ * A pinned pack's fragment (`ofs/blueprint.yaml`) and `ofs/` files at its locked commit, through the
+ * pack source's OFS read; `unavailable` when it cannot be read or does not parse. The Agents read
+ * reads an add-on pack's fragment this way too.
+ */
+export async function packReadOf(
+  ctx: PipelineCtx,
+  app: string,
+  lock: LockedPack<'core' | AddOnPack>,
+  allow: readonly string[],
+): Promise<Read> {
+  if (!ctx.packFiles) throw unavailable();
   let files: Map<string, Uint8Array>;
   try {
-    files = await packFilesCached(ctx, lock, packsAllowOf(config));
+    files = await packFilesCached(ctx, lock, allow);
   } catch (e) {
     ctx.log.warn('pipeline.unreadable', { app, part: 'pack', error: e instanceof Error ? e.name : 'unknown' });
     throw unavailable();
@@ -182,7 +208,19 @@ async function packRead(ctx: PipelineCtx, app: string): Promise<Read> {
     at: [],
     parsed,
     workerText: (id) => (VALID_WORKER.test(id) ? utf8(files.get(`ofs/workers/${id}/worker.md`)) : null),
+    fileText: (rel) => (relPath(rel) ? utf8(files.get(`ofs/${rel}`)) : null),
   };
+}
+
+/**
+ * The blueprint as the pipeline read takes it (the Agents read's source too): the applied commit's
+ * OFS tree, else the pinned core pack's fragment. `mode` says which.
+ */
+export async function readBlueprint(ctx: PipelineCtx, app: string): Promise<{ mode: 'ofs' | 'legacy'; read: Read }> {
+  const config = ctx.factory.current();
+  if (!config) throw unavailable();
+  const control = await controlRead(ctx, config.commit);
+  return control === 'legacy' ? { mode: 'legacy', read: await packRead(ctx, app) } : { mode: 'ofs', read: control };
 }
 
 /**

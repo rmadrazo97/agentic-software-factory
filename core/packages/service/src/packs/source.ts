@@ -234,6 +234,20 @@ export class LockedPackSource implements PackSource {
   }
 
   /**
+   * The Agents screen (`agents/`): the pack's kit parts and agent cards (`kit/*.md`, `agents/*.md`,
+   * pack-relative) at the locked commit, with the same checks as `ofsPackFiles` (allow, the commit
+   * itself, the tree hash of the whole tree against the lock). Shown only: nothing is loaded or cached.
+   */
+  async packTextFiles(l: LockedPack<'core' | AddOnPack>, allow?: readonly string[]): Promise<Map<string, Uint8Array>> {
+    const prefixes = allow ?? this.o.packsAllow?.() ?? [OFFICIAL_PACK_PREFIX];
+    if (!packAllowed(l.git, prefixes)) throw new PackRefused('not-allowed');
+    if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
+    if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
+    const tree = await this.fetchTree(l as unknown as LockedPack, isKitOrCardFilePath);
+    return new Map([...tree.files].map(([p, b]) => [p, new Uint8Array(b)]));
+  }
+
+  /**
    * plan-ofs WP6b (§8.6): an OFS apply's packs, built from the vendored files by `packFromVendored`
    * after the upstream re-verification passed, become what `load` and the add-on loaders return for
    * the same lock entry (git, commit, content hash). Nothing is fetched or written to disk.
@@ -351,6 +365,14 @@ export class LockedPackSource implements PackSource {
     }
     return pack;
   }
+}
+
+/**
+ * The Agents read's pack files (legacy tree): the kit parts `kit/<part>.md` and the agent cards
+ * `agents/<name>.md`, what `loadPack` and `loadAddOnPack` compose a step's kit text from.
+ */
+export function isKitOrCardFilePath(path: string): boolean {
+  return /^(?:kit|agents)\/[^/]+\.md$/.test(path);
 }
 
 /** A pack's skill file, `skills/<name>/SKILL.md` (the Skills & tools read's only pack files). */
