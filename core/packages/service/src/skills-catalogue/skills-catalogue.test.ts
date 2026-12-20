@@ -29,7 +29,13 @@ import { ACTION_OWNERS, type ServiceLogger } from '../context.js';
 import { createHttpApi } from '../http.js';
 import { createPackSource } from '../packs/source.js';
 import { DEFAULT_PACK_TREE_LIMITS, readPackTree } from '../packs/tree.js';
-import { readSkillsCatalogue, type SkillsCatalogueCtx, type SkillsPackReader } from './index.js';
+import {
+  DESCRIPTION_MAX_BYTES,
+  readSkillsCatalogue,
+  type SkillsCatalogueCtx,
+  type SkillsPackReader,
+  servedUrl,
+} from './index.js';
 
 const PACKS = new URL('../../../../../packs/', import.meta.url);
 const CONTROL: Repo = { owner: 'o', name: 'control' };
@@ -66,6 +72,23 @@ function packOnDisk(alias: string): Map<string, Buffer> {
       // Not shipped by this pack.
     }
   }
+  return out;
+}
+
+/** A pack's `ofs/` tree as `factory install` vendors it: its fragment to `x-asf/packs/<pack>/`, the rest under `.factory/`. */
+function vendored(alias: string): Record<string, Buffer> {
+  const root = new URL(`${alias}/ofs/`, PACKS);
+  const out: Record<string, Buffer> = {};
+  const walk = (rel: string) => {
+    for (const name of readdirSync(new URL(rel, root))) {
+      const p = `${rel}${name}`;
+      if (statSync(new URL(p, root)).isDirectory()) walk(`${p}/`);
+      else if (p === 'blueprint.yaml')
+        out[`.factory/x-asf/packs/${alias}/blueprint.yaml`] = readFileSync(new URL(p, root));
+      else if (p !== 'pack.ofs.yaml') out[`.factory/${p}`] = readFileSync(new URL(p, root));
+    }
+  };
+  walk('');
   return out;
 }
 
@@ -333,6 +356,134 @@ describe('the skills read', () => {
       path: '.factory/workers/implement/worker.md',
       allowed: true,
     });
+  });
+
+  it('a legacy tree with new-product loaded and visual:explain attached: their stages', async () => {
+    await control({ '.factory/factory.yaml': LEGACY_YAML });
+    state.missing = new Set();
+    ctx.packs = {
+      ...reader,
+      loadNewProduct: async (l) => ({
+        pack: loadAddOnPack('new-product', { files: packOnDisk('new-product'), lock: l }),
+      }),
+    };
+    // No app lists new-product: its spec link alone makes it loaded.
+    state.config = {
+      apps: { web: { skills: [{ ref: 'visual:explain', source: 'pack', alias: 'visual', name: 'explain' }] } },
+    };
+    const out = await read();
+    expect(byPath(out, 'packs/new-product/skills/new-product/SKILL.md')).toMatchObject({
+      loaded: true,
+      problem: null,
+      usedBy: { stages: ['spec'], workers: [], apps: [] },
+    });
+    expect(byPath(out, 'packs/visual/skills/explain/SKILL.md')).toMatchObject({
+      loaded: true,
+      usedBy: { stages: ['triage', 'spec', 'verify'], workers: [], apps: ['web'] },
+    });
+    expect(byPath(out, 'packs/visual/skills/flow/SKILL.md')?.loaded).toBe(false);
+  });
+
+  it('an OFS tree of the real core, security, visual and new-product packs: every link the launcher makes', async () => {
+    state.ofs = true;
+    await control({
+      '.factory/factory.yaml': 'schemaVersion: "0.1"\nname: f\n',
+      ...vendored('core'),
+      ...vendored('security'),
+      ...vendored('visual'),
+      ...vendored('new-product'),
+      // A worker that lists raise but no launch gives it (not the implementer, answer or an add-on agent).
+      '.factory/workers/rogue/worker.md':
+        '---\ndescription: x\nx-asf:\n  pack: core\n  agentRef: core:rogue\n  tools: [raise]\n---\n# Rogue\n',
+    });
+    state.config = {
+      apps: {
+        web: {
+          skills: [
+            { ref: 'visual:flow', source: 'pack', alias: 'visual', name: 'flow' },
+            { ref: 'visual:explain', source: 'pack', alias: 'visual', name: 'explain' },
+            { ref: 'security:script-audit', source: 'pack', alias: 'security', name: 'script-audit' },
+          ],
+        },
+      },
+    };
+    const out = await read();
+    expect(out.mode).toBe('ofs');
+    expect(state.warnings).toEqual([]);
+    const at = (p: string) => byPath(out, `.factory/${p}`);
+    // new-product: pinned, so every spec step carries it; no app lists it.
+    expect(at('skills/new-product-new-product/SKILL.md')).toMatchObject({
+      ref: 'new-product:new-product',
+      pack: 'new-product',
+      loaded: true,
+      usedBy: { stages: ['spec'], workers: [], apps: [] },
+    });
+    // visual: flow at triage and spec, explain also at verify; an unattached one is not loaded.
+    expect(at('skills/visual-flow/SKILL.md')?.usedBy).toEqual({
+      stages: ['triage', 'spec'],
+      workers: [],
+      apps: ['web'],
+    });
+    expect(at('skills/visual-explain/SKILL.md')?.usedBy.stages).toEqual(['triage', 'spec', 'verify']);
+    expect(at('skills/visual-mock/SKILL.md')?.loaded).toBe(false);
+    // security: each scan stage composes its worker's skill; an app-attached one by `<alias>-<name>`.
+    expect(at('skills/security-scan/SKILL.md')).toMatchObject({ ref: 'security:scan', loaded: true });
+    expect(at('skills/security-scan/SKILL.md')?.usedBy.stages).toEqual(['scan-scanner']);
+    expect(at('skills/security-log-triage/SKILL.md')?.usedBy.stages).toEqual(['scan-log-triage']);
+    expect(at('skills/security-script-triage/SKILL.md')?.usedBy.stages).toEqual(['scan-script-triage']);
+    expect(at('skills/security-script-audit/SKILL.md')?.usedBy.apps).toEqual(['web']);
+    // core: worker kits, checks at build and fix, raise at build and fix (the lane's tools), not ask.
+    expect(at('workers/verify/skills/core-kit-verify/SKILL.md')).toMatchObject({
+      kind: 'kit',
+      ref: 'core:kit-verify',
+      usedBy: { stages: ['verify'], workers: ['verify'], apps: [] },
+    });
+    expect(at('skills/core-checks/SKILL.md')?.usedBy.stages).toEqual(expect.arrayContaining(['build', 'fix']));
+    const raiseSkill = at('skills/core-raise/SKILL.md');
+    expect(raiseSkill?.usedBy.stages).toEqual(expect.arrayContaining(['build', 'fix']));
+    expect(raiseSkill?.usedBy.stages).not.toContain('ask');
+    // The raise tool: the implementer and the security agents; never the rogue worker or the answer card.
+    const raise = out.tools.find((t) => t.name === 'raise');
+    expect(raise?.allowed).toBe(true);
+    expect(raise?.workers).toEqual(expect.arrayContaining(['implement', 'scanner', 'log-triage', 'script-triage']));
+    expect(raise?.workers).not.toContain('rogue');
+    expect(raise?.workers).not.toContain('answer');
+  });
+
+  it('OFS raise: only the rogue worker lists it, so it is not allowed; the answer card puts it at ask', async () => {
+    state.ofs = true;
+    const answer = (tools: string) =>
+      `---\ndescription: x\nx-asf:\n  pack: core\n  agentRef: core:answer\n  tools: ${tools}\n---\n# Answer\n`;
+    const files = {
+      '.factory/factory.yaml': 'schemaVersion: "0.1"\nname: f\n',
+      ...vendored('core'),
+      '.factory/workers/rogue/worker.md':
+        '---\ndescription: x\nx-asf:\n  pack: core\n  agentRef: core:rogue\n  tools: [raise]\n---\n# Rogue\n',
+    };
+    await control({ ...files });
+    state.config = { lane: { agentTools: [] }, addOnPacks: {} };
+    const out = await read();
+    expect(out.tools.find((t) => t.name === 'raise')).toMatchObject({ allowed: false, workers: [] });
+    expect(byPath(out, '.factory/skills/core-raise/SKILL.md')?.usedBy.stages).toEqual([]);
+
+    await control({ ...files, '.factory/workers/answer/worker.md': answer('[raise]') });
+    const asked = await read();
+    expect(asked.tools.find((t) => t.name === 'raise')).toMatchObject({ allowed: true, workers: ['answer'] });
+    expect(byPath(asked, '.factory/skills/core-raise/SKILL.md')?.usedBy.stages).toEqual(['ask']);
+  });
+
+  it('a description over the cap is not shown (never masked); a URL over the schema cap is null', async () => {
+    await control({
+      '.factory/factory.yaml': LEGACY_YAML,
+      '.factory/skills/wordy/SKILL.md': skillMd('wordy', 'Body.', 'z'.repeat(DESCRIPTION_MAX_BYTES + 1)),
+    });
+    state.config = { addOnPacks: {}, pack: null };
+    const out = await read();
+    expect(byPath(out, '.factory/skills/wordy/SKILL.md')).toMatchObject({ description: '', body: 'Body.\n' });
+    const long = `https://github.com/o/control/blob/${'a'.repeat(40)}/.factory/skills/${'n'.repeat(4096)}/SKILL.md`;
+    expect(servedUrl(long, mask)).toBeNull();
+    expect(servedUrl('https://github.com/o/c/blob/x/a.md', mask)).toBe('https://github.com/o/c/blob/x/a.md');
+    expect(servedUrl(`https://github.com/o/c/blob/x/${SECRET}.md`, mask)).toBeNull();
   });
 
   it('the caps: at most 500 skills, then bodies past 4 MiB in all are empty and truncated', async () => {

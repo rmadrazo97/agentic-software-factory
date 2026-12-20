@@ -70,9 +70,13 @@ export function skillText(bytes: Uint8Array): SkillText {
   return { ok: true, description, body };
 }
 
-/** The `x-asf` block of a `worker.md`'s frontmatter: its `pack` and `tools`, when given. */
-export function workerFrontmatter(bytes: Uint8Array | null): { pack: string | null; tools: string[] | null } {
-  const none = { pack: null, tools: null };
+/** The `x-asf` block of a `worker.md`'s frontmatter: its `pack`, `agentRef` and `tools`, when given. */
+export function workerFrontmatter(bytes: Uint8Array | null): {
+  pack: string | null;
+  agentRef: string | null;
+  tools: string[] | null;
+} {
+  const none = { pack: null, agentRef: null, tools: null };
   if (!bytes) return none;
   let text: string;
   try {
@@ -93,7 +97,11 @@ export function workerFrontmatter(bytes: Uint8Array | null): { pack: string | nu
     if (typeof x !== 'object' || x === null || Array.isArray(x)) return none;
     const r = x as Record<string, unknown>;
     const tools = Array.isArray(r.tools) && r.tools.every((t) => typeof t === 'string') ? (r.tools as string[]) : null;
-    return { pack: typeof r.pack === 'string' ? r.pack : null, tools };
+    return {
+      pack: typeof r.pack === 'string' ? r.pack : null,
+      agentRef: typeof r.agentRef === 'string' ? r.agentRef : null,
+      tools,
+    };
   } catch {
     return none;
   }

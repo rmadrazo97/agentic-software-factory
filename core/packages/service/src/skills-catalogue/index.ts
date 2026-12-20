@@ -28,6 +28,7 @@ import {
   type CatalogueTool,
   type CorePack,
   type EffectiveConfig,
+  EXPLAIN_STEP_KINDS,
   GET_STEP_INPUT_TOOL,
   type LockedPack,
   type Mask,
@@ -38,7 +39,7 @@ import {
   type SkillsCatalogueInput,
   type SkillsCatalogueOutput,
 } from '@asf/api';
-import { CHECKS_SKILL_DIR, CORE_SKILL_DIRS, KIT_STAGES, SIBLING_STAGES } from '@asf/factory';
+import { CHECKS_SKILL_DIR, CORE_SKILL_DIRS, KIT_STAGES, NEW_PRODUCT_SKILL_DIR, SIBLING_STAGES } from '@asf/factory';
 import { raiseToolAllowed } from '@asf/raise';
 import { type Forge, git } from '@asf/seams';
 import { ADD_ON_AGENT_SKILLS, PACK_KIT_COMPOSITION } from '@asf/spec';
@@ -86,9 +87,19 @@ const STEP_INPUT_DESCRIPTION =
 const RAISE_DESCRIPTION =
   'Raise one finding to a person, privately, with evidence. Given to a build, fix, ask or scan step only when the agent’s tools and ceilings.tools both hold it.';
 
-/** Built answers, per forge, by applied commit, mode and pins (masking is the same for all). */
-const answerCache = new WeakMap<object, Map<string, SkillsCatalogueOutput>>();
+/**
+ * Built answers, per forge, by applied commit, mode and pins (masking is the same for all). An
+ * incomplete one (a pack or fragment not read) is kept only `INCOMPLETE_TTL_MS`, so a refused pin is
+ * asked again soon, but not on every call.
+ */
+const answerCache = new WeakMap<object, Map<string, { answer: SkillsCatalogueOutput; until: number | null }>>();
 const ANSWER_CACHE_ENTRIES = 4;
+const INCOMPLETE_TTL_MS = 30_000;
+/**
+ * A description longer than this is not shown (''): the loaders hold 1024 (`SKILL_DESCRIPTION_MAX`),
+ * and masking is slow on a long unbroken token, so an outsized one is never masked.
+ */
+export const DESCRIPTION_MAX_BYTES = 1024;
 
 const unavailable = () => new ApiError('unavailable', 'the skills could not be read');
 
@@ -130,6 +141,18 @@ const found = (o: Omit<Found, 'stages' | 'workers' | 'apps' | 'loadable' | 'prob
 /** A stage and the stages that compose the same kit (`SIBLING_STAGES`: event runs, a conflict fix). */
 function withSiblings(stage: string): string[] {
   return [stage, ...Object.entries(SIBLING_STAGES).flatMap(([s, of]) => (of === stage ? [s] : []))];
+}
+
+/**
+ * The stages an attached `visual:<name>` joins: AU-19's triage and spec (`STEP_VISUAL_SKILLS`), and
+ * AU-20's `explain` at triage, spec and a run's verify (`EXPLAIN_STEP_KINDS`, `explainKitFor`).
+ */
+function visualStagesOf(name: string): string[] {
+  const out = Object.entries(STEP_VISUAL_SKILLS).flatMap(([stage, names]) =>
+    (names as readonly string[]).includes(name) ? [stage] : [],
+  );
+  if (name === 'explain') for (const k of EXPLAIN_STEP_KINDS) if (!out.includes(k)) out.push(k);
+  return out;
 }
 
 /** The pinned packs of `config`, in lock order: core (`config.pack`), then each add-on (`addOnPacks`). */
@@ -486,10 +509,8 @@ async function legacySkills(
         });
     }
     if (alias === VISUAL_ALIAS && carried) {
-      // AU-19: an attached `visual:<name>` joins the triage and spec steps (`STEP_VISUAL_SKILLS`).
       for (const app of Object.keys(config.apps))
-        for (const n of visualSkillsFor(config, app))
-          for (const [stage, names] of Object.entries(STEP_VISUAL_SKILLS)) if (names.includes(n)) link(n, [stage]);
+        for (const n of visualSkillsFor(config, app)) link(n, visualStagesOf(n));
     }
     // v1.x NPR: while pinned, the new-product skill joins every spec step (`withNewProductSkill`).
     if (alias === NEW_PRODUCT_ALIAS && carried) link(NEW_PRODUCT_SKILL, ['spec']);
@@ -528,7 +549,10 @@ async function ofsSkills(
   const workerFiles = [...listing.keys()].filter((p) => /^\.factory\/workers\/[^/]+\/worker\.md$/.test(p));
   const fragmentFiles = [...listing.keys()].filter((p) => /^\.factory\/x-asf\/packs\/[^/]+\/blueprint\.yaml$/.test(p));
   const small = await readSmall(rq, commit, listing, [...workerFiles, ...fragmentFiles]);
-  const workers = new Map<string, { pack: string | null; tools: string[] | null; path: string }>();
+  const workers = new Map<
+    string,
+    { pack: string | null; agentRef: string | null; tools: string[] | null; path: string }
+  >();
   for (const p of workerFiles) {
     const w = p.split('/')[2] as string;
     // A worker folder name as `readWorkers` and the pipeline read take it; any other is left out.
@@ -600,6 +624,19 @@ async function ofsSkills(
   // that carries the tool (`withRaiseSkill`, `launchRaise`).
   linkDir(CHECKS_SKILL_DIR, [...withSiblings('build'), ...withSiblings('fix')]);
   if (launchRaise('build', config)) linkDir(CORE_SKILL_DIRS.raise, [...withSiblings('build'), ...withSiblings('fix')]);
+  // The core run agents by `x-asf.agentRef`, as `packFromVendored` finds them (`CorePack.agents`).
+  const agent = (ref: string) => [...workers].find(([, x]) => x.agentRef === ref);
+  const answer = agent('core:answer');
+  const ceilingsTools = config.policy.ceilings.tools;
+  // V5-10: an ask step carries `raise` (and its skill) by the answer card's tools.
+  if (answer && raiseToolAllowed({ stepKind: 'ask', agentTools: answer[1].tools, ceilingsTools }))
+    linkDir(CORE_SKILL_DIRS.raise, ['ask']);
+  // v1.x NPR: while pinned, the new-product skill joins every spec step (`withNewProductSkill`), its
+  // vendored folder `NEW_PRODUCT_SKILL_DIR`; no fragment composes it.
+  if (config.addOnPacks?.[NEW_PRODUCT_ALIAS]) {
+    const f = byPath.get(`.factory/${NEW_PRODUCT_SKILL_DIR}SKILL.md`);
+    if (f && stageWorker.has('spec')) f.stages.add('spec');
+  }
   // App refs: a pack ref `<alias>:<name>` is the vendored folder `<alias>-<name>` (§5.4), core's by `CORE_SKILL_DIRS`.
   for (const [ref, apps] of byRef) {
     const i = ref.indexOf(':');
@@ -613,24 +650,43 @@ async function ofsSkills(
     const f = byPath.get(`.factory/skills/${dir}/SKILL.md`);
     if (!f) continue;
     for (const a of apps) f.apps.add(a);
-    if (alias === VISUAL_ALIAS)
-      for (const [stage, names] of Object.entries(STEP_VISUAL_SKILLS))
-        if ((names as readonly string[]).includes(name)) f.stages.add(stage);
+    // As `visualSkillsFor`: only while the visual pack is pinned, for a pack ref of it.
+    if (alias === VISUAL_ALIAS && config.addOnPacks?.visual) {
+      const attached = [...apps].some((a) => visualSkillsFor(config, a).includes(name as never));
+      if (attached) for (const st of visualStagesOf(name)) f.stages.add(st);
+    }
   }
-  // Each worker's `x-asf.tools` (`readWorkers`); a raise holder runs a raise step kind (build, fix,
-  // ask or scan), so `raiseToolAllowed` decides on its tools and `ceilings.tools` alone.
-  const holders: Holder[] = [...workers].map(([w, x]) => ({
-    name: w,
-    tools: x.tools,
-    stepKind: 'build',
-    path: x.path,
-  }));
+  // The `raise` holders as the launcher decides (`run/executor.ts`): build and fix by the lane's
+  // tools (`launchRaise`, the implementer's), ask by the answer card's, a scan by its add-on agent's.
+  // Any other worker is never given the tool, whatever its `x-asf.tools` says.
+  const holders: Holder[] = [];
+  const implementer = agent('core:implementer');
+  if (implementer)
+    holders.push({
+      name: implementer[0],
+      tools: config.lane.agentTools ?? null,
+      stepKind: 'build',
+      path: implementer[1].path,
+    });
+  if (answer) holders.push({ name: answer[0], tools: answer[1].tools, stepKind: 'ask', path: answer[1].path });
+  for (const [w, x] of workers)
+    if (x.pack !== null && x.pack !== 'core' && x.agentRef === `${x.pack}:${w}`)
+      holders.push({ name: w, tools: x.tools, stepKind: 'scan', path: x.path });
   const order = (f: Found) => [PACK_ORDER.indexOf(f.pack as never), f.kind === 'kit' ? 1 : 0, f.path] as const;
   const skills = [...byPath.values()].sort((a, b) => {
     const [x, y] = [order(a), order(b)];
     return x[0] - y[0] || x[1] - y[1] || (x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0);
   });
   return { skills, holders };
+}
+
+/**
+ * A skill's URL as served: null when it is over the schema's cap (`url` is at most
+ * `SKILLS_CATALOGUE_LIMITS.text`), or when the mask would change it (a URL holds the path).
+ */
+export function servedUrl(url: string | null, mask: Mask): string | null {
+  if (url === null || url.length > SKILLS_CATALOGUE_LIMITS.text) return null;
+  return mask(url) === url ? url : null;
 }
 
 /** One found skill, read and shown: masked, within its own cap and the total that is `left`. */
@@ -642,8 +698,7 @@ function shown(f: Found, bytes: Uint8Array | null, mask: Mask, left: { bytes: nu
     pack: f.pack,
     kind: f.kind,
     path: named(f.path, mask, SKILLS_CATALOGUE_LIMITS.text),
-    // A URL holds the path: one the mask would change is not served.
-    url: f.url !== null && mask(f.url) === f.url ? f.url : null,
+    url: servedUrl(f.url, mask),
     bytes: f.size,
     // Loaded: something the factory resolves uses it (a stage's kit, a worker's kit, an app's list).
     loaded: f.loadable && f.problem === null && f.stages.size + f.workers.size + f.apps.size > 0,
@@ -662,7 +717,8 @@ function shown(f: Found, bytes: Uint8Array | null, mask: Mask, left: { bytes: nu
   if (bytes === null) return out({ description: '', body: '', truncated: false, problem: 'unreadable' });
   const t = skillText(bytes);
   if (!t.ok) return out({ description: '', body: '', truncated: false, problem: t.problem });
-  const description = maskText(t.description, mask);
+  const description =
+    new TextEncoder().encode(t.description).length > DESCRIPTION_MAX_BYTES ? '' : maskText(t.description, mask);
   // Past the total, this body and every later one are '' (the api: "the rest are ''"), unmasked.
   if (left.full) return out({ description, body: '', truncated: true, problem: null });
   const body = cutBytes(mask(t.body), SKILLS_CATALOGUE_LIMITS.bodyBytes);
@@ -704,7 +760,7 @@ export async function readSkillsCatalogue(
     answerCache.set(ctx.forge, cache);
   }
   const hit = cache.get(key);
-  if (hit) return hit;
+  if (hit && (hit.until === null || hit.until > Date.now())) return hit.answer;
   const rq = requestOf(ctx, commit);
   let listing: Map<string, number>;
   try {
@@ -748,9 +804,13 @@ export async function readSkillsCatalogue(
     throw unavailable();
   }
   const left = { bytes: SKILLS_CATALOGUE_LIMITS.totalBytes, full: false };
-  const skills = listed.map((f) =>
-    shown(f, f.bytes ?? (f.controlPath ? (read.get(f.controlPath) ?? null) : null), ctx.mask, left),
-  );
+  // In order (`left` is spent in it), yielding between skills: masking a long body is slow, and the
+  // read must not hold the service's event loop for all of them at once.
+  const skills: CatalogueSkill[] = [];
+  for (const f of listed) {
+    skills.push(shown(f, f.bytes ?? (f.controlPath ? (read.get(f.controlPath) ?? null) : null), ctx.mask, left));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
   const answer: SkillsCatalogueOutput = {
     mode,
     pin: pins.slice(0, SKILLS_CATALOGUE_LIMITS.pins).map((p) => ({ pack: p.alias, ref: p.lock.commit })),
@@ -759,15 +819,14 @@ export async function readSkillsCatalogue(
     skillsTruncated: all.length > listed.length,
     tools: toolsOf(packed.holders, config, ctx.mask),
   };
-  // Only a complete answer is kept: a pack or fragment that could not be read is asked again next time.
-  if (rq.complete) {
-    cache.delete(key);
-    cache.set(key, answer);
-    while (cache.size > ANSWER_CACHE_ENTRIES) {
-      const oldest = cache.keys().next().value;
-      if (oldest === undefined) break;
-      cache.delete(oldest);
-    }
+  // A complete answer is kept; an incomplete one only briefly (a pack or fragment not read is asked
+  // again after `INCOMPLETE_TTL_MS`).
+  cache.delete(key);
+  cache.set(key, { answer, until: rq.complete ? null : Date.now() + INCOMPLETE_TTL_MS });
+  while (cache.size > ANSWER_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
   }
   return answer;
 }
