@@ -260,6 +260,8 @@ const factoryXAsfRows: ProfileRow[] = [
   policy('packs.allow[]'),
   policy('learn'),
   policy('context.autoMerge'),
+  policy('access.fromGitHub', 'the control repo only (packs cannot govern); absent or false: today (operate PRD §4.7)'),
+  policy('access.remoteDecisions', 'the control repo only; absent or false: remote reads only (operate PRD §4.6)'),
   policy('autopilot'),
   policy('autoMergeMaxRisk'),
   e('deployment', 'unvalidated until the code-half schema (WP6a); its leaves: deployment.schema.json'),
