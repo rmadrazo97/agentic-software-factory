@@ -3,6 +3,7 @@
 // facts that merge are on a repo marked review-optional with the relaxed rules §11 accepts there.
 import { AUTO_MERGE_REFUSALS, CODE_HEALTH_STATUS, type EffectiveConfig } from '@asf/api';
 import type { BranchRules, Review } from '@asf/seams';
+import { PULL_FILES_MAX } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import {
   AUTO_MERGE_PROTECTED_PATHS,
@@ -15,6 +16,7 @@ import {
   reviewsMet,
   reviewsOptional,
 } from './auto-merge.js';
+import { ownerPathTouchedOf, touchesOwnerPath } from './codeowners.js';
 
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -30,6 +32,10 @@ const OPEN: BranchRules = {
   blocksForcePush: true,
   blocksDeletion: true,
 };
+
+/** Decision 75: the control repo's config-only CODEOWNERS, as `review/auto-merge.ts` reads it. */
+const CONFIG_ONLY_TOUCHES = (files: string[]) =>
+  touchesOwnerPath('/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n', 'octo', files);
 
 function config(mode?: string): EffectiveConfig {
   return {
@@ -231,6 +237,41 @@ describe('decision 68: every refusal', () => {
     ['CODEOWNERS in the change', { files: ['docs/a.md', 'CODEOWNERS'] }, ['protected-path']],
     ['an approval required', { rules: { ...OPEN, approvals: 1 } }, ['reviews-required']],
     ['a code-owner review required', { rules: { ...OPEN, codeOwnerReview: true } }, ['reviews-required']],
+    // Decision 75 (review of #250): with code-owner review on a marked repo, GitHub asks the owner
+    // only for a path CODEOWNERS gives them; at 0 approvals the rest merges on green checks.
+    [
+      "code-owner review, a change outside the owner's paths",
+      { rules: { ...OPEN, codeOwnerReview: true }, files: ['src/x'], ownerPathTouched: CONFIG_ONLY_TOUCHES(['src/x']) },
+      [],
+    ],
+    [
+      'code-owner review, a change to .factory/x',
+      {
+        rules: { ...OPEN, codeOwnerReview: true },
+        files: ['.factory/x'],
+        ownerPathTouched: CONFIG_ONLY_TOUCHES(['.factory/x']),
+      },
+      ['protected-path', 'reviews-required'],
+    ],
+    [
+      'code-owner review, an owner path, the owner approved',
+      {
+        rules: { ...OPEN, codeOwnerReview: true },
+        ownerPathTouched: true,
+        reviews: [review(1, OWNER, 'approved')],
+      },
+      [],
+    ],
+    [
+      'code-owner review, CODEOWNERS or the files unreadable',
+      { rules: { ...OPEN, codeOwnerReview: true }, ownerPathTouched: null },
+      ['reviews-required', 'data-unavailable'],
+    ],
+    [
+      'not marked: an untouched owner path does not relax the review',
+      { reviewsOptional: false, rules: { ...OPEN, approvals: 1, codeOwnerReview: true }, ownerPathTouched: false },
+      ['reviews-required'],
+    ],
     ['changes requested', { reviews: [review(1, 77, 'changes_requested')] }, ['reviews-required']],
     ['reviews unreadable', { reviews: null }, ['reviews-required', 'data-unavailable']],
     ['rules unreadable', { rules: null }, ['reviews-required', 'branch-rules']],
@@ -332,5 +373,29 @@ describe('cooldown-exception at merge (VS-3, inv-86)', () => {
       headSha: HEAD,
     };
     expect(autoMergeRefusals(facts({ run }))).toEqual(expect.arrayContaining(['not-lowest-tier']));
+  });
+});
+
+describe('decision 75: ownerPathTouchedOf, the merge-time fact (fails closed)', () => {
+  const CO = { text: '/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n' };
+  it('reads the files against CODEOWNERS; unknown is null', () => {
+    expect(ownerPathTouchedOf(CO, 'octo', ['src/x'], false)).toBe(false);
+    expect(ownerPathTouchedOf(CO, 'octo', ['.factory/x'], false)).toBe(true);
+    expect(ownerPathTouchedOf(null, 'octo', ['src/x'], false)).toBeNull();
+    expect(ownerPathTouchedOf(CO, 'octo', ['src/x'], true)).toBeNull();
+  });
+  it("a file list at GitHub's listing cap may be cut: null, so the merge is refused", () => {
+    const capped = Array.from({ length: PULL_FILES_MAX }, (_, i) => `src/f${i}.ts`);
+    expect(ownerPathTouchedOf(CO, 'octo', capped, false)).toBeNull();
+    expect(ownerPathTouchedOf(CO, 'octo', capped.slice(1), false)).toBe(false);
+    expect(
+      autoMergeRefusals(
+        facts({
+          rules: { ...OPEN, codeOwnerReview: true },
+          files: capped,
+          ownerPathTouched: ownerPathTouchedOf(CO, 'octo', capped, false),
+        }),
+      ),
+    ).toEqual(['reviews-required', 'data-unavailable']);
   });
 });

@@ -135,12 +135,14 @@ const FIX =
  * Weaker is `rulesets-weaker`; a read that fails, or a forge without the reads, is
  * `rulesets-unreadable` (fail closed, and retried like weaker). The branch-creation probe (a real
  * ref-create GitHub must refuse) runs only when the branch rules were read and passed.
+ * `reviews`: the control repo's own mark in the commit being applied (`controlRepoReviewsOf`).
  */
 export async function controlRulesetsProblems(
   forge: Partial<RulesetsForge>,
   repo: Repo,
   expected: ExpectedRules = COMMITTED_RULES,
   probeRef: () => string = () => `asf-probe/${randomBytes(6).toString('hex')}`,
+  reviews: AppReviews = 'required',
 ): Promise<SpecProblem[]> {
   const weaker = (reason: string) =>
     driftProblem(
@@ -162,7 +164,13 @@ export async function controlRulesetsProblems(
   try {
     const { name } = await forge.defaultBranch(repo);
     const live = await forge.branchRules(repo, name);
-    const out = weakerThanCommitted(live, expected.defaultBranch).map(weaker);
+    // Decision 75: a control repo marked `reviews: optional` may require 0 approvals, and only
+    // that: its CODEOWNERS may give the owner just the config, so code-owner review stays required.
+    const want =
+      reviews === 'optional'
+        ? { ...expected.defaultBranch, approvals: 0, codeOwnerReview: true }
+        : expected.defaultBranch;
+    const out = weakerThanCommitted(live, want).map(weaker);
     if (out.length > 0) return out;
   } catch {
     return [unreadable('the default branch rules could not be read')];

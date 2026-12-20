@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { makeHarness } from '../review/testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from '../review/testing/db.js';
 import { EMPTY_TREE_SHA, formatCiFailure, runCiCheck } from './ci-check.js';
-import { checkCodeowners } from './codeowners.js';
+import { checkCodeowners, codeownersPatternMatches, touchesOwnerPath } from './codeowners.js';
 import { CI_CHECK_TTL_MS, ciCheckKey } from './gates.js';
 
 const WORKFLOW = `on: [push, pull_request]
@@ -151,6 +151,8 @@ describe('runCiCheck', () => {
       blocksForcePush: true,
       blocksDeletion: true,
     };
+    /** The control repo's relaxed form (decision 75): 0 approvals, code-owner review kept. */
+    const CONFIG_ONLY = { ...RELAXED, codeOwnerReview: true };
     const marked = async (reviews?: 'required' | 'optional') =>
       (await runCiCheck({ forge, repo, owner: owner(), ...(reviews ? { reviews } : {}) })).failures.map(
         (x) => `${x.file}:${x.rule}`,
@@ -207,9 +209,42 @@ describe('runCiCheck', () => {
       forge.setBranchRules(repo, 'main', RELAXED);
       await forge.pushAs(repo, 'main', { authorId: forge.owner.id, files: { '.github/CODEOWNERS': '* @someone\n' } });
       expect(await marked('optional')).toEqual([
-        '.github/CODEOWNERS:codeowners-owner',
+        '.github/CODEOWNERS:codeowners-config',
         '.github/CODEOWNERS:codeowners-other-owner',
       ]);
+    });
+
+    it('optional: owner-only rules for .factory/, .github/ and CODEOWNERS pass without `* @owner`, with code-owner review', async () => {
+      // The control repo's setup: 0 approvals, code-owner review kept.
+      forge.setBranchRules(repo, 'main', CONFIG_ONLY);
+      const o = `@${forge.owner.login}`;
+      await forge.pushAs(repo, 'main', {
+        authorId: forge.owner.id,
+        files: { '.github/CODEOWNERS': `/.factory/ ${o}\n/.github/ ${o}\n/CODEOWNERS ${o}\n` },
+      });
+      expect(await marked('optional')).toEqual([]);
+      // Without code-owner review nothing makes the owner review the config: refused.
+      forge.setBranchRules(repo, 'main', RELAXED);
+      expect(await marked('optional')).toEqual(['.github/CODEOWNERS:codeowners-config-review']);
+      // `* @owner` with code-owner review off stays as it is (getrusty's setup).
+      await forge.pushAs(repo, 'main', { authorId: forge.owner.id, files: { '.github/CODEOWNERS': `* ${o}\n` } });
+      expect(await marked('optional')).toEqual([]);
+      await forge.pushAs(repo, 'main', {
+        authorId: forge.owner.id,
+        files: { '.github/CODEOWNERS': `/.factory/ ${o}\n/.github/ ${o}\n/CODEOWNERS ${o}\n` },
+      });
+      // Unmarked, the same file still needs `* @owner` (and the reviews).
+      expect(await marked()).toEqual([
+        'github:rulesets:branch-approvals',
+        'github:rulesets:branch-code-owner-review',
+        '.github/CODEOWNERS:codeowners-owner',
+      ]);
+      forge.setBranchRules(repo, 'main', CONFIG_ONLY);
+      await forge.pushAs(repo, 'main', {
+        authorId: forge.owner.id,
+        files: { '.github/CODEOWNERS': `/.factory/ ${o}\n` },
+      });
+      expect(await marked('optional')).toEqual(['.github/CODEOWNERS:codeowners-config']);
     });
   });
 
@@ -275,6 +310,62 @@ describe('checkCodeowners', () => {
     expect(f('* @octo\n/vendor/\n')).toEqual(['2:codeowners-other-owner']);
     expect(f('* @octo @other\n')).toEqual(['null:codeowners-owner', '1:codeowners-other-owner']);
     expect(f('/src/ @octo\n')).toEqual(['null:codeowners-owner']);
+    // Unmarked and `required` are the same check.
+    const r = (text: string) =>
+      checkCodeowners({ path: 'CODEOWNERS', text }, 'Octo', 'required').map((x) => `${x.line}:${x.rule}`);
+    expect(r('/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n')).toEqual(['null:codeowners-owner']);
+  });
+
+  it('decision 75, reviews optional: owner-only rules must cover .factory/, .github/ and CODEOWNERS', () => {
+    const f = (text: string, path = 'CODEOWNERS') =>
+      checkCodeowners({ path, text }, 'Octo', 'optional', true).map((x) => `${x.line}:${x.rule}`);
+    // The control repo's file, and every accepted spelling of each folder.
+    expect(f('/.factory/ @Octo\n/.github/ @Octo\n/CODEOWNERS @Octo\n')).toEqual([]);
+    for (const [fa, gh] of [
+      ['/.factory/', '/.github/'],
+      ['.factory/', '.github/'],
+      ['/.factory/**', '/.github/**'],
+      ['.factory/**', '.github/**'],
+    ]) {
+      expect(f(`${fa} @octo\n${gh} @octo\nCODEOWNERS @octo\n`)).toEqual([]);
+    }
+    // `*` alone covers all three.
+    expect(f('* @octo\n')).toEqual([]);
+    expect(f('/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n', '.github/CODEOWNERS')).toEqual([]);
+    // The root CODEOWNERS is covered even when .github/CODEOWNERS is in use (adding it is config).
+    expect(f('/.factory/ @octo\n/.github/ @octo\n', '.github/CODEOWNERS')).toEqual(['null:codeowners-config']);
+    // docs/CODEOWNERS in use: it and the root CODEOWNERS (which would supersede it) are covered.
+    expect(f('/.factory/ @octo\n/.github/ @octo\nCODEOWNERS @octo\n', 'docs/CODEOWNERS')).toEqual([]);
+    expect(
+      f('/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n/docs/CODEOWNERS @octo\n', 'docs/CODEOWNERS'),
+    ).toEqual([]);
+    expect(f('/.factory/ @octo\n/.github/ @octo\n/docs/CODEOWNERS @octo\n', 'docs/CODEOWNERS')).toEqual([
+      'null:codeowners-config',
+    ]);
+    expect(f('/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n', 'docs/CODEOWNERS')).toEqual([
+      'null:codeowners-config',
+    ]);
+    // Something missing: one `codeowners-config` failure.
+    expect(f('/.factory/ @octo\n/.github/ @octo\n')).toEqual(['null:codeowners-config']);
+    expect(f('/.factory/ @octo\n/CODEOWNERS @octo\n')).toEqual(['null:codeowners-config']);
+    expect(f('/.github/ @octo\n/CODEOWNERS @octo\n')).toEqual(['null:codeowners-config']);
+    expect(f('/.factory/** @octo\n/.github/* @octo\n/CODEOWNERS @octo\n')).toEqual(['null:codeowners-config']);
+    // Every rule still lists only the owner; a later rule cannot hand a covered path to someone else.
+    expect(f('/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n/.github/ @other\n')).toEqual([
+      '4:codeowners-other-owner',
+    ]);
+    expect(f('/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n/.factory/\n')).toEqual([
+      '4:codeowners-other-owner',
+    ]);
+    // A rule that names someone else does not count as cover.
+    expect(f('/.factory/ @octo @other\n/.github/ @octo\n/CODEOWNERS @octo\n')).toEqual([
+      'null:codeowners-config',
+      '1:codeowners-other-owner',
+    ]);
+    expect(checkCodeowners(null, 'Octo', 'optional').map((x) => x.rule)).toEqual(['codeowners-missing']);
+    expect(checkCodeowners({ path: 'CODEOWNERS', text: '' }, 'Octo', 'optional')[0]?.fix).toBe(
+      'list .factory/, .github/ and CODEOWNERS as owned by @Octo in CODEOWNERS',
+    );
   });
 });
 
@@ -450,5 +541,73 @@ d('Gates.ciCheck', () => {
     expect((await h.ctx.gates.ciCheck('my-app', other)).failures.map((f) => f.rule)).toEqual(['repo-mismatch']);
     expect(await h.ctx.gates.ciCheck('my-app', h.repo)).toMatchObject({ passed: true });
     await h.forge.cleanup();
+  });
+});
+
+describe('checkCodeowners: strict parsing and the config-only form (decision 75, review of #250)', () => {
+  const f = (text: string, reviews: 'required' | 'optional' = 'optional', review: boolean | null = true) =>
+    checkCodeowners({ path: 'CODEOWNERS', text }, 'Octo', reviews, review).map((x) => `${x.line}:${x.rule}`);
+  const CONFIG = '/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n';
+
+  it('the config-only form needs code-owner review; `* @owner` does not', () => {
+    expect(f(CONFIG)).toEqual([]);
+    expect(f(CONFIG, 'optional', false)).toEqual(['null:codeowners-config-review']);
+    expect(f(CONFIG, 'optional', null)).toEqual(['null:codeowners-config-review']);
+    expect(f('* @octo\n', 'optional', false)).toEqual([]);
+    expect(f('* @octo\n', 'required', false)).toEqual([]);
+  });
+
+  it('case: the login is case-insensitive, paths are not', () => {
+    expect(f('/.factory/ @OCTO\n/.github/ @oCtO\n/CODEOWNERS @Octo\n')).toEqual([]);
+    expect(f('/.Factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n')).toEqual(['null:codeowners-config']);
+    expect(f('/.factory/ @octo\n/.GITHUB/ @octo\n/CODEOWNERS @octo\n')).toEqual(['null:codeowners-config']);
+    expect(f('/.factory/ @octo\n/.github/ @octo\n/codeowners @octo\n')).toEqual(['null:codeowners-config']);
+  });
+
+  it('only ASCII spaces and tabs separate: a BOM or a no-break space is never `*` or the owner', () => {
+    expect(f('\ufeff* @octo\n', 'required')).toEqual(['null:codeowners-owner']);
+    expect(f('* @octo\u00a0\n', 'required')).toEqual(['null:codeowners-owner', '1:codeowners-other-owner']);
+    expect(f('*\u00a0@octo\n', 'required')).toEqual(['null:codeowners-owner', '1:codeowners-other-owner']);
+    expect(f(`\ufeff${CONFIG}`)).toEqual(['null:codeowners-config']);
+    expect(f('/.factory/\u00a0@octo\n/.github/ @octo\n/CODEOWNERS @octo\n')).toEqual([
+      'null:codeowners-config',
+      '1:codeowners-other-owner',
+    ]);
+    expect(f('*\t@octo\t# me\r\n', 'required')).toEqual([]);
+  });
+
+  it('a `!` pattern is refused', () => {
+    expect(f(`${CONFIG}!/.factory/x @octo\n`)).toEqual(['4:codeowners-pattern']);
+    expect(f('* @octo\n!/src/ @octo\n', 'required')).toEqual(['2:codeowners-pattern']);
+  });
+});
+
+describe('codeownersPatternMatches and touchesOwnerPath (decision 75 auto-merge)', () => {
+  it('reads patterns as GitHub does', () => {
+    const m = codeownersPatternMatches;
+    expect(m('*', 'src/x.ts')).toBe(true);
+    expect(m('/.factory/', '.factory/x')).toBe(true);
+    expect(m('/.factory/', '.factory/a/b.yaml')).toBe(true);
+    expect(m('/.factory/', 'src/.factory/x')).toBe(false);
+    expect(m('.factory/', 'src/.factory/x')).toBe(true);
+    expect(m('/.factory/**', '.factory/a/b')).toBe(true);
+    expect(m('/CODEOWNERS', 'CODEOWNERS')).toBe(true);
+    expect(m('/CODEOWNERS', 'docs/CODEOWNERS')).toBe(false);
+    expect(m('CODEOWNERS', 'docs/CODEOWNERS')).toBe(true);
+    expect(m('*.md', 'docs/a.md')).toBe(true);
+    expect(m('/docs/*.md', 'docs/a/b.md')).toBe(false);
+    expect(m('/.github/', '.github')).toBe(false);
+    expect(m('/src', 'src/a.ts')).toBe(true);
+  });
+
+  it('a pull request touching .factory/x needs the owner; one touching src/x does not', () => {
+    const text = '/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n';
+    expect(touchesOwnerPath(text, 'Octo', ['.factory/x'])).toBe(true);
+    expect(touchesOwnerPath(text, 'Octo', ['src/x'])).toBe(false);
+    expect(touchesOwnerPath(text, 'Octo', ['src/x', 'CODEOWNERS'])).toBe(true);
+    expect(touchesOwnerPath('* @octo\n', 'Octo', ['src/x'])).toBe(true);
+    // The last matching rule wins.
+    expect(touchesOwnerPath('* @octo\n/src/ @other\n', 'Octo', ['src/x'])).toBe(false);
+    expect(touchesOwnerPath(text, 'Octo', [])).toBe(false);
   });
 });

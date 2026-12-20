@@ -252,7 +252,7 @@ Most fields moved verbatim from the legacy kinds, so their meaning is unchanged.
 | `tracker` | `issues`: the app repo's own GitHub issues |
 | `toolchains` | `node`, `rust`, `rustComponents`, `packages`, `postgres` |
 | `maxParallelRuns` | At most this many runs of the app at once |
-| `reviews` | `required` (default) or `optional` (decision 75) |
+| `reviews` | `required` (default) or `optional` (decision 75). With `optional`, the CI check (and apply, for the control repo) accepts a CODEOWNERS without `* @owner` when owner-only rules cover `.factory/`, `.github/` and `CODEOWNERS` and the branch still requires code-owner review |
 | `display.color` | The app's colour in the console: `blue`, `green`, `orange`, `violet`, `rose`, `slate`, `amber` or `teal`. Text for people; it decides nothing. Absent: the console picks one |
 | `display.name` | The app's name for people in the doors, for example `Get Rusty` for the app `getrusty`. Trimmed, 1 to 60 characters, no control characters. Text for people; it decides nothing. `/v1/config` serves it folded (NFKC, invisible characters removed) and masked, so `™` becomes `TM` and a phone number `[phone]`; a name the mask puts out of shape (over 60 characters) is not served. Absent: the doors show the app's id |
 | `related` | Other apps of this factory that share context with this one for planning |
@@ -622,6 +622,8 @@ Each binding names exactly one of `file`, `env` or `secretRef`, and a `use`. **U
 - **CODEOWNERS check.** Apply reads the CODEOWNERS file GitHub uses (`.github/CODEOWNERS`, then
   `CODEOWNERS`, then `docs/CODEOWNERS`). It refuses a commit where that file is missing or holds any
   rule other than `* @<owner login>` (`codeowners-changed`). The owner login comes from `host.yaml`.
+  When the control repo's own app entry is `reviews: optional` (decision 75), apply also accepts
+  owner-only rules that cover `.factory/`, `.github/` and `CODEOWNERS`, as the CI check does.
 - **Rulesets check.** Apply refuses a new commit while the control repo's live protection is weaker
   than `core/github/rulesets/*.json` (`rulesets-weaker`) or cannot be read (`rulesets-unreadable`).
   It retries with backoff. On app repositories a weaker ruleset is only a notice.

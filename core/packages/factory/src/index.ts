@@ -30,7 +30,13 @@ export {
   INERT_STAGE_KEYS,
 } from './blueprint.js';
 // ---- WP6b: `FactoryApi.load` and the `codeowners` apply check (§7.8, §9) ----
-export { CODEOWNERS_MAX_BYTES, CODEOWNERS_PATHS, type CodeownersFile, checkCodeowners } from './codeowners.js';
+export {
+  CODEOWNERS_MAX_BYTES,
+  CODEOWNERS_PATHS,
+  type CodeownersFile,
+  checkCodeowners,
+  coversFactoryConfig,
+} from './codeowners.js';
 export type { AlertCeilings, AsfPolicySpec } from './combine/table.js';
 export {
   areaKey,

@@ -6,6 +6,8 @@
 // reviews may be relaxed, and then the default branch must still require a pull request and
 // status checks and block force-push and deletion; the App stays off the bypass list and
 // `CODEOWNERS` names the owner either way. A repo without required reviews passes only when marked.
+// A marked repo's CODEOWNERS may give only its config to the owner (`.factory/`, `.github/`,
+// `CODEOWNERS`) while code-owner review stays required; `* @owner` needs no code-owner review.
 import { randomBytes } from 'node:crypto';
 import type { AppReviews, Repo } from '@asf/api';
 import { type BranchRules, type Forge, git, revParse } from '@asf/seams';
@@ -161,9 +163,11 @@ export function relaxedRulesHold(rules: BranchRules): boolean {
 async function branchRule(i: CiCheckInput, gitDir: string, head: string): Promise<CheckFailure[]> {
   const f = SETTINGS_FILES.rules;
   const out: CheckFailure[] = [];
+  let codeOwnerReview: boolean | null = null;
   try {
     const { name } = await i.forge.defaultBranch(i.repo);
     const rules = await i.forge.branchRules(i.repo, name);
+    codeOwnerReview = rules.codeOwnerReview === true;
     if (rules.requiresPR !== true) out.push(failure(f, 'branch-requires-pr'));
     if (i.reviews !== 'optional') {
       if (!(rules.approvals >= 1)) out.push(failure(f, 'branch-approvals'));
@@ -183,7 +187,7 @@ async function branchRule(i: CiCheckInput, gitDir: string, head: string): Promis
   try {
     const files = new Map<string, Buffer | null>();
     for (const p of CODEOWNERS_PATHS) files.set(p, await readBlob(gitDir, head, p));
-    out.push(...checkCodeowners(pickCodeowners(files), i.owner.login));
+    out.push(...checkCodeowners(pickCodeowners(files), i.owner.login, i.reviews, codeOwnerReview));
   } catch {
     out.push(failure('CODEOWNERS', 'data-unavailable'));
   }

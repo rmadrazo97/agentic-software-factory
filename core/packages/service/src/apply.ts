@@ -46,6 +46,7 @@ import type { Forge } from '@asf/seams';
 import { withPackAgentTools } from '@asf/spec';
 import {
   adoptOfsPacks,
+  controlRepoReviewsOf,
   DOWNGRADE_PROBLEM,
   FACTORY_YAML_PATH,
   loadOfsVersion,
@@ -599,7 +600,13 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     // protection is at least what is committed; the last valid config is kept. The applied commit
     // itself (a restart) is never refused for it.
     if (state.appliedCommit !== commit) {
-      const drift = await controlRulesetsProblems(deps.forge, deps.controlRepo);
+      const drift = await controlRulesetsProblems(
+        deps.forge,
+        deps.controlRepo,
+        undefined,
+        undefined,
+        controlRepoReviewsOf(v.config, deps.controlRepo),
+      );
       if (drift.length > 0) {
         const attempt = held ? held.attempt + 1 : 0;
         heldForRules = { commit, v, attempt, nextAt: clock() + rulesetsBackoffMs(attempt) };
