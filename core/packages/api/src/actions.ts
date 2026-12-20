@@ -62,6 +62,7 @@ import { OperatorSessionRowSchema, PERSON_LEVELS, ReplayViewSchema, RunnerNameSc
 import { LearnSuggestionsInputSchema, LearnSuggestionsOutputSchema } from './learn.js';
 import { NotesKnewSchema, RemembersSchema } from './notes.js';
 import { PACK_REFUSALS } from './pack.js';
+import { PipelineInputSchema, PipelineOutputSchema } from './pipeline.js';
 import { PLAIN_TEXT_MAX, PlainStatusFields } from './plain.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import { SettingsProposeInputSchema, SettingsProposeOutputSchema } from './settings.js';
@@ -2577,6 +2578,22 @@ export const OPTIONAL_ACTIONS = {
     output: ContextFileOutputSchema,
     doors: ['cli', 'console'],
     path: '/v1/context/file',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * The pipeline screen (`pipeline.ts`): the blueprint the factory runs and each stage's 30-day step
+   * stats for one app. Read only, at the level `status` needs; bound always, with no switch (as
+   * `contextFiles`). `cli` and `console` only, as the context browser.
+   */
+  pipeline: action({
+    name: 'pipeline',
+    summary:
+      "The factory's blueprint (its stages, gates and edges, and the YAML text) with an app's 30-day step stats per stage",
+    input: PipelineInputSchema,
+    output: PipelineOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/pipeline',
     mcpTool: null,
     mutates: false,
   }),

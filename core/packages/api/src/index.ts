@@ -50,6 +50,8 @@ export * from './no-change.js';
 export * from './notes.js';
 export * from './pack.js';
 export * from './paths.js';
+// The pipeline screen: the `pipeline` read.
+export * from './pipeline.js';
 // V1 plan, item 8: the plain sentence and the percentage.
 export * from './plain.js';
 export * from './price.js';

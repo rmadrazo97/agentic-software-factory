@@ -32,6 +32,7 @@ import type {
 import type {
   AppCheck,
   AppStepReportText,
+  AppStepStats,
   Brief,
   BudgetQueuedRun,
   CredentialLease,
@@ -833,6 +834,13 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    * `created_at`, then the step's `seq`), at most `limit` (1 to 1,000). Another app's are never read.
    */
   listAppStepReports(app: string, o: { limit: number }): Promise<AppStepReportText[]>;
+  /**
+   * The pipeline screen: `app`'s steps that started at or after `since` or are running, grouped by
+   * kind, whether they have a run and the run's agent (replay runs left out). `recent` (1 to 50) caps
+   * each group's states. With the count of the app's runs waiting on review now. Another app's steps
+   * and runs are never read.
+   */
+  appStepStats(app: string, o: { since: Date; recent: number }): Promise<AppStepStats>;
   getStep(id: string): Promise<RunStep | null>;
   listSteps(f: { runId?: string; workItemId?: string }): Promise<RunStep[]>;
   /**

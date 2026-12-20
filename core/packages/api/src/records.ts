@@ -353,6 +353,31 @@ export interface AppStepReportText extends StepReportText {
   expiresAt: Date;
 }
 
+/**
+ * The pipeline screen (`store.appStepStats`): one app's steps grouped by what the store records of
+ * them. `inRun` false: a step with no run (triage, a session review); `agent` is the run's
+ * (`runs.agent`) only where it tells a stage apart: `core:sre` on a build or fix step (an event
+ * run's) and the agent of a `scan` step; null otherwise and with no run. `started`: steps that started at
+ * or after `since`; `running`: running now (whenever they started); `medianMs`: the median duration of
+ * the window's ended steps (null: none); `recent`: the states of the last steps (the window's and the
+ * running ones), oldest first.
+ */
+export interface AppStepStatsGroup {
+  kind: RunStepKind;
+  inRun: boolean;
+  agent: string | null;
+  started: number;
+  running: number;
+  medianMs: number | null;
+  recent: StepState[];
+}
+
+/** `store.appStepStats`: the groups, and the app's runs waiting on review now (`waiting`, `review`). */
+export interface AppStepStats {
+  groups: AppStepStatsGroup[];
+  reviewWaits: number;
+}
+
 export interface RunText {
   id: string;
   kind: RunTextKind;
