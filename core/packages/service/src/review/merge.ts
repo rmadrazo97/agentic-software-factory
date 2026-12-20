@@ -23,6 +23,8 @@
 // merge, behind the same run lock, head and mergeable checks; with the switch off nothing reaches it.
 import {
   type Actor,
+  CONTEXT_AUTO_MERGE_SETTING,
+  CURATOR_AGENT,
   type EffectiveConfig,
   type LogEventData,
   maskLine,
@@ -144,7 +146,7 @@ export async function tryMerge(
     if (basis.by === 'auto' && !(await basis.stillClear().catch(() => false))) return { kind: 'killed' };
     let sha: string;
     try {
-      ({ sha } = await ctx.forge.merge(m.repo, pr.number, pr.headSha, title, message ?? undefined));
+      ({ sha } = await forgeMerge(ctx, m.repo, pr, title, message ?? undefined));
     } catch (err) {
       if (err instanceof ForgeError && (err.code === 'head-mismatch' || err.code === 'not-mergeable')) {
         return { kind: err.code };
@@ -186,6 +188,90 @@ export async function tryMerge(
   await markMerged(ctx, m.item, m.repo, pr.number);
   return 'merged';
 }
+
+/**
+ * The one call of the forge's merge in the service (inv-43, `merge-site.test.ts`): `tryMerge` and
+ * `mergeContextPr` both reach it here. The expected head goes with it, so a push in between refuses.
+ */
+function forgeMerge(
+  ctx: Pick<ServiceContext, 'forge'>,
+  repo: Repo,
+  pr: Pick<Pr, 'number' | 'headSha'>,
+  title: string,
+  message: string | undefined,
+): Promise<{ sha: string }> {
+  return ctx.forge.merge(repo, pr.number, pr.headSha, title, message);
+}
+
+// ---- context auto-merge (owner's request 2026-12-19) ----
+/** What `mergeContextPr` merges: the curator's own pull request and the curator run that published it. */
+export interface ContextMergeRequest {
+  /** The curator run that pushed this head (its `merge.auto` row is written on it). */
+  run: Run;
+  repo: Repo;
+  /** The pull request as just read: its head is the one every fact was checked on. */
+  pr: Pick<Pr, 'number' | 'headSha'>;
+  /** The squash title: the curator's own commit subject (not the pull request's editable title). */
+  title: string;
+}
+
+export type ContextMergeOutcome = 'merged' | 'killed' | 'head-mismatch' | 'not-mergeable';
+
+/**
+ * Context auto-merge: the service's merge of the curator's own context pull request under
+ * `policy.spec.context.autoMerge` (`context/merge.ts` decides; every fact is read there first). Not
+ * a run's merge: there is no item, brief or review wait, so nothing of `tryMerge`'s run lock
+ * applies. A pause or kill is read once more right before the merge (fail closed); the forge's
+ * merge takes the expected head. The merge is nobody's act (actor `service`): one `merge.auto` row,
+ * mode `context`, naming the agent, the setting and the pull request.
+ */
+export async function mergeContextPr(
+  ctx: Pick<ServiceContext, 'forge' | 'store' | 'log'>,
+  m: ContextMergeRequest,
+  stillClear: () => Promise<boolean>,
+): Promise<ContextMergeOutcome> {
+  if (!(await stillClear().catch(() => false))) return 'killed';
+  let sha: string;
+  try {
+    ({ sha } = await forgeMerge(ctx, m.repo, m.pr, maskLine(m.title, 200), undefined));
+  } catch (err) {
+    if (err instanceof ForgeError && (err.code === 'head-mismatch' || err.code === 'not-mergeable')) return err.code;
+    throw err;
+  }
+  try {
+    await ctx.store.appendLog({
+      // A curator run has no item: the store reads its null `work_item_id` back as ''.
+      ...runRow(m.run),
+      workItemId: m.run.workItemId === '' ? null : m.run.workItemId,
+      event: 'merge.auto',
+      data: {
+        mode: 'context',
+        merged: true,
+        headSha: m.pr.headSha,
+        refusals: [],
+        blockers: [],
+        mergeSha: sha,
+        agent: CURATOR_AGENT,
+        setting: CONTEXT_AUTO_MERGE_SETTING,
+        pr: m.pr.number,
+      },
+      decision: 'ok',
+    });
+  } catch (err) {
+    // Review hardening: the merge is done (the forge's merged state is its durable record), but its
+    // audit row is missing: an error event, never silence. `tryMerge` writes its row in the merge's
+    // transaction; here there is no run lock to share, so the merge stands and the gap is raised.
+    ctx.log.error('context.merge_audit_failed', {
+      runId: m.run.id,
+      pr: m.pr.number,
+      headSha: m.pr.headSha,
+      mergeSha: sha,
+      error: errorName(err),
+    });
+  }
+  return 'merged';
+}
+// ---- end context auto-merge ----
 
 /** The run's stored tier as a floor for the at-merge report; none recorded reads as full review. */
 export function storedTier(run: Run): TierDecision {

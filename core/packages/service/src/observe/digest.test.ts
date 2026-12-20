@@ -12,6 +12,7 @@ import {
   type ActionOutput,
   type AutoMergeBlocker,
   type BriefUndo,
+  CURATOR_AGENT,
   DIGEST_DASHBOARD_ROWS_MAX,
   DIGEST_REFUSAL_EVENTS,
   type DigestView,
@@ -945,6 +946,22 @@ describe('digest number 8, health-gate trips (v0.5 3.4 step 5)', () => {
     const v = await digests.build(WEEK, caller());
     expect(hb(v, 8)).toMatchObject({ value: 1, count: 1 });
     expect(reads.checks).not.toContain(`acme/web@${EARLIER}`);
+  });
+
+  it('context auto-merge: a curator run’s own pull request is never a trip, and its head is not read', async () => {
+    const log = new Log();
+    tenInWeek(log);
+    endedRun(log, 101, t(2)); // a change's run: counted
+    endedRun(log, 102, t(3)); // the curator's run, its published head red: not counted
+    const curatorRun = { ...runRec(102, sha(502)), agent: CURATOR_AGENT, trigger: 'schedule' } as Run;
+    const { digests, reads } = makeCtx({
+      log,
+      runs: [runRec(101), curatorRun],
+      checks: { [FINAL]: CH('success'), [sha(502)]: CH('failure') },
+    });
+    const v = await digests.build(WEEK, caller());
+    expect(hb(v, 8)).toMatchObject({ value: 0, count: 0 });
+    expect(reads.checks).toEqual([`acme/web@${FINAL}`]);
   });
 
   it('a pull request counts in the window of its run’s last end only, never twice', async () => {

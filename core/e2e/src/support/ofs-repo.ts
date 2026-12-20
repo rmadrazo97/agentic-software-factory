@@ -99,6 +99,7 @@ const OPTION_KEYS = {
   levels: true,
   appTriggers: true,
   reviews: true,
+  contextAutoMerge: true,
   nextRunner: true,
   noApps: true,
   securityPack: true,
@@ -352,6 +353,7 @@ export function applyOptions(tree: Map<string, string>, o: FactoryOptions): Map<
   if (keyed) set([...ceilings, 'maxBudgetUsd'], o.ceilingBudgetUsd ?? 10);
   if (o.raiseTools) set([...ceilings, 'tools'], ['raise']);
   for (const [k, v] of Object.entries(o.sandboxCeilings ?? {})) if (v !== undefined) set([...ceilings, k], v);
+  if (o.contextAutoMerge !== undefined) set(['x-asf', 'policy', 'context', 'autoMerge'], o.contextAutoMerge);
   if (o.levels) {
     const levels = Object.fromEntries(
       (['ship', 'build', 'propose'] as const).flatMap((k) => (o.levels?.[k] !== undefined ? [[k, o.levels[k]]] : [])),

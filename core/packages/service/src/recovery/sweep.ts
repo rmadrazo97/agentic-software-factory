@@ -11,7 +11,15 @@
 // Fix round (lifecycle review M1): a lost step is charged its time up to its last heartbeat
 // (`seen_at`), capped at what was left of the run's limit, never the downtime after the crash.
 // L1: a forge head that is the run's own commit on top of its recorded head is adopted.
-import { ASK_LIMITS, MAX_ATTEMPTS, type Repo, type Run, type RunStep, StoreConflictError } from '@asf/api';
+import {
+  ASK_LIMITS,
+  CURATOR_AGENT,
+  MAX_ATTEMPTS,
+  type Repo,
+  type Run,
+  type RunStep,
+  StoreConflictError,
+} from '@asf/api';
 import type { Recovery, ServiceContext } from '../context.js';
 import { runTimeoutMs } from '../run/limits.js';
 import { failRun } from '../run/outcome.js';
@@ -92,7 +100,11 @@ export class CrashRecovery implements Recovery {
       return this.waiting(c, run, 'forge');
     }
 
-    const ownOnTop = head !== null && head !== run.headSha && (await ownCommitOnTop(c, where.repo, run, head));
+    // Context auto-merge (review hardening): a curator run's recorded head is its "published" head,
+    // so recovery never adopts a commit onto it; a moved curator branch fails closed.
+    const curator = run.agent === CURATOR_AGENT && run.trigger === 'schedule';
+    const ownOnTop =
+      !curator && head !== null && head !== run.headSha && (await ownCommitOnTop(c, where.repo, run, head));
     const d = decideRequeue({ attempts: run.attempts, stored: run.headSha, forge: head, ownOnTop });
     if (d.kind === 'fail') return this.fail(c, run, stale, capMs, d.why);
     try {

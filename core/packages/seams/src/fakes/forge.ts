@@ -53,6 +53,10 @@ interface PrState {
   /** Frozen at merge or close. */
   frozen?: Pr;
   mergeable?: boolean | null;
+  /** Context auto-merge: a scripted base branch (`setPrBase`); absent: the default branch. */
+  baseRef?: string;
+  /** Context auto-merge: a scripted head repository (`setPrHeadRepo`, a fork); absent: this repo. */
+  headRepo?: string;
 }
 
 interface RepoState {
@@ -417,6 +421,16 @@ export class FakeForge implements Forge {
   }
 
   /** Overrides computed mergeability (null: GitHub still computing). */
+  /** Context auto-merge: the pull request targets `ref` instead of the default branch (as GitHub reports it). */
+  setPrBase(repo: Repo, n: number, ref: string): void {
+    this.pr(repo, n).baseRef = ref;
+  }
+
+  /** Context auto-merge: the pull request's head lives in `fullName` (a fork), as GitHub reports it. */
+  setPrHeadRepo(repo: Repo, n: number, fullName: string): void {
+    this.pr(repo, n).headRepo = fullName;
+  }
+
   setMergeable(repo: Repo, n: number, m: boolean | null | undefined): void {
     this.pr(repo, n).mergeable = m;
   }
@@ -615,6 +629,8 @@ export class FakeForge implements Forge {
       additions,
       deletions,
       mergeable,
+      baseRef: p.baseRef ?? s.defaultBranch,
+      headRepo: p.headRepo ?? `${s.repo.owner}/${s.repo.name}`,
     };
   }
 

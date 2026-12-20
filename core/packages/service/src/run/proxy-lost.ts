@@ -5,7 +5,7 @@
 // `proxy-lost`. A branch moved by someone else fails closed (`interrupted`), as after a crash.
 // When the forge or the configuration cannot be read the run is left `running` and not live, so
 // the crash sweep takes it on its next pass.
-import { type DeferredWhy, MAX_ATTEMPTS, type Run, StoreConflictError } from '@asf/api';
+import { CURATOR_AGENT, type DeferredWhy, MAX_ATTEMPTS, type Run, StoreConflictError } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { decideRequeue } from '../recovery/decide.js';
 import { ownCommitOnTop } from '../recovery/own-commit.js';
@@ -71,7 +71,11 @@ export async function requeueAfterStop(
   } catch {
     return 'left';
   }
-  const ownOnTop = head !== null && head !== run.headSha && (await ownCommitOnTop(c, where.repo, run, head));
+  // Context auto-merge: as in recovery/sweep.ts, a curator run's recorded head is its published
+  // head, so it never adopts a commit onto it.
+  const curator = run.agent === CURATOR_AGENT && run.trigger === 'schedule';
+  const ownOnTop =
+    !curator && head !== null && head !== run.headSha && (await ownCommitOnTop(c, where.repo, run, head));
   const d = decideRequeue({ attempts: run.attempts, stored: run.headSha, forge: head, ownOnTop });
   if (d.kind === 'fail') return fail(d.why === 'attempts' ? o.exhausted : 'interrupted');
   try {

@@ -23,11 +23,25 @@ export type MaterializeResult =
   | { ok: true; publish: CuratorPublish }
   | { ok: false; reason: 'needs-text' | 'base-mismatch' | 'unknown-file' | 'stale-edit' };
 
-function bodyFor(p: CuratorProposal): string {
+/**
+ * Who merges the pull request, as its body says: `person` (the default), or `factory` while the
+ * applied Policy says `context.autoMerge: true` (the service, not the proposal, decides that at
+ * merge time; the proposal itself never certifies: `review: 'human'`, `autoMerge: false`).
+ */
+export type CuratorMergedBy = 'person' | 'factory';
+
+/** The body's line on who merges it. */
+export function mergedByLine(by: CuratorMergedBy): string {
+  return by === 'factory'
+    ? 'Proposed by `core:context-review` from service-computed findings. With `context.autoMerge` on, the factory merges it once its checks are green and every guard holds (context paths only, within the size caps, the head it published); a person may still merge or close it first.'
+    : 'Proposed by `core:context-review` from service-computed findings. A person merges it; it never auto-merges.';
+}
+
+function bodyFor(p: CuratorProposal, by: CuratorMergedBy): string {
   const lines = [
     `Scheduled context review of \`${p.path}\` at \`${p.baseCommit}\`: ${p.kinds.join(', ')}.`,
     '',
-    'Proposed by `core:context-review` from service-computed findings. A person merges it; it never auto-merges.',
+    mergedByLine(by),
     '',
   ];
   if (p.summary) lines.push(`Summary: ${p.summary}`, '');
@@ -70,7 +84,11 @@ function bodyFor(p: CuratorProposal): string {
 }
 
 /** Builds the publishable change for a checked, ready proposal against the snapshot it was planned on. */
-export function materialize(p: CuratorProposal, snapshot: RepoSnapshot): MaterializeResult {
+export function materialize(
+  p: CuratorProposal,
+  snapshot: RepoSnapshot,
+  by: CuratorMergedBy = 'person',
+): MaterializeResult {
   if (p.status !== 'ready') return { ok: false, reason: 'needs-text' };
   if (p.baseCommit !== snapshot.commit) return { ok: false, reason: 'base-mismatch' };
   const file = snapshot.files.find((f) => f.path === p.path);
@@ -87,7 +105,7 @@ export function materialize(p: CuratorProposal, snapshot: RepoSnapshot): Materia
       file: { path: p.path, content },
       pullRequest: {
         title: p.title,
-        body: bodyFor(p),
+        body: bodyFor(p, by),
         baseCommit: p.baseCommit,
         lane: p.lane,
         agent: p.agent,

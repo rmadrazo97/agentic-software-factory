@@ -8,6 +8,7 @@
 // the pull request stays open (no auto-merge, the service never merges it).
 // CUR-2: one open curator pull request per repo (the next firing proposes nothing while it is open);
 // empty counts propose nothing. Off (inv-X-1): no curator lane, no run. Runs on key, seat and local.
+import type { BranchRules } from '@asf/seams';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { OWNER } from './support/repo.js';
@@ -33,6 +34,27 @@ async function deleteLegacyCode(w: World): Promise<void> {
     message: 'remove the legacy service',
   });
 }
+
+/** Decision 75: the rules a review-optional repo keeps; GitHub lets the App merge with no review. */
+const NO_REVIEW: BranchRules = {
+  requiresPR: true,
+  approvals: 0,
+  codeOwnerReview: false,
+  appCanBypass: false,
+  requiredChecks: ['ci'],
+  blocksForcePush: true,
+  blocksDeletion: true,
+};
+
+/** The next due time fires one more curator run; the worker runs it. */
+async function fireAgain(w: World): Promise<void> {
+  w.clock.advance(61 * 60_000);
+  expect((await w.svc.schedules?.tick())?.fired).toBe(1);
+  await w.tick();
+}
+
+const curatorPrs = async (w: World) =>
+  (await w.forge.listOpenPRs(w.repo)).filter((p) => p.headRef.startsWith('factory/context-review/'));
 
 /** First sight records the due time; the next due time fires one curator run; the worker runs it. */
 async function fireOnce(w: World): Promise<string> {
@@ -135,3 +157,83 @@ describe.skipIf(!hasDatabase)(
     }, 90_000);
   },
 );
+
+// Context auto-merge (owner's request 2026-12-19): with `context.autoMerge: true` in the local
+// policy, on a review-optional repo (decision 75), the proposal above merges with no person at the
+// next firing once its checks are green; a head someone else pushed never merges; off, nothing does.
+describe.skipIf(!hasDatabase)('(cz) context auto-merge: the curator’s pull request merges with no person', () => {
+  let w: World;
+  afterEach(async () => w?.close());
+  afterAll(dropTemplates);
+
+  const relaxed = (o: WorldOptions = {}): WorldOptions => ({ ...CURATED, reviews: 'optional', ...o });
+  async function opened(name: string, o: WorldOptions) {
+    w = await World.create(name, o);
+    w.forge.setBranchRules(w.repo, 'main', { ...NO_REVIEW });
+    // inv-43's test double for "only the owner's approval merges": the service's own basis is under test.
+    w.forge.mergeGuard = false;
+    await deleteLegacyCode(w);
+    const runId = await fireOnce(w);
+    const [pr] = await curatorPrs(w);
+    if (!pr) throw new Error('no curator pull request');
+    return { runId, pr };
+  }
+
+  it('on: recorded at publish, merged at the next firing once green, with the merge.auto row', async () => {
+    const { runId, pr } = await opened('czam', relaxed({ contextAutoMerge: true }));
+    // The run row holds the branch and head it pushed (the "published" record), after it ended.
+    expect(await w.store.getRun(runId)).toMatchObject({ state: 'done', branch: pr.headRef, headSha: pr.headSha });
+    expect(w.forge.prText(w.repo, pr.number).body).toContain('With `context.autoMerge` on, the factory merges it');
+
+    // Checks not finished: the next firing waits (and opens nothing new).
+    await fireAgain(w);
+    expect(w.forge.merges).toEqual([]);
+    expect(await curatorPrs(w)).toHaveLength(1);
+
+    w.forge.setCheck(w.repo, pr.headSha, 'ci', 'success');
+    await fireAgain(w);
+    expect(w.forge.merges).toEqual([{ repo: w.repo, prNumber: pr.number, headSha: pr.headSha }]);
+    expect(await curatorPrs(w)).toEqual([]);
+    const main = await w.forge.readProtected(w.repo, [ORPHAN]);
+    expect(main.files.get(ORPHAN) ?? null).toBeNull();
+    const rows = (await w.store.listLog({ runId })).filter((e) => e.event === 'merge.auto');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      actor: 'service',
+      decision: 'ok',
+      runId,
+      workItemId: null,
+      data: {
+        mode: 'context',
+        merged: true,
+        headSha: pr.headSha,
+        agent: 'core:context-review',
+        setting: 'context.autoMerge',
+        pr: pr.number,
+      },
+    });
+  }, 120_000);
+
+  it('on: a head someone else pushed (a code file added) never merges', async () => {
+    const { pr } = await opened('czampush', relaxed({ contextAutoMerge: true }));
+    const head = await w.forge.pushAs(w.repo, pr.headRef, { authorId: 4242, files: { 'src/steal.ts': 'steal();\n' } });
+    w.forge.setCheck(w.repo, head, 'ci', 'success');
+    await fireAgain(w);
+    await fireAgain(w);
+    expect(w.forge.merges).toEqual([]);
+    expect(await curatorPrs(w)).toHaveLength(1);
+    expect((await w.events()).filter((e) => e.event === 'merge.auto')).toEqual([]);
+  }, 120_000);
+
+  it('off: green, mergeable and review-optional, the pull request still waits for a person', async () => {
+    const { runId, pr } = await opened('czamoff', relaxed());
+    // Nothing recorded on the run row (today's behaviour).
+    expect((await w.store.getRun(runId))?.headSha).toBeNull();
+    w.forge.setCheck(w.repo, pr.headSha, 'ci', 'success');
+    await fireAgain(w);
+    await fireAgain(w);
+    expect(w.forge.merges).toEqual([]);
+    expect(await curatorPrs(w)).toHaveLength(1);
+    expect(w.forge.prText(w.repo, pr.number).body).toContain('A person merges it; it never auto-merges.');
+  }, 120_000);
+});

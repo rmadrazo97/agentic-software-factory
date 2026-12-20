@@ -3,8 +3,10 @@
 // `policy.spec.learn: true` is applied and the app has lessons. The run writes `context/lessons.md`
 // at the app's root from fixed-field lesson data only (`lessons-md.ts`) and opens it as a pull
 // request on `factory/context-review/<les-id>`:
-// - always human: `context/**` is a never-auto-merge path (instruction), the pull request belongs to
-//   no run, so neither the poller nor auto-merge ever sees it; the service never merges it;
+// - a person merges it: `context/**` is a never-auto-merge path (instruction), the pull request
+//   belongs to no item, so neither the poller nor the auto-merge switch ever sees it. Context
+//   auto-merge (`policy.spec.context.autoMerge: true`) is the one exception: the curator's next
+//   scheduled run merges it with no person when every guard holds (`context/merge.ts`);
 // - one at a time: none while any curator pull request is open (CUR-2), none while a lessons
 //   proposal is open, at most one per `LESSONS_PROPOSAL_EVERY_DAYS` days per app;
 // - never re-opened once declined: the ID is keyed by the file's content, and a proposal a person
@@ -26,7 +28,8 @@ const DAY_MS = 86_400_000;
 export type LessonsDeps = Pick<ServiceContext, 'store' | 'forge' | 'log' | 'clock' | 'factory'>;
 
 export type LessonsOutcome =
-  | { decision: 'proposed'; pr: number; path: string }
+  // Context auto-merge: `branch` and `head`, the commit pushed, for the curator run's record.
+  | { decision: 'proposed'; pr: number; path: string; branch: string; head: string }
   | { decision: 'held'; reason: 'branch-exists' };
 
 export interface LessonsInput {
@@ -41,6 +44,8 @@ export interface LessonsInput {
   existing: (path: string) => string | null;
   /** Every branch of the repo, by name. */
   branches: ReadonlySet<string>;
+  /** Context auto-merge: the setting is on (the body says the factory may merge it). Absent: off. */
+  autoMerge?: boolean;
 }
 
 /** Brings the store's open proposals up to date with the forge (merged or closed); never throws. */
@@ -96,8 +101,9 @@ export async function proposeLessons(d: LessonsDeps, i: LessonsInput): Promise<L
   if (i.branches.has(branch)) return null;
   const title = `context-review: lessons for ${app}`;
   const scratch = await createScratch(i.gitDir);
+  let commit: string;
   try {
-    const commit = await commitFiles(scratch.gitDir, {
+    commit = await commitFiles(scratch.gitDir, {
       parent: i.run.appCommit,
       files: { [path]: content },
       message: title,
@@ -111,12 +117,12 @@ export async function proposeLessons(d: LessonsDeps, i: LessonsInput): Promise<L
   } finally {
     await scratch.cleanup();
   }
-  const pr = await d.forge.openOrUpdatePR(i.repo, { branch, title, body: bodyFor(path) });
+  const pr = await d.forge.openOrUpdatePR(i.repo, { branch, title, body: bodyFor(path, i.autoMerge === true) });
   await port.addProposal({ app, id, prNumber: pr.number, at: now });
-  return { decision: 'proposed', pr: pr.number, path };
+  return { decision: 'proposed', pr: pr.number, path, branch, head: commit };
 }
 
-function bodyFor(path: string): string {
+function bodyFor(path: string, autoMerge: boolean): string {
   return [
     `The factory's lessons for this app, as \`${path}\`: what reviews taught it, most frequent first.`,
     '',
@@ -124,7 +130,9 @@ function bodyFor(path: string): string {
     "categories, areas, severities, counts and dates from the owner's change requests, declined factory",
     'pull requests, review-agent findings and follow-ups. No review or comment text is in it.',
     '',
-    'A person merges it; it never auto-merges. Closing it declines this content for good: the same file',
+    autoMerge
+      ? 'With `context.autoMerge` on, the factory merges it once its checks are green and every guard holds; a person may still merge or close it first. Closing it declines this content for good: the same file'
+      : 'A person merges it; it never auto-merges. Closing it declines this content for good: the same file',
     'is not proposed again (new lessons make a new proposal, at most once a week).',
   ].join('\n');
 }

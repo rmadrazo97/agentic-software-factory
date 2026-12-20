@@ -10,7 +10,14 @@
 // No pull request with a `code-health` check, no applied config, a forge that cannot be read, or
 // more pull requests than one digest reads: "not measured" (degraded mode records no trip).
 // Codes and counts only: no title, author or reviewer is read.
-import { CODE_HEALTH_STATUS, type EffectiveConfig, type Repo, type Run, type RunLogEntry } from '@asf/api';
+import {
+  CODE_HEALTH_STATUS,
+  CURATOR_AGENT,
+  type EffectiveConfig,
+  type Repo,
+  type Run,
+  type RunLogEntry,
+} from '@asf/api';
 import type { Forge, ForgeCheckStatus } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 
@@ -119,6 +126,9 @@ export async function readHealth(
     c.runs.map(async ({ runId, merged }): Promise<Target | null> => {
       const run: Run | null = await ctx.store.getRun(runId);
       if (run === null || !run.prNumber || !run.headSha) return null;
+      // Context auto-merge: a curator run records its own pull request; it is not a change's run
+      // (as in value/facts.ts), so its head is never counted as a never-merged PR.
+      if (run.agent === CURATOR_AGENT) return null;
       const repo = repoOf(run.app);
       return repo === null ? null : { repo, head: run.headSha, merged };
     }),
