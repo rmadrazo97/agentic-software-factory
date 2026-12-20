@@ -58,6 +58,7 @@ import { installAnyCommand } from './commands/install-ofs.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
+import { machinesCommand } from './commands/machines.js';
 import { migrateCommand } from './commands/migrate.js';
 import { pipelineCommand } from './commands/pipeline.js';
 import { settingsProposeCommand } from './commands/settings.js';
@@ -541,6 +542,15 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .argument('<app>', 'the app', parseAppName)
     .option('--json', 'print the answer as JSON')
     .action(run(async (app: string, o: { json?: boolean }) => skillsCommand(deps, (await api()).client, app, o)));
+
+  // The machines screen: the optional `machines` action (cli and console only).
+  program
+    .command('machines')
+    .description(
+      'The machines the factory uses: its workspace slot VMs and the CI runner VMs, with their state, size and usage',
+    )
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (o: { json?: boolean }) => machinesCommand(deps, (await api()).client, o)));
 
   program
     .command('retry')
