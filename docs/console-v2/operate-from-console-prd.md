@@ -13,7 +13,7 @@
   - A screenshot is drawn by the change under review. It can show something false, so it is labelled and never replaces the pull request.
   - The plan rests on GitHub behaviour that a first spike must confirm, and it is large: about 65 pull requests.
 
-Status: draft 4 (2026-12-19). **[owner]** marks a decision the owner took on 2026-12-19. **[default]** marks a choice this draft makes. The eight that need the owner are in §9; the rest are decided here.
+Status: approved (Gate A, 2026-12-20), draft 4 (2026-12-19). **[owner]** marks a decision the owner took on 2026-12-19. **[default]** marks a choice this draft makes. The eight that need the owner are in §9; the rest are decided here.
 
 ## 1. Problem
 
@@ -410,6 +410,8 @@ One width list everywhere: 390, 820, 1024 and 1280 px. Pass conditions:
 The console server forwards request, pause, resume and onboard through its existing act route, each with a new input validator generated from the factory's schemas. The factory's console door already accepts them, signed in. `kill {app|all}` stays CLI.
 
 ## 9. Owner questions
+
+**Answered by the owner on 2026-12-20: every question takes its recommended answer.** Q3 was confirmed after asking whether the review App is a one-off (it is: create it once, save its secret once, install it on app repos, and edit the callback only if the tunnel hostname changes). The answers below are now decisions **[owner]**.
 
 Ordered by impact. Each line gives the recommended answer, which this draft uses.
 
