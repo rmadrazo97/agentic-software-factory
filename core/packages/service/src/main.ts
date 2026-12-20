@@ -72,6 +72,7 @@ import {
   type ServiceContext,
   type ServiceLogger,
 } from './context.js';
+import { listContextFiles, readContextFile } from './context-files/index.js';
 import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
 import { AppDriftCache, operationsDriftRead } from './drift.js';
@@ -833,6 +834,9 @@ export async function startService(
             }
           : {}),
         operations,
+        // The context browser: always bound, no switch (as `undo`); `cli` and `console` only.
+        contextFiles: (input) => listContextFiles(ctx, input),
+        contextFile: (input) => readContextFile(ctx, input),
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),

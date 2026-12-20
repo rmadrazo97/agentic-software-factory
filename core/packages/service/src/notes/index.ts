@@ -73,7 +73,11 @@ export interface NotesOff {
 /** Redacts one text; null when it cannot. */
 export type RedactText = (text: string) => Promise<string | null>;
 
-type Ctx = Pick<ServiceContext, 'forge' | 'factory' | 'store' | 'tracker' | 'config' | 'clock' | 'mask' | 'log'>;
+export type NotesCtx = Pick<
+  ServiceContext,
+  'forge' | 'factory' | 'store' | 'tracker' | 'config' | 'clock' | 'mask' | 'log'
+>;
+type Ctx = NotesCtx;
 
 /** Which part failed: the only thing a warning says. */
 class NotesFailed extends Error {
@@ -697,11 +701,12 @@ async function cached<T extends NoteFile[] | NoteFile | null>(
   return value;
 }
 
-const cachedNotes = (ctx: Ctx, i: At): Promise<NoteFile[]> =>
+/** One commit's notes, kept in the 16-commit cache (the context browser reads them too). */
+export const cachedNotes = (ctx: Ctx, i: At): Promise<NoteFile[]> =>
   cached(ctx, 'notes', i, () =>
     readNotes({ ...i, mask: ctx.mask, isRecent: (path) => isRecentNotePath(path, [i.root]) }),
   );
 
 /** A linked app's `AGENTS.md`, kept as its notes are. */
-const cachedAgents = (ctx: Ctx, i: At): Promise<NoteFile | null> =>
+export const cachedAgents = (ctx: Ctx, i: At): Promise<NoteFile | null> =>
   cached(ctx, 'agents', i, () => readAgentsFile({ ...i, mask: ctx.mask }));

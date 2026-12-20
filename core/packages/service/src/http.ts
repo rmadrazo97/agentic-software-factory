@@ -124,6 +124,9 @@ export interface OptionalActionHandlers {
   settingsPropose?: OptionalActionHandler<'settingsPropose'>;
   /** plan-ofs WP7b: operations as code; bound always, served only while `operationsOn()`. */
   operations?: OptionalActionHandler<'operations'>;
+  /** The context browser: an app's context files and one file, bound always (`cli`, `console`). */
+  contextFiles?: OptionalActionHandler<'contextFiles'>;
+  contextFile?: OptionalActionHandler<'contextFile'>;
   /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
   undo?: (input: UndoInput, caller: Caller) => Promise<UndoOutput>;
 }
