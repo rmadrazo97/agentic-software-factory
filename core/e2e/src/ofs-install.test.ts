@@ -1056,21 +1056,45 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
     const apps = own['x-asf']?.apps ?? { control: { triggers: ['request'] } };
     for (const app of Object.values(apps)) app.reviews = 'optional';
     own['x-asf'] = { ...own['x-asf'], apps };
-    // Marked, `* @owner` still applies; then the config-only file does too.
-    const markedStar = await push({ '.factory/factory.yaml': stringify(marked), '.github/CODEOWNERS': `* ${o}\n` });
-    const rStar = await applied.refresh();
-    expect(rStar, JSON.stringify(rStar.problems)).toMatchObject({ applied: true, commit: markedStar });
-    const relaxed = await push({ '.github/CODEOWNERS': configOnly });
+    const markedYaml = stringify(marked);
+    // A marked tree that does not load cannot prove the mark: still `codeowners-changed`.
+    await push({ '.factory/factory.yaml': stringify({ ...marked, bogus: 1 }), '.github/CODEOWNERS': configOnly });
+    expect(rules(await applied.refresh())).toContain('codeowners-changed');
+    // The mark and the config-only file in one commit apply.
+    const relaxed = await push({ '.factory/factory.yaml': markedYaml, '.github/CODEOWNERS': configOnly });
     const rOpt = await applied.refresh();
     expect(rOpt, JSON.stringify(rOpt.problems)).toMatchObject({ applied: true, commit: relaxed });
+    // Marked, `* @owner` still applies too.
+    const markedStar = await push({ '.github/CODEOWNERS': `* ${o}\n` });
+    expect(await applied.refresh()).toMatchObject({ applied: true, commit: markedStar });
+    // The control repo's live rules (decision 75, review of #250): marked, 0 approvals is not
+    // weaker, but code-owner review stays required.
+    const LIVE = {
+      requiresPR: true,
+      approvals: 0,
+      codeOwnerReview: true,
+      appCanBypass: false,
+      requiredChecks: [],
+      blocksForcePush: true,
+      blocksDeletion: true,
+    };
+    forge.setBranchRules(CONTROL, 'main', LIVE);
+    const zero = await push({ '.github/CODEOWNERS': configOnly });
+    const rZero = await applied.refresh();
+    expect(rZero, JSON.stringify(rZero.problems)).toMatchObject({ applied: true, commit: zero });
+    forge.setBranchRules(CONTROL, 'main', { ...LIVE, codeOwnerReview: false });
+    await push({ '.github/CODEOWNERS': `# no code-owner review\n${configOnly}` });
+    expect(rules(await applied.refresh())).toEqual(['rulesets-weaker']);
+    forge.setBranchRules(CONTROL, 'main', LIVE);
     await push({ '.github/CODEOWNERS': `/.factory/ ${o}\n/.github/ ${o}\n` });
     expect(rules(await applied.refresh())).toEqual(['codeowners-changed']);
     await push({ '.github/CODEOWNERS': `${configOnly}/.factory/ @someone-else\n` });
     expect(rules(await applied.refresh())).toEqual(['codeowners-changed']);
-    back = await push({
-      '.factory/factory.yaml': tree['.factory/factory.yaml'] as string,
-      '.github/CODEOWNERS': `* @${OWNER.login}\n`,
-    });
+    // Unmarked again at 0 approvals: weaker than committed.
+    await push({ '.factory/factory.yaml': tree['.factory/factory.yaml'] as string, '.github/CODEOWNERS': `* ${o}\n` });
+    expect(rules(await applied.refresh())).toEqual(['rulesets-weaker']);
+    forge.setBranchRules(CONTROL, 'main', { ...LIVE, approvals: 1 });
+    back = await push({ '.github/CODEOWNERS': `# the owner reviews everything\n* ${o}\n` });
     expect(await applied.refresh()).toMatchObject({ applied: true, commit: back });
 
     // S13: a legacy tree after an OFS apply is refused, not applied the legacy way.

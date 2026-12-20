@@ -6,7 +6,9 @@
 // An OFS version applies only when, in order:
 // 1. `host.yaml` exists and is valid, for the same control repo (`host-not-migrated`, §7.2);
 // 2. the whole `.factory/` folder reads at the commit (`Forge.readProtectedTree`: no link, no submodule);
-// 3. the CODEOWNERS file GitHub uses holds exactly `* @<host owner>` (`codeowners-changed`, §7.8);
+// 3. the CODEOWNERS file GitHub uses holds exactly `* @<host owner>` (`codeowners-changed`, §7.8),
+//    or, when the control repo's own app entry is `reviews: optional` (decision 75), owner-only
+//    rules that cover `.factory/`, `.github/` and `CODEOWNERS`;
 // 4. `FactoryApi.load` accepts the tree (O1–A5, the lock, the vendored bytes, the host checks);
 // 5. every pinned pack, fetched at its locked commit through `packs.allow` and hashed against the
 //    lock, is exactly what is vendored (`vendored-upstream-mismatch`, §8.1: `factory install --frozen`

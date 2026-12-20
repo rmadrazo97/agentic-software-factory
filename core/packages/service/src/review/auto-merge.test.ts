@@ -377,6 +377,32 @@ d('decision 68: the auto-merge switch', () => {
       expect(h.forge.merges).toHaveLength(1);
     });
 
+    it('decision 75 (review of #250): code-owner review kept, a config-only CODEOWNERS: a docs change is not held for the owner', async () => {
+      h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW, codeOwnerReview: true });
+      const { run } = await reviewed();
+      // The default branch's CODEOWNERS, read at merge time, gives the owner only the config.
+      const o = `@${h.forge.owner.login}`;
+      await h.forge.pushAs(h.repo, 'main', {
+        authorId: h.forge.owner.id,
+        files: { CODEOWNERS: `/.factory/ ${o}\n/.github/ ${o}\n/CODEOWNERS ${o}\n` },
+      });
+      // The fake reads the moved base as a conflict; GitHub would not (no shared file).
+      h.forge.setMergeable(h.repo, run.prNumber as number, true);
+      await tick();
+      // The switch asks no owner review and tries the merge. The fake forge (unlike GitHub) asks a
+      // code owner for every change under code-owner review, so its merge refuses: not-mergeable.
+      expect((await refusedWith(run.id)).refusals).toEqual(['not-mergeable']);
+      expect(h.forge.merges).toEqual([]);
+    });
+
+    it('decision 75 (review of #250): code-owner review kept, `* @owner`: the same change waits for the owner', async () => {
+      h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW, codeOwnerReview: true });
+      const { run } = await reviewed();
+      await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect((await refusedWith(run.id)).refusals).toEqual(['reviews-required']);
+    });
+
     it("the owner's approval still merges as the owner's act", async () => {
       const { run } = await reviewed();
       h.forge.addReview(h.repo, run.prNumber as number, {

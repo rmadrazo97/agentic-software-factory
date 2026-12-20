@@ -15,6 +15,7 @@ import {
   reviewsMet,
   reviewsOptional,
 } from './auto-merge.js';
+import { touchesOwnerPath } from './codeowners.js';
 
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -30,6 +31,10 @@ const OPEN: BranchRules = {
   blocksForcePush: true,
   blocksDeletion: true,
 };
+
+/** Decision 75: the control repo's config-only CODEOWNERS, as `review/auto-merge.ts` reads it. */
+const CONFIG_ONLY_TOUCHES = (files: string[]) =>
+  touchesOwnerPath('/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n', 'octo', files);
 
 function config(mode?: string): EffectiveConfig {
   return {
@@ -231,6 +236,41 @@ describe('decision 68: every refusal', () => {
     ['CODEOWNERS in the change', { files: ['docs/a.md', 'CODEOWNERS'] }, ['protected-path']],
     ['an approval required', { rules: { ...OPEN, approvals: 1 } }, ['reviews-required']],
     ['a code-owner review required', { rules: { ...OPEN, codeOwnerReview: true } }, ['reviews-required']],
+    // Decision 75 (review of #250): with code-owner review on a marked repo, GitHub asks the owner
+    // only for a path CODEOWNERS gives them; at 0 approvals the rest merges on green checks.
+    [
+      "code-owner review, a change outside the owner's paths",
+      { rules: { ...OPEN, codeOwnerReview: true }, files: ['src/x'], ownerPathTouched: CONFIG_ONLY_TOUCHES(['src/x']) },
+      [],
+    ],
+    [
+      'code-owner review, a change to .factory/x',
+      {
+        rules: { ...OPEN, codeOwnerReview: true },
+        files: ['.factory/x'],
+        ownerPathTouched: CONFIG_ONLY_TOUCHES(['.factory/x']),
+      },
+      ['protected-path', 'reviews-required'],
+    ],
+    [
+      'code-owner review, an owner path, the owner approved',
+      {
+        rules: { ...OPEN, codeOwnerReview: true },
+        ownerPathTouched: true,
+        reviews: [review(1, OWNER, 'approved')],
+      },
+      [],
+    ],
+    [
+      'code-owner review, CODEOWNERS or the files unreadable',
+      { rules: { ...OPEN, codeOwnerReview: true }, ownerPathTouched: null },
+      ['reviews-required', 'data-unavailable'],
+    ],
+    [
+      'not marked: an untouched owner path does not relax the review',
+      { reviewsOptional: false, rules: { ...OPEN, approvals: 1, codeOwnerReview: true }, ownerPathTouched: false },
+      ['reviews-required'],
+    ],
     ['changes requested', { reviews: [review(1, 77, 'changes_requested')] }, ['reviews-required']],
     ['reviews unreadable', { reviews: null }, ['reviews-required', 'data-unavailable']],
     ['rules unreadable', { rules: null }, ['reviews-required', 'branch-rules']],

@@ -211,6 +211,13 @@ export interface AutoMergeFacts {
   rules: BranchRules | null;
   reviews: readonly Review[] | null;
   codeOwnerIds: ReadonlySet<number>;
+  /**
+   * Decision 75: on a review-optional repo whose branch requires code-owner review, whether the
+   * pull request touches a path the default branch's CODEOWNERS gives the owner (GitHub asks the
+   * code owner only then). Null: the changed files or CODEOWNERS could not be read (fail closed).
+   * Absent: every pull request needs the code owner, as before.
+   */
+  ownerPathTouched?: boolean | null;
   /** The head and mergeable flag read again after everything else; null: unreadable. */
   now: { headSha: string; mergeable: boolean | null; state: string } | null;
   /** Paused, killed, or the app killed; null: unreadable (read as killed). */
@@ -252,12 +259,18 @@ export function autoMergeRefusals(f: AutoMergeFacts): AutoMergeRefusal[] {
   } else {
     // A marked repo whose reviews are relaxed must keep the guards §11 still wants there.
     if (f.reviewsOptional && !reviewsRequiredBy(f.rules) && !relaxedRulesHold(f.rules)) r.add('branch-rules');
+    // Decision 75: GitHub asks a code owner only for a change to a path CODEOWNERS gives one.
+    const ownerNeeded = !f.reviewsOptional || f.ownerPathTouched !== false;
+    if (f.reviewsOptional && f.rules.codeOwnerReview && f.ownerPathTouched === null) {
+      r.add('data-unavailable');
+      r.add('reviews-required');
+    }
     if (f.reviews === null) {
       r.add('data-unavailable');
       r.add('reviews-required');
     } else if (
       !reviewsMet({
-        rules: f.rules,
+        rules: { approvals: f.rules.approvals, codeOwnerReview: f.rules.codeOwnerReview && ownerNeeded },
         reviews: f.reviews,
         headSha: f.checkedSha,
         prAuthorId: f.prAuthorId,

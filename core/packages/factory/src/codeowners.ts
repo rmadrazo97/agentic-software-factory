@@ -38,8 +38,8 @@ export type CodeownersFile = { path: string; bytes: Uint8Array } | { path: strin
 const LOGIN = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})';
 /** One line: blank, a comment, or the one rule. Nothing else, and no other whitespace. */
 const LINE_RE = new RegExp(`^(?:|#[\\x20-\\x7e\\t]*|\\* @(${LOGIN}))$`);
-/** Decision 75: one line of a review-optional file: blank, a comment, or `<pattern> @<login>`. */
-const OPTIONAL_LINE_RE = new RegExp(`^(?:|#[\\x20-\\x7e\\t]*|([\\x21\\x22\\x24-\\x7e][\\x21-\\x7e]*) @(${LOGIN}))$`);
+/** Decision 75: one line of a review-optional file: blank, a comment, or `<pattern> @<login>` (no `#` or `!` first). */
+const OPTIONAL_LINE_RE = new RegExp(`^(?:|#[\\x20-\\x7e\\t]*|([\\x22\\x24-\\x7e][\\x21-\\x7e]*) @(${LOGIN}))$`);
 /** Printable ASCII, tab, CR and LF only. */
 const TEXT_RE = /^[\x20-\x7e\t\r\n]*$/;
 
@@ -64,7 +64,10 @@ export function coversFactoryConfig(patterns: ReadonlySet<string>, codeownersPat
 /**
  * §7.8: `file` holds exactly `* @<owner>` (case-insensitive login), with any number of comment or
  * blank lines (LF or CRLF). One `codeowners-changed` error names the first difference; it never
- * quotes another login.
+ * quotes another login. Decision 75, `reviews: 'optional'` (the control repo's own mark): the file
+ * may instead hold any number of `<pattern> @<owner>` rules (no `!` negation, the same strict
+ * bytes and spacing) that together pass `coversFactoryConfig`; `* @<owner>` still passes. The
+ * control repo's live ruleset must then still require code-owner review (apply's `rulesets` check).
  */
 export function checkCodeowners(
   file: CodeownersFile,

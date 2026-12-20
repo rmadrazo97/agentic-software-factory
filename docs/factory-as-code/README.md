@@ -252,7 +252,7 @@ Most fields moved verbatim from the legacy kinds, so their meaning is unchanged.
 | `tracker` | `issues`: the app repo's own GitHub issues |
 | `toolchains` | `node`, `rust`, `rustComponents`, `packages`, `postgres` |
 | `maxParallelRuns` | At most this many runs of the app at once |
-| `reviews` | `required` (default) or `optional` (decision 75). With `optional`, the CI check (and apply, for the control repo) accepts a CODEOWNERS without `* @owner` when owner-only rules cover `.factory/`, `.github/` and `CODEOWNERS` |
+| `reviews` | `required` (default) or `optional` (decision 75). With `optional`, the CI check (and apply, for the control repo) accepts a CODEOWNERS without `* @owner` when owner-only rules cover `.factory/`, `.github/` and `CODEOWNERS` and the branch still requires code-owner review |
 | `display.color` | The app's colour in the console: `blue`, `green`, `orange`, `violet`, `rose`, `slate`, `amber` or `teal`. Text for people; it decides nothing. Absent: the console picks one |
 | `display.name` | The app's name for people in the doors, for example `Get Rusty` for the app `getrusty`. Trimmed, 1 to 60 characters, no control characters. Text for people; it decides nothing. `/v1/config` serves it folded (NFKC, invisible characters removed) and masked, so `™` becomes `TM` and a phone number `[phone]`; a name the mask puts out of shape (over 60 characters) is not served. Absent: the doors show the app's id |
 | `related` | Other apps of this factory that share context with this one for planning |
