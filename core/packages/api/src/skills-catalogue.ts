@@ -7,8 +7,10 @@
 //   module names each one). A link the factory does not resolve is never guessed.
 // - `mode: 'legacy'` (`asf.dev/v1alpha1`): pack skills are the pinned packs' `skills/<name>/SKILL.md`
 //   at the locked commit (what `loadPack` and `loadAddOnPack` read), composed per step kind; there is
-//   no worker kit, so `kind` is `skill` and `usedBy.workers` is empty. `mode: 'ofs'`: the applied
-//   commit's vendored `.factory/skills/<pack>-<name>/` and `.factory/workers/<w>/skills/<name>/`.
+//   no worker kit, so `kind` is `skill`, and `usedBy.workers` names only the add-on agents that read a
+//   skill (`security:scanner`). `mode: 'ofs'`: the applied commit's vendored
+//   `.factory/skills/<pack>-<name>/` and `.factory/workers/<w>/skills/<name>/`.
+// - Every name and path served is masked and cut, as the text is: a folder name is data too.
 // - Local skills (`.factory/skills/<name>/`) are all listed; `loaded` is false for one no app lists
 //   (the factory never reads it for a run).
 // - Text is untrusted data, shown only: `description` and `body` are masked, and a skill with hidden
@@ -52,7 +54,10 @@ const Utf8Max = (n: number) =>
 export const SkillsCatalogueInputSchema = z.object({ app: AppNameSchema }).strict();
 export type SkillsCatalogueInput = z.infer<typeof SkillsCatalogueInputSchema>;
 
-/** Who uses a skill: blueprint stages, workers (OFS only) and apps (`spec.skills` and `apps.<app>.skills`). */
+/**
+ * Who uses a skill: blueprint stages; workers (OFS: the worker whose kit folder holds it; legacy: the
+ * add-on agent that reads it, `security:scanner`); apps (`spec.skills` and `apps.<app>.skills`).
+ */
 export const SkillUsedBySchema = z.object({ stages: Names, workers: Names, apps: Names }).strict();
 export type SkillUsedBy = z.infer<typeof SkillUsedBySchema>;
 
@@ -60,7 +65,10 @@ export const CatalogueSkillSchema = z
   .object({
     /** The folder name: `triage`, `core-kit-triage`, `conventions`. */
     id: Name,
-    /** How config names it: `core:verify`, `visual:explain`, or the local name. */
+    /**
+     * How config names it: `core:verify`, `visual:explain`, or the local name. A worker kit skill
+     * (which config cannot attach) is `<pack>:<folder without the pack prefix>` (`core:kit-verify`).
+     */
     ref: Name,
     source: z.enum(SKILL_SOURCES),
     /** The pack alias of a pack skill; null for a local one. */
@@ -76,8 +84,8 @@ export const CatalogueSkillSchema = z
     body: Utf8Max(SKILLS_CATALOGUE_LIMITS.bodyBytes),
     /** `body` was cut (its own cap, or the total's: then it is ''). */
     truncated: z.boolean(),
-    /** The file's size in bytes, as stored. */
-    bytes: z.number().int().nonnegative(),
+    /** The file's size in bytes, as stored; null when unknown (its pack could not be read). */
+    bytes: z.number().int().nonnegative().nullable(),
     /** False: a local folder no app lists, or a pack skill nothing attaches or composes. */
     loaded: z.boolean(),
     usedBy: SkillUsedBySchema,

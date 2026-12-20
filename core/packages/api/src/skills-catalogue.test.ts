@@ -86,6 +86,7 @@ describe('the skills action', () => {
     expect(one({ body: 'é'.repeat(SKILLS_CATALOGUE_LIMITS.bodyBytes / 2 + 1) })).toBe(false);
     expect(one({ problem: 'hidden text' })).toBe(true);
     expect(one({ bytes: -1 })).toBe(false);
+    expect(one({ bytes: null })).toBe(true);
     expect(one({ usedBy: { stages: ['spec'], workers: [], apps: ['shop'] } })).toBe(true);
     expect(one({ usedBy: { stages: [''], workers: [], apps: [] } })).toBe(false);
     expect(one({ usedBy: { stages: [], apps: [] } })).toBe(false);
