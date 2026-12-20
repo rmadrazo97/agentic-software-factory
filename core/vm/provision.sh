@@ -232,6 +232,14 @@ mv "$LIB/skel.new" "$LIB/skel"
   install -o "$RUN_USER" -g "$RUN_USER" -m 0600 "$LIB/skel/$f" "$dest"
 done
 
+# ---- hosts: the VM's own name resolves locally ----
+# sudo looks up the host name on every call. Without a line here the lookup goes to DNS, and a
+# search domain the host lent the VM (a VPN's, say) made each runner call wait about 4 s for it.
+host=$(hostname)
+if ! awk -v h="$host" '{ for (i = 2; i <= NF; i++) if ($i == h) f = 1 } END { exit !f }' /etc/hosts; then
+  printf '127.0.1.1 %s\n' "$host" >>/etc/hosts
+fi
+
 # ---- sudo: the VM's one sudoers line ----
 cat >/etc/sudoers.d/asf.new <<EOF
 # Written by vm/provision.sh: asf-ctl may run the runner as root, nothing else.
