@@ -122,6 +122,7 @@ import { operationsServed, operationsView } from './run/operations-view.js';
 import { slotsView } from './run/status.js';
 import { createRunCallLog } from './run-call-log.js';
 import { createSettingsPropose } from './settings/propose.js';
+import { readSkillsCatalogue, type SkillsCatalogueCtx, type SkillsPackReader } from './skills-catalogue/index.js';
 import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
@@ -820,6 +821,16 @@ export async function startService(
       log: ctx.log,
       ...(packSource.ofsPackFiles ? { packFiles: packSource.ofsPackFiles.bind(packSource) } : {}),
     };
+    // The Skills & tools read's context: the pack source's loaders and its raw `skills/` read (a
+    // `LockedPackSource`), so pack skills are shown as the launcher loads them.
+    const skillsCatalogue: SkillsCatalogueCtx = {
+      forge: ctx.forge,
+      factory: ctx.factory,
+      config: ctx.config,
+      mask: ctx.mask,
+      log: ctx.log,
+      packs: packSource as SkillsPackReader,
+    };
     const api: HttpApi = createHttpApi({
       optional: {
         // V1 plan, item 7: always served.
@@ -853,6 +864,8 @@ export async function startService(
         // The pipeline screen: always bound, no switch; `cli` and `console` only. A legacy tree's
         // blueprint is the pinned core pack's, through the pack source's OFS read.
         pipeline: (input) => readPipeline(pipeline, input),
+        // The Skills & tools screen: always bound, no switch; `cli` and `console` only.
+        skills: (input) => readSkillsCatalogue(skillsCatalogue, input),
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),

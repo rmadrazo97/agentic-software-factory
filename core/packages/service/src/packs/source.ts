@@ -219,6 +219,21 @@ export class LockedPackSource implements PackSource {
   }
 
   /**
+   * The Skills & tools screen (`skills-catalogue/`): the pack's `skills/<name>/SKILL.md` files (what
+   * `loadPack` and `loadAddOnPack` read as skills, pack-relative) at the locked commit, with the same
+   * checks as `ofsPackFiles` (allow, the commit itself, the tree hash of the whole tree against the
+   * lock). No other file is read. Shown only: nothing is loaded or cached here.
+   */
+  async packReadFiles(l: LockedPack<'core' | AddOnPack>, allow?: readonly string[]): Promise<Map<string, Uint8Array>> {
+    const prefixes = allow ?? this.o.packsAllow?.() ?? [OFFICIAL_PACK_PREFIX];
+    if (!packAllowed(l.git, prefixes)) throw new PackRefused('not-allowed');
+    if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
+    if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
+    const tree = await this.fetchTree(l as unknown as LockedPack, isSkillFilePath);
+    return new Map([...tree.files].map(([p, b]) => [p, new Uint8Array(b)]));
+  }
+
+  /**
    * plan-ofs WP6b (§8.6): an OFS apply's packs, built from the vendored files by `packFromVendored`
    * after the upstream re-verification passed, become what `load` and the add-on loaders return for
    * the same lock entry (git, commit, content hash). Nothing is fetched or written to disk.
@@ -336,6 +351,11 @@ export class LockedPackSource implements PackSource {
     }
     return pack;
   }
+}
+
+/** A pack's skill file, `skills/<name>/SKILL.md` (the Skills & tools read's only pack files). */
+export function isSkillFilePath(path: string): boolean {
+  return /^skills\/[^/]+\/SKILL\.md$/.test(path);
 }
 
 /** plan-ofs WP6b: a pack's built OFS output (§8.2), which install vendors and apply re-verifies. */

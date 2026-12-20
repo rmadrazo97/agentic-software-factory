@@ -62,6 +62,7 @@ import { migrateCommand } from './commands/migrate.js';
 import { pipelineCommand } from './commands/pipeline.js';
 import { settingsProposeCommand } from './commands/settings.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
+import { skillsCommand } from './commands/skills.js';
 import { statusCommand } from './commands/status.js';
 import { undoCommand } from './commands/undo.js';
 import { validateCommand } from './commands/validate.js';
@@ -532,6 +533,14 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .argument('<app>', 'the app', parseAppName)
     .option('--json', 'print the answer as JSON')
     .action(run(async (app: string, o: { json?: boolean }) => pipelineCommand(deps, (await api()).client, app, o)));
+
+  // The Skills & tools screen: the optional `skills` action (cli and console only).
+  program
+    .command('skills')
+    .description('The skills and tools the factory gives its agents: where each is defined and who uses it (read only)')
+    .argument('<app>', 'the app', parseAppName)
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (app: string, o: { json?: boolean }) => skillsCommand(deps, (await api()).client, app, o)));
 
   program
     .command('retry')
