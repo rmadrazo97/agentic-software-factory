@@ -68,8 +68,8 @@ export type ContextFilesInput = z.infer<typeof ContextFilesInputSchema>;
 
 /**
  * One listed file.
- * - `path`: long and medium, repo-relative (under the app's root, or the control repo's root for
- *   `shared`). Short: `<KEY>/<kind>-<seq>.md`, a display name (`<KEY> (run <8 hex>)/…` for an older
+ * - `path`: long and medium, repo-relative with the app's root in it (`apps/web/AGENTS.md`), or from
+ *   the control repo's root for `shared`. Short: `<KEY>/<kind>-<seq>.md`, a display name (`<KEY> (run <8 hex>)/…` for an older
  *   run of the same key).
  * - `step`, `key`: short only (`key` also on medium, from the file's name).
  * - `modifiedAt`: the newest first-parent commit that names the file (short: when the report was
@@ -109,8 +109,9 @@ export type ContextFileRow = z.infer<typeof ContextFileRowSchema>;
 
 /**
  * `commits`: the commit each repo was read at; null when it could not be read (no rows from it, the
- * rest still answers). `shared` is also null when the app's repo is the control repo at its root
- * (its files are listed once, as `app`). `truncated`: a list cap was hit, or a date was left null.
+ * rest still answers). When the app's repo is the control repo at its root, its files are listed
+ * once, as `app`, and `shared` is the same commit as `app`. `truncated`: a list cap was hit, or a
+ * date was left null.
  */
 export const ContextFilesOutputSchema = z
   .object({
