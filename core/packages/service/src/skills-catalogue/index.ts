@@ -40,7 +40,7 @@ import {
 } from '@asf/api';
 import { CHECKS_SKILL_DIR, CORE_SKILL_DIRS, KIT_STAGES, SIBLING_STAGES } from '@asf/factory';
 import { raiseToolAllowed } from '@asf/raise';
-import { git } from '@asf/seams';
+import { type Forge, git } from '@asf/seams';
 import { ADD_ON_AGENT_SKILLS, PACK_KIT_COMPOSITION } from '@asf/spec';
 import { FACTORY_YAML_PATH, treeFormatOf } from '../apply-ofs.js';
 import type { ServiceContext } from '../context.js';
@@ -68,6 +68,10 @@ export type SkillsCatalogueCtx = Pick<ServiceContext, 'forge' | 'factory' | 'con
 
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FACTORY_DIR = '.factory/';
+/** A skill folder name the loaders accept (`NAME_RE` in `loadAddOnPack`, `packFromVendored`). */
+const SKILL_NAME = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+/** A worker folder name (the pipeline read's `VALID_WORKER`). */
+const VALID_WORKER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 /** Entries of `.factory/` listed at most (a larger tree is `unavailable`, never half read). */
 const LISTING_MAX = 20_000;
 /** A `worker.md` or a vendored blueprint fragment, read at most. */
@@ -81,6 +85,10 @@ const STEP_INPUT_DESCRIPTION =
   'The input of the current step (the brief, the answers, the spec): every run step reads it from the factory MCP door with its own run token.';
 const RAISE_DESCRIPTION =
   'Raise one finding to a person, privately, with evidence. Given to a build, fix, ask or scan step only when the agent’s tools and ceilings.tools both hold it.';
+
+/** Built answers, per forge, by applied commit, mode and pins (masking is the same for all). */
+const answerCache = new WeakMap<object, Map<string, SkillsCatalogueOutput>>();
+const ANSWER_CACHE_ENTRIES = 4;
 
 const unavailable = () => new ApiError('unavailable', 'the skills could not be read');
 
@@ -142,9 +150,36 @@ function pinsOf(
 const inPack = (lock: LockedPack<'core' | AddOnPack>, rel: string) =>
   lock.path ? `${lock.path.replace(/\/+$/, '')}/${rel}` : rel;
 
+/**
+ * One read's state: the control repo's mirror, asked for once and holding the applied commit
+ * (`mirrorCommit`: no fetch when the commit is already there), and whether every part was read (only
+ * a complete answer is cached).
+ */
+interface Request {
+  forge: Pick<Forge, 'mirror'>;
+  control: Repo;
+  complete: boolean;
+}
+
+function requestOf(ctx: SkillsCatalogueCtx, commit: string): Request {
+  const control = ctx.config.controlRepo;
+  let mirrored: Promise<{ gitDir: string }> | null = null;
+  const mirror = () => {
+    mirrored ??= ctx.forge.mirrorCommit ? ctx.forge.mirrorCommit(control, commit) : ctx.forge.mirror(control);
+    return mirrored;
+  };
+  return { forge: { mirror }, control, complete: true };
+}
+
+/** A name or path as served: masked, cut to a schema name (200), never empty. */
+function named(s: string, mask: Mask, max = 200): string {
+  const t = cutBytes(mask(s), max).text;
+  return t === '' ? '?' : t;
+}
+
 /** The control repo's `.factory/` at `commit`: every regular file's size, by repo path. */
-async function listFactory(ctx: SkillsCatalogueCtx, commit: string): Promise<Map<string, number>> {
-  const { gitDir } = await ctx.forge.mirror(ctx.config.controlRepo);
+async function listFactory(rq: Request, commit: string): Promise<Map<string, number>> {
+  const { gitDir } = await rq.forge.mirror(rq.control);
   const r = await git(['ls-tree', '-r', '-l', '-z', '--full-tree', commit, '--', FACTORY_DIR], {
     gitDir,
     check: false,
@@ -169,13 +204,13 @@ async function listFactory(ctx: SkillsCatalogueCtx, commit: string): Promise<Map
 
 /** Small control-repo files (worker.md, fragments), each read only within `SMALL_FILE_MAX`. */
 async function readSmall(
-  ctx: SkillsCatalogueCtx,
+  rq: Request,
   commit: string,
   listing: ReadonlyMap<string, number>,
   paths: readonly string[],
 ): Promise<Map<string, Uint8Array | null>> {
   const want = paths.filter((p) => (listing.get(p) ?? Number.POSITIVE_INFINITY) <= SMALL_FILE_MAX);
-  const read = await readPathsAt(ctx.forge, ctx.config.controlRepo, commit, want, { maxBytes: SMALL_FILE_MAX });
+  const read = await readPathsAt(rq.forge, rq.control, commit, want, { maxBytes: SMALL_FILE_MAX });
   return new Map(paths.map((p) => [p, read.get(p) ?? null]));
 }
 
@@ -240,14 +275,14 @@ interface Holder {
 }
 
 /** The `raise` row: its holders, and `allowed` as the launch decides it (`raiseToolAllowed`). */
-function raiseTool(holders: readonly Holder[], config: EffectiveConfig): CatalogueTool {
+function raiseTool(holders: readonly Holder[], config: EffectiveConfig, mask: Mask): CatalogueTool {
   const holding = holders.filter((h) => (h.tools ?? []).includes(RAISE_TOOL));
   return {
     name: RAISE_TOOL,
     group: 'run',
     description: RAISE_DESCRIPTION,
-    workers: holding.map((h) => h.name),
-    path: holding[0]?.path ?? null,
+    workers: holding.slice(0, SKILLS_CATALOGUE_LIMITS.links).map((h) => named(h.name, mask)),
+    path: holding[0] ? named(holding[0].path ?? '', mask, SKILLS_CATALOGUE_LIMITS.text) : null,
     allowed: holding.some((h) =>
       raiseToolAllowed({ stepKind: h.stepKind, agentTools: h.tools, ceilingsTools: config.policy.ceilings.tools }),
     ),
@@ -261,7 +296,7 @@ function raiseTool(holders: readonly Holder[], config: EffectiveConfig): Catalog
  * switch (`ask`, `operations`, `slots`, `settings_propose`) and the sandbox tools are left out: whether
  * they are served depends on the running service, not on the config read here.
  */
-function toolsOf(holders: readonly Holder[], config: EffectiveConfig): CatalogueTool[] {
+function toolsOf(holders: readonly Holder[], config: EffectiveConfig, mask: Mask): CatalogueTool[] {
   const mcp: CatalogueTool[] = MCP_ACTION_NAMES.filter((n) => ACTIONS[n].mcpTool !== GET_STEP_INPUT_TOOL).map((n) => ({
     name: ACTIONS[n].mcpTool as string,
     group: 'mcp',
@@ -278,7 +313,7 @@ function toolsOf(holders: readonly Holder[], config: EffectiveConfig): Catalogue
     path: ACTIONS_PATH,
     allowed: null,
   };
-  return [stepInput, raiseTool(holders, config), ...mcp].slice(0, SKILLS_CATALOGUE_LIMITS.tools);
+  return [stepInput, raiseTool(holders, config, mask), ...mcp].slice(0, SKILLS_CATALOGUE_LIMITS.tools);
 }
 
 /** Which apps attach each skill ref (`apps.<app>.skills`, the factory-wide tier already first in it). */
@@ -335,6 +370,7 @@ function linkLocal(locals: Found[], byRef: ReadonlyMap<string, Set<string>>): vo
 /** The legacy tree: the pinned packs' `skills/` as their loaders read them, with the composition tables. */
 async function legacySkills(
   ctx: SkillsCatalogueCtx,
+  rq: Request,
   config: EffectiveConfig,
   byRef: ReadonlyMap<string, Set<string>>,
 ): Promise<{ skills: Found[]; holders: Holder[] }> {
@@ -350,6 +386,7 @@ async function legacySkills(
     try {
       files = ctx.packs ? await packFiles(ctx.packs, lock, allow) : null;
     } catch (e) {
+      rq.complete = false;
       ctx.log.warn('skills.unreadable', { part: 'pack', pack: alias, error: e instanceof Error ? e.name : 'unknown' });
     }
     const ofPack: Found[] = [];
@@ -357,7 +394,8 @@ async function legacySkills(
       for (const [rel, bytes] of files) {
         const m = /^skills\/([^/]+)\/SKILL\.md$/.exec(rel);
         const name = m?.[1];
-        if (name === undefined) continue;
+        // Only a name the loaders accept (`NAME_RE`): any other folder is never a skill they carry.
+        if (name === undefined || !SKILL_NAME.test(name)) continue;
         ofPack.push(
           found({
             id: name,
@@ -402,6 +440,7 @@ async function legacySkills(
       'failed' in loaded
         ? null
         : new Set(Object.keys((loaded.core?.skills ?? loaded.addOn?.skills ?? {}) as Record<string, unknown>));
+    if ('failed' in loaded) rq.complete = false;
     for (const f of ofPack) {
       if ('failed' in loaded) {
         f.problem ??= `the pinned ${alias} pack was refused by its loader (${loaded.failed})`;
@@ -478,6 +517,7 @@ async function legacySkills(
 /** The OFS tree: the applied commit's vendored pack skills and worker kits, and the fragments' compose. */
 async function ofsSkills(
   ctx: SkillsCatalogueCtx,
+  rq: Request,
   config: EffectiveConfig,
   commit: string,
   listing: ReadonlyMap<string, number>,
@@ -487,10 +527,12 @@ async function ofsSkills(
   const control = ctx.config.controlRepo;
   const workerFiles = [...listing.keys()].filter((p) => /^\.factory\/workers\/[^/]+\/worker\.md$/.test(p));
   const fragmentFiles = [...listing.keys()].filter((p) => /^\.factory\/x-asf\/packs\/[^/]+\/blueprint\.yaml$/.test(p));
-  const small = await readSmall(ctx, commit, listing, [...workerFiles, ...fragmentFiles]);
+  const small = await readSmall(rq, commit, listing, [...workerFiles, ...fragmentFiles]);
   const workers = new Map<string, { pack: string | null; tools: string[] | null; path: string }>();
   for (const p of workerFiles) {
     const w = p.split('/')[2] as string;
+    // A worker folder name as `readWorkers` and the pipeline read take it; any other is left out.
+    if (!VALID_WORKER.test(w)) continue;
     workers.set(w, { ...workerFrontmatter(small.get(p) ?? null), path: p });
   }
   const byPath = new Map<string, Found>();
@@ -501,8 +543,10 @@ async function ofsSkills(
     const name = general?.[1] ?? kit?.[2];
     if (name === undefined) continue;
     const worker = kit?.[1] ?? null;
+    if (worker !== null && !VALID_WORKER.test(worker)) continue;
     const alias = worker !== null ? (workers.get(worker)?.pack ?? aliasOf(name)) : aliasOf(name);
     if (alias === null) continue; // a local skill: `localSkillsOf`
+    if (!SKILL_NAME.test(name)) continue; // never a name the pack's loader accepts
     // `CORE_SKILL_DIRS`: a core skill's config name (`core:verify`) by its folder (`core-verify`).
     const coreKey = alias === 'core' ? Object.entries(CORE_SKILL_DIRS).find(([, d]) => d === name)?.[0] : undefined;
     const short = coreKey ?? (name.startsWith(`${alias}-`) ? name.slice(alias.length + 1) : name);
@@ -534,6 +578,7 @@ async function ofsSkills(
     }
     const parsed = text === null ? null : parseBlueprint(text, []);
     if (!parsed) {
+      rq.complete = false;
       ctx.log.warn('skills.unreadable', { part: 'fragment' });
       continue;
     }
@@ -591,19 +636,20 @@ async function ofsSkills(
 /** One found skill, read and shown: masked, within its own cap and the total that is `left`. */
 function shown(f: Found, bytes: Uint8Array | null, mask: Mask, left: { bytes: number; full: boolean }): CatalogueSkill {
   const base = {
-    id: cutBytes(f.id, 200).text,
-    ref: cutBytes(f.ref, 200).text,
+    id: named(f.id, mask),
+    ref: named(f.ref, mask),
     source: f.source,
     pack: f.pack,
     kind: f.kind,
-    path: maskText(f.path, mask),
-    url: f.url,
-    bytes: f.size ?? 0,
+    path: named(f.path, mask, SKILLS_CATALOGUE_LIMITS.text),
+    // A URL holds the path: one the mask would change is not served.
+    url: f.url !== null && mask(f.url) === f.url ? f.url : null,
+    bytes: f.size,
     // Loaded: something the factory resolves uses it (a stage's kit, a worker's kit, an app's list).
     loaded: f.loadable && f.problem === null && f.stages.size + f.workers.size + f.apps.size > 0,
     usedBy: {
-      stages: [...f.stages].slice(0, SKILLS_CATALOGUE_LIMITS.links).map((s) => cutBytes(s, 200).text),
-      workers: [...f.workers].slice(0, SKILLS_CATALOGUE_LIMITS.links).map((s) => cutBytes(s, 200).text),
+      stages: [...f.stages].slice(0, SKILLS_CATALOGUE_LIMITS.links).map((s) => named(s, mask)),
+      workers: [...f.workers].slice(0, SKILLS_CATALOGUE_LIMITS.links).map((s) => named(s, mask)),
       apps: [...f.apps].slice(0, SKILLS_CATALOGUE_LIMITS.links),
     },
   };
@@ -643,20 +689,36 @@ export async function readSkillsCatalogue(
   const commit = config.commit;
   if (!OBJECT_ID.test(commit)) throw unavailable();
   const control = ctx.config.controlRepo;
+  const ofsApplied = (ctx.factory.operations?.() ?? null) !== null;
+  // The answer is factory-wide (the app is only checked): one per applied commit, mode and pins.
+  const pins = pinsOf(config);
+  const key = [
+    `${control.owner}/${control.name}`.toLowerCase(),
+    commit,
+    ofsApplied,
+    ...pins.map((p) => `${p.alias}@${p.lock.git}@${p.lock.commit}@${p.lock.contentHash}@${p.lock.path ?? ''}`),
+  ].join('\n');
+  let cache = answerCache.get(ctx.forge);
+  if (!cache) {
+    cache = new Map();
+    answerCache.set(ctx.forge, cache);
+  }
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const rq = requestOf(ctx, commit);
   let listing: Map<string, number>;
   try {
-    listing = await listFactory(ctx, commit);
+    listing = await listFactory(rq, commit);
   } catch (e) {
     ctx.log.warn('skills.unreadable', { part: 'control', error: e instanceof Error ? e.name : 'unknown' });
     throw unavailable();
   }
-  let mode: 'legacy' | 'ofs' = (ctx.factory.operations?.() ?? null) !== null ? 'ofs' : 'legacy';
+  let mode: 'legacy' | 'ofs' = ofsApplied ? 'ofs' : 'legacy';
   if (mode === 'legacy') {
-    const y = await readSmall(ctx, commit, listing, [FACTORY_YAML_PATH]).catch(() => null);
+    const y = await readSmall(rq, commit, listing, [FACTORY_YAML_PATH]).catch(() => null);
     if (y && treeFormatOf(y.get(FACTORY_YAML_PATH) ?? null) === 'ofs') mode = 'ofs';
   }
   const byRef = appsByRef(config);
-  const pins = pinsOf(config);
   const aliases = [...new Set([...PACK_ORDER, ...pins.map((p) => p.alias)])].sort((a, b) => b.length - a.length);
   // A legacy tree reserves no folder name: every `.factory/skills/<name>/` is local. On OFS a
   // `<alias>-` folder is a vendored pack skill (§5.4), never a local one.
@@ -664,8 +726,8 @@ export async function readSkillsCatalogue(
   linkLocal(locals, byRef);
   const packed =
     mode === 'legacy'
-      ? await legacySkills(ctx, config, byRef)
-      : await ofsSkills(ctx, config, commit, listing, byRef, aliases);
+      ? await legacySkills(ctx, rq, config, byRef)
+      : await ofsSkills(ctx, rq, config, commit, listing, byRef, aliases);
   const all = [...locals.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)), ...packed.skills];
   const listed = all.slice(0, SKILLS_CATALOGUE_LIMITS.skills);
   // Sizes first: only the listed skills within their cap are read, the control repo's in one pass.
@@ -675,7 +737,7 @@ export async function readSkillsCatalogue(
   let read: Map<string, Buffer | null>;
   try {
     read = await readPathsAt(
-      ctx.forge,
+      rq.forge,
       control,
       commit,
       toRead.map((f) => f.controlPath as string),
@@ -689,12 +751,23 @@ export async function readSkillsCatalogue(
   const skills = listed.map((f) =>
     shown(f, f.bytes ?? (f.controlPath ? (read.get(f.controlPath) ?? null) : null), ctx.mask, left),
   );
-  return {
+  const answer: SkillsCatalogueOutput = {
     mode,
     pin: pins.slice(0, SKILLS_CATALOGUE_LIMITS.pins).map((p) => ({ pack: p.alias, ref: p.lock.commit })),
     control: { repo: `${control.owner}/${control.name}`, ref: commit },
     skills,
     skillsTruncated: all.length > listed.length,
-    tools: toolsOf(packed.holders, config),
+    tools: toolsOf(packed.holders, config, ctx.mask),
   };
+  // Only a complete answer is kept: a pack or fragment that could not be read is asked again next time.
+  if (rq.complete) {
+    cache.delete(key);
+    cache.set(key, answer);
+    while (cache.size > ANSWER_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+  return answer;
 }
