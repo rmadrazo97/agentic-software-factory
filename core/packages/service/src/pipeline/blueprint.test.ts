@@ -24,6 +24,7 @@ function answer(text: string, at: readonly string[]): PipelineOutput {
     at,
     parsed,
     workerText: () => null,
+    fileText: () => null,
   };
   return buildPipeline(read, mask, { groups: [], reviewWaits: 0 });
 }

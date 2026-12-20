@@ -31,6 +31,7 @@ import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
 import { adjustCommand, assertAdjustPossible, assertNoAgentSession } from './commands/adjust.js';
+import { agentsCommand } from './commands/agents.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
 import { askCommand } from './commands/ask.js';
 import { cancelCommand } from './commands/cancel.js';
@@ -551,6 +552,14 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     )
     .option('--json', 'print the answer as JSON')
     .action(run(async (o: { json?: boolean }) => machinesCommand(deps, (await api()).client, o)));
+
+  // The Agents screen: the optional `agents` action (cli and console only).
+  program
+    .command('agents')
+    .description('The factory’s agents: what each is made of, whether it runs for an app, and how (read only)')
+    .argument('<app>', 'the app', parseAppName)
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (app: string, o: { json?: boolean }) => agentsCommand(deps, (await api()).client, app, o)));
 
   program
     .command('retry')

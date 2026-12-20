@@ -33,7 +33,8 @@ export {
   loadAddOnPack,
 } from './pack/addon.js';
 // The Skills & tools screen: which core pack skills each step kind's kit text composes (legacy tree).
-export { PACK_KIT_COMPOSITION } from './pack/layout.js';
+// The Agents screen: a session review's kit and the checks rule's file (legacy tree).
+export { PACK_CHECKS_RULE_FILE, PACK_KIT_COMPOSITION, PACK_SESSION_COMPOSITION } from './pack/layout.js';
 export type { LoadPackInput, PackLoadResult } from './pack/load.js';
 export { loadPack, loadPackOrThrow, PackLoadError } from './pack/load.js';
 export { PackTreeError, treeHash } from './pack/tree-hash.js';

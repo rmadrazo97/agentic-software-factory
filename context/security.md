@@ -8,6 +8,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
 - Nothing runs the app or writes code for a request nobody accepted.
 - The publisher refuses a step that adds a likely secret, for every kind of step.
 - The service never changes `.github`, `.factory`, `CODEOWNERS` or the other protected paths.
+- The read screens (pipeline, skills, agents) show charter, prompt and skill text as data only: masked, cut, refused on hidden text, never followed or run.
 
 ## Open today
 - **The secret rules know eight kinds of key** and secret file names. A password or an unusual token passes. GitHub's own push protection is each customer's setting; `factory doctor` does not check it yet.

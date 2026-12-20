@@ -252,3 +252,19 @@ Status rules (A2), each mirroring the launcher's own decision:
 - session: the lane number `laneMax` (`min(attended.maxOpenPRs, ceilings.maxOpenPRs)`), so a ceiling of
   0 is off too.
 - sre: `policy.apps.<app>.triggers` event kinds, as the poller reads them.
+- review: `policy.reviewAgent` and the locked core pack's review kit (`reviewKitState`). A missing kit
+  is `off`, because every agent review is refused without it.
+- answer: the ask switch (`askServing.on()`). A service that does not serve `ask` shows `off`.
+- spec, verify and the other workers no rule covers: `unknown`, "Not reported". The service
+  makes no decision for them, so the screen does not guess. The blueprint's root worker (the
+  orchestrator) is the service's engine and is `active`.
+
+Layers (A2):
+- sre's launch uses its own card in place of the implementer's (`sreKitText`). It does not use the
+  implementer's card on top of its own. The draft said it used the implementer's card.
+- In a legacy tree the checks rule is the pack's `kit/checks.md` (`PACK_CHECKS_RULE_FILE`), not a
+  skill. On OFS it is `.factory/skills/core-checks/SKILL.md` (`CHECKS_SKILL_DIR`).
+- An app's skills reach the review agent's step as `review` (`appSkillRefsFor`). Session reviews
+  have no run, so they get none.
+- `unpinnedPacks` lists every add-on alias that is not pinned (security, new-product, visual), even
+  though only security ships workers today.

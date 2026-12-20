@@ -41,6 +41,7 @@ import { corePack } from '@asf/pack-core';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
 import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
 import { openStore, readAppliedSettings, readFactoryFormat, StoreFormatError } from '@asf/store';
+import { type AgentsCtx, type AgentsPackText, readAgents } from './agents/index.js';
 import {
   type ApplyPackSource,
   configAction,
@@ -842,6 +843,18 @@ export async function startService(
       log: ctx.log,
       ...slotStatsOf(adapters.sandbox),
     });
+    // The Agents read's context: the pipeline's and the skills read's, the pack source's kit and card
+    // read, the routes and sandbox (how a launch runs), and the ask switch as served.
+    const agentsPackText = packSource as AgentsPackText;
+    const agentsRead: AgentsCtx = {
+      ...pipeline,
+      packs: packSource as SkillsPackReader,
+      packSource: ctx.packSource,
+      routes: ctx.routes,
+      sandbox: ctx.sandbox,
+      ...(agentsPackText.packTextFiles ? { packText: agentsPackText.packTextFiles.bind(packSource) } : {}),
+      askOn: askServing ? () => askServing.on() : null,
+    };
     const api: HttpApi = createHttpApi({
       optional: {
         // V1 plan, item 7: always served.
@@ -879,6 +892,8 @@ export async function startService(
         skills: (input) => readSkillsCatalogue(skillsCatalogue, input),
         // The machines screen: always bound, no switch; `cli` and `console` only.
         machines: (input) => machines(input),
+        // The Agents screen: always bound, no switch; `cli` and `console` only.
+        agents: (input) => readAgents(agentsRead, input),
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
