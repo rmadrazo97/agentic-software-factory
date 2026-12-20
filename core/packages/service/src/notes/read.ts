@@ -27,14 +27,16 @@ const BYTES_PER_CHARACTER = 3;
  * list of objects given to git within one pipe buffer: a git that has already ended then fails the read
  * by its exit code, where a larger write would raise an error on the pipe that nothing catches.
  */
-const READ_MAX = 60;
+export const READ_MAX = 60;
 /** Files listed at most, in order *(ours)*: a folder of thousands does not fill the cache. */
-const LIST_MAX = 1_000;
+export const LIST_MAX = 1_000;
 
 export interface NoteFile {
   /** Repo-relative. */
   path: string;
   recent: boolean;
+  /** Its size in git (-1: unknown, as a link's or a folder's). For the context browser. */
+  bytes: number;
   /** Masked text, ready to frame; or why the file is not handed over. */
   content: { path: string; text: string } | { leftOut: NoteLeftOutReason };
 }
@@ -185,7 +187,7 @@ export async function readNotes(i: {
         read += 1;
         reads.push({ at: files.length, id: e.id });
       }
-      files.push({ path: e.path, recent, content: { leftOut } });
+      files.push({ path: e.path, recent, bytes: e.size, content: { leftOut } });
     }
   }
   const blobs = await readBlobs(
@@ -217,9 +219,35 @@ export async function readAgentsFile(i: {
   const e = (await listFolder(i.gitDir, i.commit, path)).find((x) => x.path === path);
   if (e === undefined || e.size === 0) return null;
   if (e.type !== 'blob' || (e.mode !== '100644' && e.mode !== '100755')) {
-    return { path, recent: false, content: { leftOut: 'link' } };
+    return { path, recent: false, bytes: e.size, content: { leftOut: 'link' } };
   }
-  if (e.size < 0 || e.size > AGENTS_MAX_BYTES) return { path, recent: false, content: { leftOut: 'too-large' } };
+  if (e.size < 0 || e.size > AGENTS_MAX_BYTES) {
+    return { path, recent: false, bytes: e.size, content: { leftOut: 'too-large' } };
+  }
   const [bytes] = await readBlobs(i.gitDir, [e.id]);
-  return { path, recent: false, content: contentOf(path, bytes as Buffer, i.mask) };
+  return { path, recent: false, bytes: e.size, content: contentOf(path, bytes as Buffer, i.mask) };
+}
+
+/**
+ * One note under `<root>/context/` at `commit`, read alone with `readNotes`' checks: for the context
+ * browser, a file `readNotes` listed but left out for room (`no-room`). Null when it is not there.
+ * Throws when git fails.
+ */
+export async function readNoteFile(i: {
+  gitDir: string;
+  commit: string;
+  path: string;
+  recent: boolean;
+  mask: Mask;
+}): Promise<NoteFile | null> {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(i.commit)) throw new Error('notes: not a commit');
+  const e = (await listFolder(i.gitDir, i.commit, i.path)).find((x) => x.path === i.path);
+  if (e === undefined || e.size === 0 || !e.path.endsWith(CONTEXT_EXT)) return null;
+  const at = { path: e.path, recent: i.recent, bytes: e.size };
+  if (e.type !== 'blob' || (e.mode !== '100644' && e.mode !== '100755')) return { ...at, content: { leftOut: 'link' } };
+  if (e.path.includes('\uFFFD')) return { ...at, content: { leftOut: 'other' } };
+  const max = (i.recent ? RECENT_MAX : NOTES_MAX) * BYTES_PER_CHARACTER;
+  if (e.size < 0 || e.size > max) return { ...at, content: { leftOut: 'too-large' } };
+  const [bytes] = await readBlobs(i.gitDir, [e.id]);
+  return { ...at, content: contentOf(e.path, bytes as Buffer, i.mask) };
 }
