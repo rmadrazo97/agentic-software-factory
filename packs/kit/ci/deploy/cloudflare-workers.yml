@@ -1,0 +1,48 @@
+# deploy: put each merge to the default branch live on Cloudflare Workers (ship v1). Client-owned:
+# a person commits it, the factory never writes under .github/ and never runs it.
+#
+# Copy into the app repo:
+#   deploy/cloudflare-workers.yml -> .github/workflows/deploy.yml
+#
+# The factory reads the check named `deploy` on the merge commit. Keep the job name.
+# Set up once, before merging this file:
+# - An environment `production`, deployment branches: the default branch only, holding the secret
+#   CLOUDFLARE_API_TOKEN (a token for this Worker only). Without it the job fails; it never skips.
+# - The account and routes stay in the app's wrangler config. Change `main` below if the default
+#   branch has another name, and `npm test` if the app tests another way.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Test
+        run: npm test
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is not set in the environment production}"
+          npx --yes wrangler@4.176.0 deploy

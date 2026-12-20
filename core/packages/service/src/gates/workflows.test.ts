@@ -470,3 +470,23 @@ echo "ASF_ROOT_TESTS=1" >> "$GITHUB_ENV"
     expect(text).toMatch(/^on:\n {2}schedule:\n {4}- cron: '50 23 \* \* 0'\n {2}workflow_dispatch:\n\n/m);
   });
 });
+
+// Ship v1 (F1): the kit's deploy templates hold the production secret, so rule 4 must keep them out
+// of reach of pull requests. Out of scope as shipped; the same file on a pull request is refused.
+describe('checkWorkflow: the kit deploy templates', () => {
+  const dir = fileURLToPath(new URL('../../../../../packs/kit/ci/deploy/', import.meta.url));
+  const templates = readdirSync(dir).filter((name) => name.endsWith('.yml'));
+
+  it('holds the two templates', () => {
+    expect(templates.sort()).toEqual(['cloudflare-workers.yml', 'deploy-hook.yml']);
+  });
+
+  it.each(templates)('%s passes as shipped, and fails once a pull request can run it', (name) => {
+    const text = readFileSync(join(dir, name), 'utf8');
+    expect(checkWorkflow('.github/workflows/deploy.yml', text)).toEqual([]);
+    const onPr = text.replace('  workflow_dispatch:\n', '  workflow_dispatch:\n  pull_request:\n');
+    expect(onPr).not.toBe(text);
+    const failed = new Set(checkWorkflow('.github/workflows/deploy.yml', onPr).map((f) => f.rule));
+    expect(failed).toEqual(new Set(['workflow-trigger', 'workflow-secret', 'workflow-environment']));
+  });
+});

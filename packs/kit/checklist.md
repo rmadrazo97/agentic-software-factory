@@ -41,6 +41,13 @@ The client's own steps before and at install (plan-v0.8 3.1, 3.3, 3.6, 3.7 and Â
 - [ ] Versions are git tags `<FACTORY_TAG_PREFIX>X.Y.Z` on the deployed commit.
 - [ ] The production deploy job declares `environment: <FACTORY_PRODUCTION_ENVIRONMENT>`, or calls `release-mark.yml` as a job with the deployed commit.
 
+## 3b. Deploy on merge (ship v1)
+
+- [ ] An environment `production` in each app repo, deployment branches: the default branch only, holding the host's secret: `CLOUDFLARE_API_TOKEN` (a Cloudflare API token for that Worker only) or `DEPLOY_HOOK_URL` (the host's deploy hook: Render, Vercel, Netlify). Set it **before** the workflow is merged, so the first run is green. Without it the job fails; it never skips.
+- [ ] One template committed as `.github/workflows/deploy.yml` by a person: `ci/deploy/cloudflare-workers.yml` or `ci/deploy/deploy-hook.yml`. Keep the job name `deploy`: the factory reads the check of that name on the merge commit and shows it on the item. It never deploys, dispatches or reads the secret.
+- [ ] With a deploy hook, the host's own deploy on push is off, so only the `deploy` job deploys.
+- [ ] The deploy job declares `environment: production`, so it also feeds the release step above when that is set up.
+
 ## 4. The licence check
 
 - [ ] Where the client has no licence check of its own: `ci/licence-check.yml`, `ci/licence-check.mjs` and `ci/licence-policy.yml` committed under `.github/`, and the status name `licence-check` listed in `mergeTiers.*.require`. Where it has one (dependency review, FOSSA), that check's name instead.

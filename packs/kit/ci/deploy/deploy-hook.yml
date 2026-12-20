@@ -1,0 +1,50 @@
+# deploy: put each merge to the default branch live through the host's deploy hook (Render, Vercel,
+# Netlify) (ship v1). Client-owned: a person commits it, the factory never writes under .github/
+# and never runs it.
+#
+# Copy into the app repo:
+#   deploy/deploy-hook.yml -> .github/workflows/deploy.yml
+#
+# The factory reads the check named `deploy` on the merge commit. Keep the job name.
+# Set up once, before merging this file:
+# - An environment `production`, deployment branches: the default branch only, holding the secret
+#   DEPLOY_HOOK_URL (the host's deploy hook URL). Without it the job fails; it never skips.
+# - Turn off the host's own deploy on push, so only this job deploys. Change `main` below if the
+#   default branch has another name, and `npm test` if the app tests another way.
+# The job is green when the host accepts the hook; the host then builds on its own.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Test
+        run: npm test
+      - name: Deploy
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOOK_URL:?DEPLOY_HOOK_URL is not set in the environment production}"
+          curl --fail --silent --show-error --max-time 60 -o /dev/null -X POST "$DEPLOY_HOOK_URL"

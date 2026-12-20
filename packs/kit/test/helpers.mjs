@@ -1,5 +1,5 @@
 // Shared test helpers for the kit (node:test, no dependencies).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -87,4 +87,47 @@ export function listFiles(dir, rel = '') {
   return readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? listFiles(dir, `${rel}${e.name}/`) : [`${rel}${e.name}`],
   );
+}
+
+/** The only actions the kit uses, at the commits core's own CI pins (.github/workflows/core.yml). */
+export const PINNED = {
+  'actions/checkout': ['3d3c42e5aac5ba805825da76410c181273ba90b1', 'v7.0.1'],
+  'actions/setup-node': ['949feb2413d6458794dcd2491c4babbbce0c15c1', 'v7.1.0'],
+};
+
+/** The steps of a workflow: name (or uses) and run script, from the YAML text by indentation. */
+export function steps(text) {
+  const out = [];
+  const lines = text.split('\n');
+  let cur = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const step = /^(\s*)- (name|uses): (.*)$/.exec(line);
+    if (step) {
+      cur = { name: step[3], run: null, indent: step[1].length };
+      out.push(cur);
+      continue;
+    }
+    if (cur && /^\s*name: /.test(line) && line.search(/\S/) === cur.indent + 2) cur.name = line.trim().slice(6);
+    const run = /^(\s*)run: (.*)$/.exec(line);
+    if (cur && run) {
+      if (run[2].trim() !== '|') {
+        cur.run = run[2];
+        continue;
+      }
+      const body = [];
+      while (i + 1 < lines.length && (lines[i + 1].trim() === '' || lines[i + 1].search(/\S/) > run[1].length)) {
+        body.push(lines[++i]);
+      }
+      const indent = Math.min(...body.filter((l) => l.trim() !== '').map((l) => l.search(/\S/)));
+      cur.run = body.map((l) => l.slice(indent)).join('\n');
+    }
+  }
+  return out;
+}
+
+/** The actionlint binary (ACTIONLINT, or on PATH), or null when it is not installed. */
+export function actionlint() {
+  const bin = process.env.ACTIONLINT ?? 'actionlint';
+  return spawnSync(bin, ['--version'], { encoding: 'utf8' }).status === 0 ? bin : null;
 }
