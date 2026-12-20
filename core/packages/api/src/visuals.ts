@@ -673,13 +673,14 @@ export type DesignRefusalRule = DesignRule | typeof DESIGN_UNAVAILABLE_RULE;
 /**
  * True when the body has an end tag a browser reads as a bogus comment or whose text it drops:
  * `</` not followed by an ASCII letter (`</ x>`, `</1 x>`, `</>`), or an end tag with anything but
- * whitespace before its `>` (`</p data-x="...">`, `</p/>`). The page never shows that text, so a
+ * whitespace before its `>` (`</p data-x="...">`, `</p/>`, `</p_x>`), with the tag name
+ * read as `markupProblem` reads it. The page never shows that text, so a
  * person cannot see it, while an agent reading the raw file can. Fails closed: also hits the same
  * characters inside an attribute value or `<style>`.
  */
 function hiddenEndTag(body: string): boolean {
   for (let lt = body.indexOf('</'); lt >= 0; lt = body.indexOf('</', lt + 2)) {
-    const m = /^<\/[A-Za-z][^\s/>]*\s*(.)?/.exec(body.slice(lt, lt + 80));
+    const m = /^<\/[A-Za-z][A-Za-z0-9:-]*\s*(.)?/.exec(body.slice(lt, lt + 80));
     if (m?.[1] !== '>') return true;
   }
   return false;
