@@ -133,6 +133,8 @@ export interface OptionalActionHandlers {
   skills?: OptionalActionHandler<'skills'>;
   /** The machines screen: the slot VMs and CI runner VMs, bound always (`cli`, `console`). */
   machines?: OptionalActionHandler<'machines'>;
+  /** The Agents screen: the factory's agents and an app's view of them, bound always (`cli`, `console`). */
+  agents?: OptionalActionHandler<'agents'>;
   /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
   undo?: (input: UndoInput, caller: Caller) => Promise<UndoOutput>;
 }
@@ -754,6 +756,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     skills: 'status',
     // The machines screen: a read, as `status`.
     machines: 'status',
+    // The Agents screen: a read, at the level `pipeline` reads.
+    agents: 'status',
     undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----

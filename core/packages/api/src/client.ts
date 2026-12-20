@@ -96,6 +96,11 @@ export type ApiClient = {
    */
   machines?(input: OptionalActionInput<'machines'>): Promise<OptionalActionOutput<'machines'>>;
   /**
+   * The Agents screen: `agents`, an optional action. An older service answers `not-found`.
+   * Optional here so a hand-made client need not carry it.
+   */
+  agents?(input: OptionalActionInput<'agents'>): Promise<OptionalActionOutput<'agents'>>;
+  /**
    * V1 plan, item 7: `undo` (`UNDO_ACTION`). A service that does not serve it answers `not-found`.
    * Optional here so a hand-made client need not carry it.
    */
@@ -230,6 +235,9 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     // The machines screen.
     machines: (input: OptionalActionInput<'machines'>) =>
       post(OPTIONAL_ACTIONS.machines as unknown as Def, input) as Promise<OptionalActionOutput<'machines'>>,
+    // The Agents screen.
+    agents: (input: OptionalActionInput<'agents'>) =>
+      post(OPTIONAL_ACTIONS.agents as unknown as Def, input) as Promise<OptionalActionOutput<'agents'>>,
     // V1 plan, item 7.
     undo: (input: UndoInput) => post(UNDO_ACTION as unknown as Def, input) as Promise<UndoOutput>,
   } as Record<string, unknown>;
@@ -299,6 +307,8 @@ export interface ConsoleApiClient {
   skills(input: OptionalActionInput<'skills'>, userToken?: string): Promise<OptionalActionOutput<'skills'>>;
   /** The machines screen: the workspace slot VMs and the CI runner VMs, view only. */
   machines(input: OptionalActionInput<'machines'>, userToken?: string): Promise<OptionalActionOutput<'machines'>>;
+  /** The Agents screen: the factory's agents, what each is made of, and whether each runs for an app. */
+  agents(input: OptionalActionInput<'agents'>, userToken?: string): Promise<OptionalActionOutput<'agents'>>;
   /**
    * Inbox reads. `whoami`: who the console's caller is and what would pass now; with `signedInAt`
    * (when the GitHub sign-in finished) it also says when the 8-hour proof ends. `history`: finished
@@ -377,6 +387,7 @@ export function createConsoleApiClient(
     pipeline: (input, userToken) => optional(as(userToken).pipeline)(input),
     skills: (input, userToken) => optional(as(userToken).skills)(input),
     machines: (input, userToken) => optional(as(userToken).machines)(input),
+    agents: (input, userToken) => optional(as(userToken).agents)(input),
     // `ActionInput<'whoami'>` reads `{}` as a record of nothing, so the console's own field is cast in.
     whoami: (input, userToken) => as(userToken).whoami(input as ActionInput<'whoami'>),
     history: (input, userToken) => as(userToken).history(input),
