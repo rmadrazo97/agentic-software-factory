@@ -58,5 +58,11 @@ export const EGRESS_PLAN_RULES = {
 } as const;
 export type EgressPlanRule = (typeof EGRESS_PLAN_RULES)[keyof typeof EGRESS_PLAN_RULES];
 
+/**
+ * GitHub lists at most this many files of a pull request; a list this long may be cut (shared by
+ * `forge-github` and the service's auto-merge, which reads such a list as unknown).
+ */
+export const PULL_FILES_MAX = 3000;
+
 /** Item 3b: the most failures `Forge.failureAnnotations` gives for one commit, and the most characters of a message. */
 export const FAILURE_ANNOTATION_LIMITS = { max: 20, message: 2_000 } as const;

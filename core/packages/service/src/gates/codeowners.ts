@@ -7,6 +7,7 @@
 // (`coversFactoryConfig` in @asf/factory). Every rule still lists only the owner.
 import type { AppReviews } from '@asf/api';
 import { coversFactoryConfig } from '@asf/factory';
+import { PULL_FILES_MAX } from '@asf/seams';
 import type { CheckFailure } from './workflows.js';
 
 /** Where GitHub looks, in its order: the first one present is used. */
@@ -99,6 +100,21 @@ export function touchesOwnerPath(text: string, ownerLogin: string, files: readon
     for (const r of rules) if (codeownersPatternMatches(r.pattern, f)) last = r;
     return last?.owners.some((o) => o.toLowerCase() === want) === true;
   });
+}
+
+/**
+ * Decision 75, auto-merge's fact: whether the pull request touches an owner path, or null (refuse)
+ * when it cannot be known: no CODEOWNERS on the default branch, a diff that was not fully read, or
+ * a file list at GitHub's listing cap (`PULL_FILES_MAX`: it may be cut). Pure.
+ */
+export function ownerPathTouchedOf(
+  file: { text: string } | null,
+  ownerLogin: string,
+  files: readonly string[],
+  diffTruncated: boolean,
+): boolean | null {
+  if (file === null || diffTruncated || files.length >= PULL_FILES_MAX) return null;
+  return touchesOwnerPath(file.text, ownerLogin, files);
 }
 
 /**

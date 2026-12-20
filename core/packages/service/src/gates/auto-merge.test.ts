@@ -3,6 +3,7 @@
 // facts that merge are on a repo marked review-optional with the relaxed rules §11 accepts there.
 import { AUTO_MERGE_REFUSALS, CODE_HEALTH_STATUS, type EffectiveConfig } from '@asf/api';
 import type { BranchRules, Review } from '@asf/seams';
+import { PULL_FILES_MAX } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import {
   AUTO_MERGE_PROTECTED_PATHS,
@@ -15,7 +16,7 @@ import {
   reviewsMet,
   reviewsOptional,
 } from './auto-merge.js';
-import { touchesOwnerPath } from './codeowners.js';
+import { ownerPathTouchedOf, touchesOwnerPath } from './codeowners.js';
 
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -372,5 +373,29 @@ describe('cooldown-exception at merge (VS-3, inv-86)', () => {
       headSha: HEAD,
     };
     expect(autoMergeRefusals(facts({ run }))).toEqual(expect.arrayContaining(['not-lowest-tier']));
+  });
+});
+
+describe('decision 75: ownerPathTouchedOf, the merge-time fact (fails closed)', () => {
+  const CO = { text: '/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n' };
+  it('reads the files against CODEOWNERS; unknown is null', () => {
+    expect(ownerPathTouchedOf(CO, 'octo', ['src/x'], false)).toBe(false);
+    expect(ownerPathTouchedOf(CO, 'octo', ['.factory/x'], false)).toBe(true);
+    expect(ownerPathTouchedOf(null, 'octo', ['src/x'], false)).toBeNull();
+    expect(ownerPathTouchedOf(CO, 'octo', ['src/x'], true)).toBeNull();
+  });
+  it("a file list at GitHub's listing cap may be cut: null, so the merge is refused", () => {
+    const capped = Array.from({ length: PULL_FILES_MAX }, (_, i) => `src/f${i}.ts`);
+    expect(ownerPathTouchedOf(CO, 'octo', capped, false)).toBeNull();
+    expect(ownerPathTouchedOf(CO, 'octo', capped.slice(1), false)).toBe(false);
+    expect(
+      autoMergeRefusals(
+        facts({
+          rules: { ...OPEN, codeOwnerReview: true },
+          files: capped,
+          ownerPathTouched: ownerPathTouchedOf(CO, 'octo', capped, false),
+        }),
+      ),
+    ).toEqual(['reviews-required', 'data-unavailable']);
   });
 });

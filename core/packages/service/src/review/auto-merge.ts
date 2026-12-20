@@ -35,7 +35,7 @@ import {
   reviewsOptional,
 } from '../gates/auto-merge.js';
 import { joinReports } from '../gates/automerge.js';
-import { CODEOWNERS_PATHS, pickCodeowners, touchesOwnerPath } from '../gates/codeowners.js';
+import { CODEOWNERS_PATHS, ownerPathTouchedOf, pickCodeowners } from '../gates/codeowners.js';
 import { acceptedForAutoMerge } from '../intake/auto-accept.js';
 import { prUrl } from '../intake/common.js';
 import { mayComment } from '../items/updates.js';
@@ -310,14 +310,13 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest, mode: AutoMer
   }
   const reviews: Review[] | null = await ctx.forge.reviews(repo, pr.number).catch(() => null);
   // Decision 75: with code-owner review required, the owner is asked only when the change touches a
-  // path the default branch's CODEOWNERS gives them. Unread files or CODEOWNERS: null (refused).
+  // path the default branch's CODEOWNERS gives them. Unread or capped files, or no CODEOWNERS: null
+  // (refused).
   let ownerPathTouched: boolean | null | undefined;
   if (rules?.codeOwnerReview === true) {
     try {
       const read = await ctx.forge.readProtected(repo, [...CODEOWNERS_PATHS]);
-      const file = pickCodeowners(read.files);
-      ownerPathTouched =
-        file === null || truncated ? null : touchesOwnerPath(file.text, ctx.config.owner.login, pr.files);
+      ownerPathTouched = ownerPathTouchedOf(pickCodeowners(read.files), ctx.config.owner.login, pr.files, truncated);
     } catch {
       ownerPathTouched = null;
     }

@@ -12,11 +12,11 @@ import type {
   Repo,
   RepoPermission,
 } from '@asf/seams';
-import { ForgeError, REPO_PERMISSIONS } from '@asf/seams';
+import { ForgeError, PULL_FILES_MAX, REPO_PERMISSIONS } from '@asf/seams';
 import { isSha } from './names.js';
 
-/** GitHub lists at most this many files of a pull request; a list this long may be cut. */
-export const PULL_FILES_MAX = 3000;
+/** GitHub lists at most this many files of a pull request (`@asf/seams`); a list this long may be cut. */
+export { PULL_FILES_MAX };
 /** Commits of the default branch whose check runs `events` reads (the head first). */
 export const EVENT_COMMITS = 10;
 /** Pages of recently updated pull requests `events` reads (100 each). */
