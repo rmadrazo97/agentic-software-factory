@@ -10,7 +10,8 @@
 # - An environment `production`, deployment branches: the default branch only, holding the secret
 #   DEPLOY_HOOK_URL (the host's deploy hook URL). Without it the job fails; it never skips.
 # - Turn off the host's own deploy on push, so only this job deploys. Change `main` below if the
-#   default branch has another name, and `npm test` if the app tests another way.
+#   default branch has another name, and the Install or Test step if
+#   the app installs or tests another way.
 # The job is green when the host accepts the hook; the host then builds on its own.
 name: deploy
 
@@ -39,6 +40,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
+      - name: Install
+        run: |
+          if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ]; then npm ci; fi
       - name: Test
         run: npm test
       - name: Deploy

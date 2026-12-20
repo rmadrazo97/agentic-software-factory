@@ -46,7 +46,7 @@ for (const [file, secret] of Object.entries(TEMPLATES)) {
       assert.doesNotMatch(text, /pull_request|workflow_run|issue_comment|schedule|factory\//);
     });
 
-    it('reads the secret from the environment production, one deploy at a time, never cancelled', () => {
+    it('reads the secret from the environment production, one deploy at a time, a running one never cancelled', () => {
       assert.match(text, /^ {4}environment: production$/m);
       assert.match(text, /^concurrency:\n {2}group: deploy\n {2}cancel-in-progress: false$/m);
     });
@@ -72,12 +72,12 @@ for (const [file, secret] of Object.entries(TEMPLATES)) {
       assert.equal(text.split('persist-credentials: false').length - 1, checkouts);
     });
 
-    it('tests, then deploys; the secret reaches the deploy step only, through env', () => {
+    it('installs, tests, then deploys; the secret reaches the deploy step only, through env', () => {
       assert.deepEqual(
         steps(text)
           .filter((s) => s.run)
           .map((s) => s.name),
-        ['Test', 'Deploy'],
+        ['Install', 'Test', 'Deploy'],
       );
       for (const s of steps(text))
         if (s.run) assert.doesNotMatch(s.run, /\$\{\{/, `${s.name} expands an expression in its script`);

@@ -22,7 +22,7 @@ The workflow runs on a push to a literal branch name and on `workflow_dispatch` 
 | Cloudflare Workers (static assets or a Worker) | `cloudflare-workers.yml` | `CLOUDFLARE_API_TOKEN`: an API token with "Edit Cloudflare Workers" on that account only |
 | Render, Vercel, Netlify (a deploy hook) | `deploy-hook.yml` | `DEPLOY_HOOK_URL`: the host's deploy hook URL |
 
-Both run the app's tests first (`npm test` on Node 24), then deploy. Edit the `Test` step if the app tests another way, and `branches: [main]` if the default branch has another name. Keep the job name `deploy`.
+Both install the app's dependencies (`pnpm install --frozen-lockfile` or `npm ci`, from the lockfile; nothing without one) and run its tests (`npm test` on Node 24) first, then deploy. Edit the `Install` or `Test` step if the app does either another way, and `branches: [main]` if the default branch has another name. Keep the job name `deploy`.
 
 The Cloudflare template takes the account and routes from the app's own wrangler config. Nothing account-specific goes in the workflow.
 
@@ -43,7 +43,7 @@ If the secret is missing, the `Deploy` step fails red with `<NAME> is not set in
 
 - **A factory change merges:** the `deploy` job runs on the merge commit. Green is "deploy passed". The factory reports the check; it does not test the live site.
 - **Redeploy:** **Actions**, **deploy**, **Run workflow** on the default branch.
-- **Two merges close together:** they deploy one after the other, in order. A queued deploy is never cancelled.
+- **Merges close together:** one deploy runs at a time and a running deploy is never cancelled. GitHub keeps only the newest waiting run: an older waiting run is cancelled and shows as cancelled on its merge commit, while the newer run deploys the later commit, which contains it.
 - **A red deploy:** the check shows red on the merge commit. Fix forward with a new request, or revert the change on GitHub; the revert's merge deploys again.
 
 ## 5. What it does not do
