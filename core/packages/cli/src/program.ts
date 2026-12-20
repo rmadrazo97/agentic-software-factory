@@ -34,6 +34,7 @@ import { adjustCommand, assertAdjustPossible, assertNoAgentSession } from './com
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
 import { askCommand } from './commands/ask.js';
 import { cancelCommand } from './commands/cancel.js';
+import { contextCommand } from './commands/context.js';
 import {
   closeCommand,
   configCommand,
@@ -503,6 +504,23 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     )
     .option('--json', 'print the answer as JSON')
     .action(run(async (o: { json?: boolean }) => operationsCommand(deps, (await api()).client, o)));
+
+  // The context browser: the optional `contextFiles` and `contextFile` actions (cli and console only).
+  program
+    .command('context')
+    .description(
+      "An app's context files: long (AGENTS.md, context/), medium (recent answers), Shared (the control repo's) and short (build and fix reports); --show prints one, masked",
+    )
+    .argument('<app>', 'the app', parseAppName)
+    .option('--search <text>', 'only files whose name or text holds this (1 to 200 characters)')
+    .option('--show <path|step-id>', 'print one file: a listed path, or a short-memory report by its step ID')
+    .option('--shared', "with --show: the path is the control repo's (Shared)")
+    .option('--json', 'print the answer as JSON')
+    .action(
+      run(async (app: string, o: { search?: string; show?: string; shared?: boolean; json?: boolean }) =>
+        contextCommand(deps, (await api()).client, app, o),
+      ),
+    );
 
   program
     .command('retry')
