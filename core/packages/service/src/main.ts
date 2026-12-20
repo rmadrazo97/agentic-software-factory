@@ -110,6 +110,7 @@ import {
   type ServiceParts,
   type ServicePartsFactory,
 } from './loop.js';
+import { createMachinesRead, type SlotStats } from './machines/index.js';
 import { createOps, type DefencePageDeps, maliciousPageText, type OpsDeps, readOfferedImage } from './ops/index.js';
 import { createPackSource } from './packs/index.js';
 import { newProductSkillFiles } from './packs/new-product.js';
@@ -831,6 +832,16 @@ export async function startService(
       log: ctx.log,
       packs: packSource as SkillsPackReader,
     };
+    // The machines read, built once so its caches (the Lima list 15 s, each slot's stats 60 s) hold
+    // across requests. Any adapter but the PoC VM answers `not-local`.
+    const machines = createMachinesRead({
+      config: ctx.config,
+      sandbox: adapters.sandbox,
+      clock: ctx.clock,
+      mask: ctx.mask,
+      log: ctx.log,
+      ...slotStatsOf(adapters.sandbox),
+    });
     const api: HttpApi = createHttpApi({
       optional: {
         // V1 plan, item 7: always served.
@@ -866,6 +877,8 @@ export async function startService(
         pipeline: (input) => readPipeline(pipeline, input),
         // The Skills & tools screen: always bound, no switch; `cli` and `console` only.
         skills: (input) => readSkillsCatalogue(skillsCatalogue, input),
+        // The machines screen: always bound, no switch; `cli` and `console` only.
+        machines: (input) => machines(input),
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
@@ -1336,6 +1349,20 @@ function slotVmsOf(
   }
   const read = s.toolchains;
   return { slotVms: { count: Math.min(count, s.slots), toolchains: (k) => read.call(sandbox, k) } };
+}
+
+/**
+ * The machines screen: the PoC VM sandbox's read-only `stats` verb per slot, seen by its shape (as
+ * `vmToolchainsOf`): local mode's slot sandbox takes the slot; one VM's sandbox is slot 1 only.
+ */
+function slotStatsOf(sandbox: { adapter: string }): {
+  slotStats?: { count: number; stats(slot: number): Promise<SlotStats> };
+} {
+  const s = sandbox as { slots?: unknown; stats?: (slot?: number) => Promise<SlotStats> };
+  const read = s.stats;
+  if (sandbox.adapter !== 'poc-vm' || typeof read !== 'function') return {};
+  if (typeof s.slots === 'number') return { slotStats: { count: s.slots, stats: (k) => read.call(sandbox, k) } };
+  return { slotStats: { count: 1, stats: () => read.call(sandbox) } };
 }
 
 /** AU-7: the PoC VM sandbox's read-only `toolchains` verb, or nothing for any other adapter. */
