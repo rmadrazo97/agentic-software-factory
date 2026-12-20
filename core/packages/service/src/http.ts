@@ -736,6 +736,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     settingsPropose: 'replay',
     // plan-ofs WP7b: a read of the operations.
     operations: 'status',
+    // The context browser: reads, as `status`.
+    contextFiles: 'status',
+    contextFile: 'status',
     undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----

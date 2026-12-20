@@ -108,6 +108,7 @@ packages/service/src/publish/**                 WP-13   full
 packages/service/src/review/**                  WP-14   standard
 packages/service/src/gates/**                   WP-14   full
 packages/service/src/raise/**                   V5-6    full
+packages/service/src/context-files/**           CTX     standard
 e2e/**                                          WP-15   standard
 scripts/poc-setup.sh                            WP-16   standard
 scripts/poc.sh                                  WP-16   standard

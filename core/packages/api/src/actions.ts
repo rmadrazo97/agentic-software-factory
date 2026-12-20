@@ -26,6 +26,12 @@ import {
   TeamStatusSchema,
 } from './chat.js';
 import { ConfigViewSchema } from './config.js';
+import {
+  ContextFileInputSchema,
+  ContextFileOutputSchema,
+  ContextFilesInputSchema,
+  ContextFilesOutputSchema,
+} from './context-files.js';
 import { DecisionDoorSchema } from './decision-doors.js';
 import { LocalModeViewSchema } from './deploy.js';
 import { ChatUserKeySchema, type DoorKind } from './door.js';
@@ -2546,6 +2552,32 @@ export const OPTIONAL_ACTIONS = {
     doors: ['cli', 'mcp', 'console'],
     path: '/v1/operations',
     mcpTool: 'operations',
+    mutates: false,
+  }),
+  /**
+   * The context browser (`context-files.ts`): an app's long, medium and short memory, listed. Read
+   * only, at the level `status` needs; bound always, with no switch (as `undo`). `cli` and `console`
+   * only: short memory (a step's report) never reaches an agent (MCP, the session door) or a chat.
+   */
+  contextFiles: action({
+    name: 'contextFiles',
+    summary: "An app's context files: long, medium and short memory, with dates and review flags",
+    input: ContextFilesInputSchema,
+    output: ContextFilesOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/context/files',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /** One of those files' masked text, by its listed path or its step. The same doors and level. */
+  contextFile: action({
+    name: 'contextFile',
+    summary: 'One context file of an app, masked: by its listed path, or a step report by its step',
+    input: ContextFileInputSchema,
+    output: ContextFileOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/context/file',
+    mcpTool: null,
     mutates: false,
   }),
 } as const;

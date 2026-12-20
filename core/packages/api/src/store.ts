@@ -31,6 +31,7 @@ import type {
 } from './raise.js';
 import type {
   AppCheck,
+  AppStepReportText,
   Brief,
   BudgetQueuedRun,
   CredentialLease,
@@ -827,6 +828,11 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   setStepReport(i: { runId: string; stepId: string; maskedReport: string; expiresAt: Date }): Promise<void>;
   /** The stored reports of a run's steps, in `seq` order. A step with none, or an expired one, is left out. */
   listStepReports(runId: string): Promise<StepReportText[]>;
+  /**
+   * The context browser: the unexpired step reports of `app`'s runs, newest first (the text's
+   * `created_at`, then the step's `seq`), at most `limit` (1 to 1,000). Another app's are never read.
+   */
+  listAppStepReports(app: string, o: { limit: number }): Promise<AppStepReportText[]>;
   getStep(id: string): Promise<RunStep | null>;
   listSteps(f: { runId?: string; workItemId?: string }): Promise<RunStep[]>;
   /**

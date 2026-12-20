@@ -224,6 +224,8 @@ export {
   worstCaseMicros,
 } from '@asf/api';
 export type * from './advisory.js';
+// How many commits behind a context file is (moved from `@asf/ask`).
+export { commitsBehind } from './behind.js';
 export { systemClock } from './clock.js';
 export * from './dump-store.js';
 export * from './errors.js';

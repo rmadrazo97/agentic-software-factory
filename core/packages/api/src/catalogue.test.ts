@@ -85,7 +85,14 @@ describe('catalogue', () => {
       const signedIn = (CONSOLE_SIGNED_IN_ACTIONS as readonly string[]).includes(n);
       expect(ACTIONS[n].mutates && !proofed.includes(n), n).toBe(signedIn);
     }
-    for (const n of ['learnSuggestions', 'vmToolchains', 'slots', 'operations'] as const) {
+    for (const n of [
+      'learnSuggestions',
+      'vmToolchains',
+      'slots',
+      'operations',
+      'contextFiles',
+      'contextFile',
+    ] as const) {
       expect(OPTIONAL_ACTIONS[n].doors, n).toContain('console');
       expect(OPTIONAL_ACTIONS[n].mutates, n).toBe(false);
     }

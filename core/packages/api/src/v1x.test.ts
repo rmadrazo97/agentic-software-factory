@@ -182,6 +182,9 @@ describe('ASK', () => {
       'settingsPropose',
       // plan-ofs WP7b
       'operations',
+      // The context browser
+      'contextFiles',
+      'contextFile',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');
