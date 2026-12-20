@@ -53,6 +53,8 @@ describe('the context browser', () => {
     path: string | null;
     reports: Record<string, AppStepReportText[]>;
     warnings: string[];
+    /** More listed apps, beside `web` and `blog`. */
+    apps: Record<string, { repo: Repo; path?: string }>;
   };
 
   async function world(app: Record<string, string | Buffer>, control: Record<string, string | Buffer> = {}) {
@@ -85,7 +87,14 @@ describe('the context browser', () => {
   beforeEach(async () => {
     await loadMap();
     forge = new FakeForge();
-    state = { deny: ['.env*', 'context/private/**'], control: CONTROL, path: null, reports: {}, warnings: [] };
+    state = {
+      deny: ['.env*', 'context/private/**'],
+      control: CONTROL,
+      path: null,
+      reports: {},
+      warnings: [],
+      apps: {},
+    };
     const log = (level: string) => (event: string, fields?: object) => {
       if (level === 'warn') state.warnings.push(JSON.stringify({ event, ...fields }));
     };
@@ -107,6 +116,7 @@ describe('the context browser', () => {
             apps: {
               web: { repo: APP, ...(state.path === null ? {} : { path: state.path }) },
               blog: { repo: { owner: 'o', name: 'blog' } },
+              ...state.apps,
             },
             policy: { deny: state.deny, apps: {} },
           }) as unknown as EffectiveConfig,
@@ -224,6 +234,24 @@ describe('the context browser', () => {
       ['app', 'apps/web/AGENTS.md'],
       ['shared', 'AGENTS.md'],
     ]);
+  });
+
+  it('Shared with the control repo a listed app at its root: its root files, less a deeper app’s', async () => {
+    await world(
+      { 'apps/web/AGENTS.md': 'Web.', 'apps/web/context/a.md': 'A.' },
+      { 'AGENTS.md': 'Control.', 'context/terms.md': 'Terms.', 'context/docs/x.md': 'Docs app.' },
+    );
+    state.path = 'apps/web';
+    state.apps = { factory: { repo: CONTROL }, docs: { repo: CONTROL, path: 'context/docs' } };
+    const out = await list();
+    expect(out.files.map((f) => [f.scope, f.path])).toEqual([
+      ['app', 'apps/web/AGENTS.md'],
+      ['app', 'apps/web/context/a.md'],
+      ['shared', 'AGENTS.md'],
+      ['shared', 'context/terms.md'],
+    ]);
+    expect((await read('context/terms.md', 'shared')).body).toBe('Terms.');
+    await expect(read('context/docs/x.md', 'shared')).rejects.toMatchObject({ code: 'not-found' });
   });
 
   it('a repo that cannot be read gives a null commit and no rows; the rest still answers', async () => {
@@ -353,6 +381,17 @@ describe('the context browser', () => {
     const left = out.files.filter((f) => f.leftOut === 'no-room');
     expect(left.map((f) => f.path)).toEqual(['context/n60.md']);
     expect((await read('context/n60.md')).body).toBe('Note 60.');
+  });
+
+  it('caps: a recent file whose name does not parse is other wherever the batch left it, never read', async () => {
+    const files: Record<string, string> = { 'context/recent/notes.md': 'Odd name.' };
+    for (let i = 0; i < 60; i++)
+      files[`context/recent/2026-12-${String(1 + (i % 9)).padStart(2, '0')}-GH-${i}.md`] = `A ${i}.`;
+    await world(files);
+    const odd = await row('context/recent/notes.md');
+    expect(odd).toMatchObject({ kind: 'medium', leftOut: 'other' });
+    expect(odd?.key).toBeUndefined();
+    await expect(read('context/recent/notes.md')).rejects.toMatchObject({ code: 'not-found' });
   });
 });
 

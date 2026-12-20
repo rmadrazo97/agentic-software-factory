@@ -3,8 +3,8 @@
 //   notes are (`readNotes`, `readAgentsFile`, the same 16-commit cache), then held to the same
 //   guards: another app's paths (`outsideAppPaths`) are not listed, a refused path
 //   (`contextRefusal` with the deny list and the review scope) is listed with why, never read.
-// - Shared: the control repo's root `AGENTS.md` and `context/**` (not `context/recent/`), the same way;
-//   skipped when the app's repo is the control repo at its root (no file twice).
+// - Shared: the control repo's root `AGENTS.md` and `context/**` (not `context/recent/`), the same way,
+//   less a deeper app's paths; skipped when the app's repo is the control repo at its root (no file twice).
 // - Short: the app's unexpired build and fix reports, rendered by the service (`short.ts`).
 // Nothing here is stored. A repo that cannot be read gives no rows and a null commit; the log gets
 // the app, the part and counts, never a path or a word of a file.
@@ -148,8 +148,10 @@ async function gitPart(
     };
     if (kind === 'medium') {
       const named = parseRecentNotePath(f.path, i.root);
-      if (named === null) leftOut ??= 'other';
-      else {
+      // A name that does not parse is never read, wherever the batch left it ('no-room' is read alone).
+      if (named === null) {
+        if (leftOut === undefined || leftOut === 'no-room') leftOut = 'other';
+      } else {
         row.key = named.key;
         row.expiresAt = iso(new Date(Date.parse(`${named.date}T00:00:00Z`) + TEXT_TTL_DAYS * DAY_MS));
       }
@@ -184,9 +186,16 @@ async function listing(ctx: ContextFilesCtx, app: string): Promise<Listing> {
   const root = appRootOf(config, app);
   const control = ctx.config.controlRepo;
   const sharedSkipped = sameRepo(repo, control) && root === '';
+  // Shared is the control repo's root files: a listed app at its root owns them too, so only a
+  // deeper app's paths (or ones nobody can own) are left out of it.
+  const controlRootApps = Object.keys(config.apps).filter(
+    (n) => sameRepo(config.apps[n]?.repo as Repo, control) && appRootOf(config, n) === '',
+  );
   const [own, shared, reports] = await Promise.all([
     gitPart(ctx, app, { scope: 'app', repo, root, apps: [app] }),
-    sharedSkipped ? Promise.resolve(null) : gitPart(ctx, app, { scope: 'shared', repo: control, root: '', apps: [] }),
+    sharedSkipped
+      ? Promise.resolve(null)
+      : gitPart(ctx, app, { scope: 'shared', repo: control, root: '', apps: controlRootApps }),
     ctx.store.listAppStepReports(app, { limit: CONTEXT_FILES_LIMITS.reports }).catch((e: unknown) => {
       ctx.log.warn('context.files.unreadable', { app, part: 'short', error: e instanceof Error ? e.name : 'unknown' });
       return [] as AppStepReportText[];
