@@ -888,10 +888,17 @@ describe('the agents read', { timeout: 60_000 }, () => {
     state.config = { addOnPacks: {}, attended: null };
     expect(agent(await read(), 'session').status).toBe('off');
     expect(long).toBe(masked);
-    // A new pin is a new scope: the bodies are masked again.
-    state.config = { addOnPacks: {}, pack: lock('core', 'e') };
-    await read();
-    expect(long).toBeGreaterThan(masked);
+    // A new commit is a new scope: a changed body is served as it is now, never the cached one.
+    const before = agent(first, 'implement').layers[0]?.body ?? '';
+    expect(before).not.toContain('Changed build prompt.');
+    await control({
+      ...vendored('core'),
+      '.factory/factory.yaml': ofsFactoryYaml(['core']),
+      '.factory/stages/build.md': '# Build\n\nChanged build prompt.\n',
+    });
+    state.config = { addOnPacks: {} };
+    const changed = agent(await read(), 'implement').layers[0];
+    expect(changed).toMatchObject({ ref: '.factory/stages/build.md', body: '# Build\n\nChanged build prompt.\n' });
   });
 
   it('`__proto__` and `constructor` worker ids stay plain entries', async () => {
