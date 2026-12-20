@@ -208,7 +208,8 @@ async function listing(ctx: ContextFilesCtx, app: string): Promise<Listing> {
   }));
   return {
     app,
-    commits: { app: own?.commit ?? null, shared: shared?.commit ?? null },
+    // Skipped as Shared: the control repo is the app's, read once at the app's commit.
+    commits: { app: own?.commit ?? null, shared: sharedSkipped ? (own?.commit ?? null) : (shared?.commit ?? null) },
     entries: [...(own?.entries ?? []), ...(shared?.entries ?? []), ...short],
     truncated:
       (own?.truncated ?? false) || (shared?.truncated ?? false) || reports.length >= CONTEXT_FILES_LIMITS.reports,

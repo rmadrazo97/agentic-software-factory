@@ -212,7 +212,9 @@ describe('the context browser', () => {
     await world({ 'AGENTS.md': 'Both.' });
     state.control = APP;
     const out = await list();
-    expect(out.commits.shared).toBeNull();
+    // The control repo was read, once, as the app's.
+    expect(out.commits.shared).toBe(out.commits.app);
+    expect(out.commits.app).not.toBeNull();
     expect(out.files.map((f) => [f.scope, f.path])).toEqual([['app', 'AGENTS.md']]);
     // At an app root of the control repo, its root files are the Shared ones.
     state.path = 'apps/web';
