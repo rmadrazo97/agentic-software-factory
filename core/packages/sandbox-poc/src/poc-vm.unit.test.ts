@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { utf8Capped } from './call.js';
 import type { RunnerChannel } from './channel.js';
 import { PocVmSandbox } from './poc-vm.js';
+import { parseStats } from './protocol.js';
 
 /** A channel whose "runner" is a shell script; the verb and its arguments land in $1.. */
 const script = (body: string): RunnerChannel => ({ prefix: ['/bin/sh', '-c', body, 'runner'] });
@@ -110,5 +111,69 @@ describe('utf8Capped', () => {
       expect(s.startsWith(out)).toBe(true);
     }
     expect(Buffer.byteLength(utf8Capped(Buffer.alloc(100, 0xff), 10))).toBeLessThanOrEqual(10);
+  });
+});
+
+describe('PocVmSandbox stats (the machines screen)', () => {
+  it('sends the bare verb and parses only validated lines', async () => {
+    const out = [
+      'os=Example Linux 1.0 (test)',
+      'mem_total_bytes=2147483648',
+      'mem_available_bytes=1073741824',
+      'disk_total_bytes=21474836480',
+      'disk_used_bytes=5368709120',
+      'uptime_seconds=3600',
+    ].join('\\n');
+    const s = sb(`[ "$#" = 1 ] && [ "$1" = stats ] || exit 9; printf '${out}\\n'`);
+    expect(await s.stats()).toEqual({
+      os: 'Example Linux 1.0 (test)',
+      memTotalBytes: 2147483648,
+      memAvailableBytes: 1073741824,
+      diskTotalBytes: 21474836480,
+      diskUsedBytes: 5368709120,
+      uptimeSeconds: 3600,
+    });
+  });
+
+  it('an older runner (`unknown verb`, exit 2) fails; a hung channel is cut', async () => {
+    expect(await codeOf(sb('echo "asf-runner: unknown verb" >&2; exit 2').stats())).toBe('internal');
+    expect(await codeOf(sb('sleep 30', { callTimeoutMs: 300 }).stats())).toBe('transport');
+  }, 20_000);
+});
+
+describe('parseStats', () => {
+  it('keeps the first valid value of each key; drops bad values, unknown keys and markup', () => {
+    const v = parseStats(
+      [
+        'os=<script>',
+        'os=Example Linux',
+        'mem_total_bytes=-1',
+        'mem_total_bytes=12x',
+        'mem_total_bytes=100',
+        'mem_total_bytes=200',
+        'disk_used_bytes=99999999999999999',
+        '__proto__=1',
+        'constructor=1',
+        'uptime_seconds=1.5',
+        'garbage',
+        '=5',
+      ].join('\n'),
+    );
+    expect(v).toEqual({
+      os: 'Example Linux',
+      memTotalBytes: 100,
+      memAvailableBytes: null,
+      diskTotalBytes: null,
+      diskUsedBytes: null,
+      uptimeSeconds: null,
+    });
+    expect(parseStats('')).toEqual({
+      os: null,
+      memTotalBytes: null,
+      memAvailableBytes: null,
+      diskTotalBytes: null,
+      diskUsedBytes: null,
+      uptimeSeconds: null,
+    });
   });
 });

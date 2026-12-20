@@ -20,11 +20,13 @@ export {
   isRunnerRelPath,
   parseList,
   parseRefusals,
+  parseStats,
   parseStatus,
   RUNNER_EXIT,
   type RunnerStatus,
   STATUS_TAG,
   seamExitCode,
+  type VmStats,
 } from './protocol.js';
 // Decision 93: one Lima VM per slot.
 export { SLOT_BUSY, SlotSandbox } from './slots.js';

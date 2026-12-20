@@ -149,6 +149,39 @@ unprivileged_cases() {
   out=$(user_runner toolchains 2>&1)
   check 'AU-7: toolchains exits 0 and prints only node/rust version lines' \
     test "$?" = 0 -a -z "$(printf '%s\n' "$out" | grep -Ev '^((node|rust) [0-9]+\.[0-9]+\.[0-9]+)?$')"
+  # The machines screen: the stats read takes no argument, prints only validated key=value lines,
+  # takes no lock and kills nothing (a live step's process survives it).
+  user_runner stats extra >/dev/null 2>&1
+  check 'stats takes no argument' test $? = 2
+  out=$(user_runner stats 2>/dev/null)
+  check 'stats exits 0 and prints only validated key=value lines' \
+    test "$?" = 0 -a -z "$(printf '%s\n' "$out" |
+      grep -Ev '^(os=[A-Za-z0-9][A-Za-z0-9 ._()/+,:-]{0,99}|(mem_total|mem_available|disk_total|disk_used)_bytes=[0-9]+|uptime_seconds=[0-9]+)?$')"
+  if [ -r /proc/meminfo ] && [ -r /proc/uptime ]; then
+    check 'stats reports memory, disk and uptime on Linux' \
+      test -n "$(printf '%s\n' "$out" | grep -E '^mem_total_bytes=[1-9]')" \
+      -a -n "$(printf '%s\n' "$out" | grep -E '^mem_available_bytes=[0-9]')" \
+      -a -n "$(printf '%s\n' "$out" | grep -E '^disk_total_bytes=[1-9]')" \
+      -a -n "$(printf '%s\n' "$out" | grep -E '^uptime_seconds=[0-9]')"
+  fi
+  sleep 60 &
+  local live=$!
+  user_runner stats >/dev/null 2>&1
+  check 'stats kills nothing' kill -0 "$live"
+  kill "$live" 2>/dev/null
+  wait "$live" 2>/dev/null
+  if command -v flock >/dev/null 2>&1; then
+    (
+      exec 9>>"$TMP/user-runs.lock"
+      flock 9
+      sleep 3
+    ) &
+    local holder=$!
+    sleep 0.5
+    ASF_RUNNER_MODE=user ASF_RUNNER_CONF=$TMP/user.conf timeout 2 bash "$RUNNER" stats >/dev/null 2>&1
+    check 'stats answers while the runner lock is held' test $? = 0
+    wait "$holder" 2>/dev/null
+  fi
   user_runner destroy r1 s1 && user_runner destroy r1 s1
   check 'user mode: destroy is idempotent' test $? = 0
   check 'user mode: destroy removes the folder' test ! -e "$TMP/user-runs/r1/s1"

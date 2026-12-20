@@ -44,6 +44,16 @@ class FakeVm {
   async toolchains(): Promise<string> {
     return `${this.name} toolchains`;
   }
+  async stats() {
+    return {
+      os: this.name,
+      memTotalBytes: null,
+      memAvailableBytes: null,
+      diskTotalBytes: null,
+      diskUsedBytes: null,
+      uptimeSeconds: null,
+    };
+  }
   delivers() {
     return { isolation: {}, egress: {} };
   }
@@ -79,6 +89,9 @@ describe('SlotSandbox', () => {
     expect(sb.slots).toBe(2);
     expect(await sb.toolchains()).toBe('vm1 toolchains');
     expect(await sb.toolchains(2)).toBe('vm2 toolchains');
+    expect((await sb.stats()).os).toBe('vm1');
+    expect((await sb.stats(2)).os).toBe('vm2');
+    await expect(sb.stats(3)).rejects.toThrow('no such slot VM');
   });
 
   it('refuses a second live step in one slot VM (`slot-busy`), and takes it once the first ends', async () => {

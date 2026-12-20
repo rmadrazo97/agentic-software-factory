@@ -151,3 +151,53 @@ export function runnerReason(stderr: string): string | null {
   }
   return null;
 }
+
+/**
+ * The machines screen: what the runner's read-only `stats` verb printed, each value null when the
+ * line is absent or does not parse. `os` is the guest's `PRETTY_NAME`; the rest are whole numbers.
+ */
+export interface VmStats {
+  os: string | null;
+  memTotalBytes: number | null;
+  memAvailableBytes: number | null;
+  diskTotalBytes: number | null;
+  diskUsedBytes: number | null;
+  uptimeSeconds: number | null;
+}
+
+const STATS_OS = /^[A-Za-z0-9][A-Za-z0-9 ._()/+,:-]{0,99}$/;
+const STATS_NUM = /^[0-9]{1,16}$/;
+const STATS_KEYS = {
+  mem_total_bytes: 'memTotalBytes',
+  mem_available_bytes: 'memAvailableBytes',
+  disk_total_bytes: 'diskTotalBytes',
+  disk_used_bytes: 'diskUsedBytes',
+  uptime_seconds: 'uptimeSeconds',
+} as const;
+
+/** Parses the `stats` verb's `key=value` lines; an unknown key, a bad value or a repeat is ignored. */
+export function parseStats(stdout: string): VmStats {
+  const out: VmStats = {
+    os: null,
+    memTotalBytes: null,
+    memAvailableBytes: null,
+    diskTotalBytes: null,
+    diskUsedBytes: null,
+    uptimeSeconds: null,
+  };
+  for (const line of stdout.split('\n').slice(0, 32)) {
+    const eq = line.indexOf('=');
+    if (eq < 1) continue;
+    const key = line.slice(0, eq);
+    const value = line.slice(eq + 1);
+    if (key === 'os') {
+      if (out.os === null && STATS_OS.test(value)) out.os = value;
+      continue;
+    }
+    if (!Object.hasOwn(STATS_KEYS, key) || !STATS_NUM.test(value)) continue;
+    const field = STATS_KEYS[key as keyof typeof STATS_KEYS];
+    const n = Number(value);
+    if (out[field] === null && Number.isSafeInteger(n)) out[field] = n;
+  }
+  return out;
+}
