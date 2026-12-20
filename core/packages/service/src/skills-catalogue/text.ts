@@ -98,7 +98,8 @@ export function workerFrontmatter(bytes: Uint8Array | null): {
     const r = x as Record<string, unknown>;
     const tools = Array.isArray(r.tools) && r.tools.every((t) => typeof t === 'string') ? (r.tools as string[]) : null;
     return {
-      pack: typeof r.pack === 'string' ? r.pack : null,
+      // An empty pack is no pack (the skill's folder prefix names it).
+      pack: typeof r.pack === 'string' && r.pack !== '' ? r.pack : null,
       agentRef: typeof r.agentRef === 'string' ? r.agentRef : null,
       tools,
     };

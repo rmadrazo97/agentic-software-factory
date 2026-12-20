@@ -695,7 +695,8 @@ function shown(f: Found, bytes: Uint8Array | null, mask: Mask, left: { bytes: nu
     id: named(f.id, mask),
     ref: named(f.ref, mask),
     source: f.source,
-    pack: f.pack,
+    // A kit's pack is its worker.md's `x-asf.pack` (any text): masked and cut as every name.
+    pack: f.pack === null ? null : named(f.pack, mask),
     kind: f.kind,
     path: named(f.path, mask, SKILLS_CATALOGUE_LIMITS.text),
     url: servedUrl(f.url, mask),

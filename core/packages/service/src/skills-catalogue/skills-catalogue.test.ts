@@ -481,6 +481,30 @@ describe('the skills read', () => {
     expect(byPath(asked, '.factory/skills/core-raise/SKILL.md')?.usedBy.stages).toEqual(['ask']);
   }, 30_000);
 
+  it('OFS: a kit’s x-asf.pack is masked and cut; an empty one falls back to the folder prefix', async () => {
+    state.ofs = true;
+    const worker = (pack: string) =>
+      `---\ndescription: x\nx-asf:\n  pack: ${JSON.stringify(pack)}\n  agentRef: core:w\n---\n# W\n`;
+    const kit = (pack: string) => ({
+      '.factory/factory.yaml': 'schemaVersion: "0.1"\nname: f\n',
+      '.factory/workers/w/worker.md': worker(pack),
+      '.factory/workers/w/skills/core-k/SKILL.md': skillMd('core-k', 'Kit.'),
+    });
+    state.config = { addOnPacks: {} };
+    const at = (out: SkillsCatalogueOutput) => byPath(out, '.factory/workers/w/skills/core-k/SKILL.md');
+
+    await control(kit(SECRET));
+    const secret = await read();
+    expect(JSON.stringify(secret)).not.toContain(SECRET);
+    expect(at(secret)?.pack).not.toBeNull();
+
+    await control(kit(''));
+    expect(at(await read())?.pack).toBe('core');
+
+    await control(kit('p'.repeat(300)));
+    expect(at(await read())?.pack?.length).toBeLessThanOrEqual(200);
+  }, 30_000);
+
   it('a description over the cap is not shown (never masked); a URL over the schema cap is null', async () => {
     await control({
       '.factory/factory.yaml': LEGACY_YAML,
