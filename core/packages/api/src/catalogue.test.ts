@@ -95,6 +95,7 @@ describe('catalogue', () => {
       'pipeline',
       'skills',
       'machines',
+      'agents',
     ] as const) {
       expect(OPTIONAL_ACTIONS[n].doors, n).toContain('console');
       expect(OPTIONAL_ACTIONS[n].mutates, n).toBe(false);

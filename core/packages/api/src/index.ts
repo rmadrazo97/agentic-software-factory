@@ -1,5 +1,7 @@
 export * from './accept.js';
 export * from './actions.js';
+// The Agents screen: the `agents` read.
+export * from './agents.js';
 // An app's colour and its related apps, as code.
 export * from './app-display.js';
 // AU-8 (issues 14, 29): skills in tiers.

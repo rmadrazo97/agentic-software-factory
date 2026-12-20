@@ -11,6 +11,7 @@
 // `Authorization: Bearer <api token>` and `x-asf-door: <kind>`; 200 carries the output,
 // anything else the `ApiErrorBody`. Outputs are already masked by the service.
 import { z } from 'zod';
+import { AgentsInputSchema, AgentsOutputSchema } from './agents.js';
 import { AppOnboardDisplaySchema, AppRelatedSchema } from './app-display.js';
 import { AskInputSchema, AskReplySchema } from './ask.js';
 import {
@@ -2627,6 +2628,22 @@ export const OPTIONAL_ACTIONS = {
     output: MachinesOutputSchema,
     doors: ['cli', 'console'],
     path: '/v1/machines',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * The Agents screen (`agents.ts`): the factory's agents as distinct workers, what each is made of,
+   * whether it runs for an app and how. Read only, at the level `pipeline` reads; bound always, with no
+   * switch. `cli` and `console` only, as the pipeline screen.
+   */
+  agents: action({
+    name: 'agents',
+    summary:
+      "The factory's agents: what each is made of, who it hands work to, whether it runs for an app and how (read only)",
+    input: AgentsInputSchema,
+    output: AgentsOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/agents',
     mcpTool: null,
     mutates: false,
   }),

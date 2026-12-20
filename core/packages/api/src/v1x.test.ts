@@ -191,6 +191,8 @@ describe('ASK', () => {
       'skills',
       // The machines screen
       'machines',
+      // The Agents screen
+      'agents',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');
