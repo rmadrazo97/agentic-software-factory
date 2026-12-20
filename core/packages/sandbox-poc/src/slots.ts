@@ -26,6 +26,7 @@ import {
   SandboxRefused,
 } from '@asf/seams';
 import type { PocVmSandbox } from './poc-vm.js';
+import type { VmStats } from './protocol.js';
 
 /** The rule a `create` in a slot whose VM still holds a live step is refused with. */
 export const SLOT_BUSY = 'slot-busy';
@@ -59,6 +60,11 @@ export class SlotSandbox implements Sandbox {
   /** AU-7 per slot: slot k's VM toolchain manifest (default slot 1, as `PocVmSandbox.toolchains`). */
   async toolchains(slot = 1): Promise<string> {
     return this.vm(slot).toolchains();
+  }
+
+  /** The machines screen per slot: slot k's VM stats (default slot 1, as `PocVmSandbox.stats`). */
+  async stats(slot = 1): Promise<VmStats> {
+    return this.vm(slot).stats();
   }
 
   delivers(): { isolation: Delivered; egress: Egress } {

@@ -18,13 +18,16 @@
 #   toolchains                       AU-7: "node <x.y.z>" and "rust <x.y.z>" from the root-owned
 #                                    manifest vm/toolchain.sh writes (/etc/asf/toolchains); read
 #                                    only, no lock, nothing else of the file is printed
+#   stats                            the machines screen: the guest's OS name, memory, root disk
+#                                    and uptime as validated `key=value` lines (read only, no lock,
+#                                    kills nothing; safe beside a live step)
 #
 # exec reads a header from stdin before the child's stdin, NUL-terminated fields:
 #   ASF-EXEC-1, cwd (relative to the step folder), argc, argv..., envc, NAME=VALUE...
 # and reports, as the last line on stderr after every run-user process is gone:
 #   ASF-RUNNER-STATUS <exit code> <timed out 0|1>
 #
-# Every verb but `list` holds one lock (/run/asf-runner.lock), so a `destroy` never runs in the
+# Every verb but `list`, `toolchains` and `stats` holds one lock (/run/asf-runner.lock), so a `destroy` never runs in the
 # middle of another verb's setup: exec holds it until its child is started, and checks again
 # that the step exists once it has it.
 #
@@ -827,6 +830,49 @@ cmd_toolchains() {
   return 0
 }
 
+# The machines screen: what the guest says of itself, from fixed reads only (no argument reaches
+# any of them). Prints only lines it has validated, each value an integer but `os`; a read that fails
+# or does not parse prints nothing for its keys:
+#   os=<PRETTY_NAME of /etc/os-release, when the file it resolves to is root's>
+#   mem_total_bytes=<n> mem_available_bytes=<n>   from /proc/meminfo (MemTotal, MemAvailable)
+#   disk_total_bytes=<n> disk_used_bytes=<n>      from `df -B1 -P /`
+#   uptime_seconds=<n>                            from /proc/uptime, whole seconds since boot
+readonly OS_RELEASE=/etc/os-release
+readonly NUM_RE='^[0-9]{1,15}$'
+cmd_stats() {
+  local f v k n u total='' avail='' size='' used='' up=''
+  # /etc/os-release is usually a link into /usr/lib: follow it, and read the file only when root owns it.
+  f=$(realpath -e -- "$OS_RELEASE" 2>/dev/null) || f=''
+  if [ -n "$f" ] && [ -f "$f" ] && [ "$(owner_of "$f")" = 0 ]; then
+    v=$(head -c 4096 -- "$f" | sed -n 's/^PRETTY_NAME=//p' | head -n 1)
+    v=${v#\"}
+    v=${v%\"}
+    [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9\ ._()/+,:-]{0,99}$ ]] && printf 'os=%s\n' "$v"
+  fi
+  if [ -r /proc/meminfo ]; then
+    while read -r k n u; do
+      [ "$u" = kB ] || continue
+      case $k in
+      MemTotal:) total=$n ;;
+      MemAvailable:) avail=$n ;;
+      esac
+    done < <(head -c 65536 /proc/meminfo)
+    if [[ $total =~ $NUM_RE && $avail =~ $NUM_RE ]]; then
+      printf 'mem_total_bytes=%d\nmem_available_bytes=%d\n' "$((10#$total * 1024))" "$((10#$avail * 1024))"
+    fi
+  fi
+  { read -r _ && read -r _ size used _; } < <(timeout 2 df -B1 -P -- / 2>/dev/null)
+  if [[ $size =~ $NUM_RE && $used =~ $NUM_RE ]]; then
+    printf 'disk_total_bytes=%d\ndisk_used_bytes=%d\n' "$((10#$size))" "$((10#$used))"
+  fi
+  if [ -r /proc/uptime ]; then
+    read -r up _ </proc/uptime
+    up=${up%%.*}
+    [[ $up =~ $NUM_RE ]] && printf 'uptime_seconds=%d\n' "$((10#$up))"
+  fi
+  return 0
+}
+
 # ---- entry ----
 
 main() {
@@ -877,6 +923,12 @@ main() {
     # AU-7: what `factory status` shows as found. Read-only; validated lines only.
     [ "$n" = 1 ] || die "$E_USAGE" "usage: toolchains"
     cmd_toolchains
+    exit 0
+    ;;
+  stats)
+    # The machines screen: what the guest says of itself. Read-only, no lock, kills nothing.
+    [ "$n" = 1 ] || die "$E_USAGE" "usage: stats"
+    cmd_stats
     exit 0
     ;;
   *) die "$E_USAGE" "unknown verb" ;;

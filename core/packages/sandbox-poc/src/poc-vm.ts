@@ -33,10 +33,12 @@ import {
   KILL_AFTER_SECONDS,
   parseList,
   parseRefusals,
+  parseStats,
   parseStatus,
   RUNNER_EXIT,
   runnerReason,
   seamExitCode,
+  type VmStats,
 } from './protocol.js';
 import { guardTar } from './tar-guard.js';
 
@@ -55,6 +57,8 @@ export interface PocVmOptions {
 }
 
 const STDERR_HEAD_FOR_ERRORS = 4096;
+/** The machines screen's `stats` read is cut here: the whole answer stays under the console proxy's 10 s. */
+export const STATS_TIMEOUT_MS = 3000;
 /** Tar headers and padding on top of the content caps the publish step enforces. */
 const GET_TAR_CAP = WORKTREE_TAR_CAPS.maxTotalBytes + WORKTREE_TAR_CAPS.maxEntries * 2048 + 1024 * 1024;
 
@@ -175,6 +179,21 @@ export class PocVmSandbox implements Sandbox {
     const r = await this.call('toolchains', [], { stdoutKeep: 4096 });
     if (r.code !== RUNNER_EXIT.ok) this.fail('toolchains', r);
     return r.stdout.toString('utf8');
+  }
+
+  /**
+   * The machines screen: the guest's OS name, memory, root disk and uptime, from the runner's
+   * read-only `stats` verb (no lock, kills nothing: safe beside a live step). Not part of the
+   * `Sandbox` seam. The call is cut at `STATS_TIMEOUT_MS` (the channel child is killed); a runner
+   * older than the verb answers `unknown verb`, which fails as any other runner failure.
+   */
+  async stats(): Promise<VmStats> {
+    const r = await this.call('stats', [], {
+      stdoutKeep: 4096,
+      backstopMs: Math.min(this.callTimeoutMs, STATS_TIMEOUT_MS),
+    });
+    if (r.code !== RUNNER_EXIT.ok) this.fail('stats', r);
+    return parseStats(r.stdout.toString('utf8'));
   }
 
   private async call(
