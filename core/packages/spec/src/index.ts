@@ -25,12 +25,15 @@ export { checkModelMap, loadModelMap, MODELS_FILE } from './model-map.js';
 export type { OnboardingResult } from './onboard/render.js';
 export { LEVEL_TRIGGERS, renderOnboarding } from './onboard/render.js';
 export {
+  ADD_ON_AGENT_SKILLS,
   ADD_ON_PACK_ENTRIES_MAX,
   AddOnPackError,
   addOnKitText,
   type LoadAddOnPackInput,
   loadAddOnPack,
 } from './pack/addon.js';
+// The Skills & tools screen: which core pack skills each step kind's kit text composes (legacy tree).
+export { PACK_KIT_COMPOSITION } from './pack/layout.js';
 export type { LoadPackInput, PackLoadResult } from './pack/load.js';
 export { loadPack, loadPackOrThrow, PackLoadError } from './pack/load.js';
 export { PackTreeError, treeHash } from './pack/tree-hash.js';
