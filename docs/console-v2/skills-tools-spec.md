@@ -63,7 +63,7 @@ Consequences, verified 2026-12-20:
     description: string            // frontmatter description, masked
     body: string                   // SKILL.md without frontmatter, masked, ≤ 64 KiB
     truncated: boolean
-    bytes: number
+    bytes: number | null           // stored size; null when the skill's pack could not be read
     loaded: boolean                // false: a local folder no app lists, or a pack skill nothing uses
     usedBy: { stages: string[]; workers: string[]; apps: string[] }
     problem: string | null         // e.g. hidden text found, unreadable, over the size limit (from the spec rules)
@@ -74,10 +74,14 @@ Consequences, verified 2026-12-20:
     description: string            // the action's `summary`, or fixed text for run tools
     workers: string[]              // run tools: workers whose x-asf.tools lists it ('*' for get_step_input)
     path: string | null            // where it is declared (worker.md for run tools, api/src/actions.ts for mcp)
+    allowed: boolean | null        // raise only: agent tools ∩ ceilings.tools; null = not gated by ceilings.tools
   }>
+  skillsTruncated: boolean         // more than 500 skills were found; the first 500 are listed
   mode: 'legacy' | 'ofs'           // which config mode the sources above come from
 }
-// tools[] also carries `allowed: boolean` (agent tools ∩ ceilings.tools).
+// `allowed` is a boolean only for a tool `ceilings.tools` gates (today `raise`); `get_step_input` and every
+// MCP door tool are `allowed: null` (no claim). On legacy, `workers` holds pack agent refs
+// (`core:implementer`, `security:scanner`), since legacy has no workers.
 ```
 
 - Service: `core/packages/service/src/skills-catalogue/` (index.ts + tests). Reuse the pipeline
@@ -109,8 +113,9 @@ Consequences, verified 2026-12-20:
     (stages, workers, apps), the body rendered with the Context screen's markdown renderer, a
     "Not loaded: no app lists it" / "Available, not attached" / problem line when it applies;
   - Tools: "In runs" (with the workers that get each) and "For your agents" (the MCP door's tools),
-    each with Allowed / "Not allowed by ceilings.tools"; no claim about MCP servers unless the
-    factory reports it;
+    a gated tool (`allowed` true/false) with Allowed / "Not allowed by ceilings.tools", a tool with
+    `allowed: null` with no allowed claim at all (every MCP door tool, `get_step_input`); no claim
+    about MCP servers unless the factory reports it;
   - footer: "Add or change a skill with a pull request to `.factory/skills/`".
 - Reuse the Context screen components and CSS classes (`src/components/context/*`), `ScreenBoundary`.
 - Proxy allows `/v1/skills` with the read key; `readSkills` in `src/live.ts`; `src/skillsApi.ts`.
