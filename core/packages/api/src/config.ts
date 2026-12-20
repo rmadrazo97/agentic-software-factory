@@ -461,6 +461,11 @@ export interface EffectivePolicy {
    * is recorded, no lessons proposal made and no rule suggested (X-1).
    */
   learn?: true;
+  /**
+   * `context.autoMerge: true` in a local policy (no local policy sets false). Absent: a person
+   * merges every curator context pull request (today's behaviour; X-1).
+   */
+  context?: { autoMerge: true };
 }
 
 export interface EffectiveConfig {
@@ -866,6 +871,12 @@ export const ConfigViewSchema = z
       .strict()
       .nullable()
       .optional(),
+    /**
+     * Context auto-merge: whether the factory merges the curator's own context pull requests with no
+     * person (`policy.spec.context.autoMerge`). Read-only. Absent: no applied config, or an older
+     * service.
+     */
+    context: z.object({ autoMerge: z.boolean() }).strict().optional(),
     sandbox: z
       .object({
         adapter: z.string().regex(/^[a-z0-9-]{1,40}$/),

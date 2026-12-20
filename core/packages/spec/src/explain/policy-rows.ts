@@ -169,6 +169,8 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
   }
   // AU-17: the learning switch, shown only where a policy sets it (unset is off).
   rows.add(path('learn'), p.learn, at('learn'));
+  // Context auto-merge: shown only where a policy sets it (unset is off: a person merges).
+  rows.add(path('context.autoMerge'), p.context?.autoMerge, at('context', 'autoMerge') ?? at('context'));
 
   // Issue 24: onboarding's secret-scan fixtures, per repo, where a policy declares them.
   for (const [url, entry] of Object.entries(p.onboarding?.secretScan ?? {})) {

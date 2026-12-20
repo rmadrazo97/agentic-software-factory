@@ -238,6 +238,9 @@ export function fromOfs(tree: OfsTree | AsfView, opts: FromOfsOptions): Effectiv
       ? { reviewAgent: { fixOn: combined.reviewAgent.fixOn ?? [...REVIEW_FIX_ON_DEFAULT] } }
       : {}),
     ...(combined.learn === true ? { learn: true as const } : {}),
+    // Context auto-merge: set only when the combined local policies say `context.autoMerge: true`
+    // (absent stays absent: X-1).
+    ...(combined.contextAutoMerge === true ? { context: { autoMerge: true as const } } : {}),
     ...(combined.autopilot === true ? { autopilot: autopilotNotes(autopilotOf(v)) } : {}),
     ...(combined.autoMergeMaxRisk !== null ? { autoMergeMaxRisk: combined.autoMergeMaxRisk } : {}),
   };

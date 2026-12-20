@@ -108,6 +108,8 @@ export interface CombinedPolicy {
   // ---- end AU-3, AU-4 ----
   /** AU-17: `learn`; null when no policy sets it. */
   learn: boolean | null;
+  /** Context auto-merge: `context.autoMerge`; null when no policy sets it. */
+  contextAutoMerge: boolean | null;
   // ---- AU-16 ----
   /** `autopilot` (local policies only); null: not set. */
   autopilot: boolean | null;
@@ -198,6 +200,7 @@ export function toCombined(spec: AsfPolicySpec): CombinedPolicy {
     reviewAgent: spec.reviewAgent ? { fixOn: spec.reviewAgent.fixOn ? [...spec.reviewAgent.fixOn] : null } : null,
     // AU-17
     learn: spec.learn ?? null,
+    contextAutoMerge: spec.context?.autoMerge ?? null,
     // AU-16
     autopilot: spec.autopilot ?? null,
     autoMergeMaxRisk: spec.autoMergeMaxRisk ?? null,

@@ -259,6 +259,7 @@ const factoryXAsfRows: ProfileRow[] = [
   policy('reviewAgent.fixOn[]'),
   policy('packs.allow[]'),
   policy('learn'),
+  policy('context.autoMerge'),
   policy('autopilot'),
   policy('autoMergeMaxRisk'),
   e('deployment', 'unvalidated until the code-half schema (WP6a); its leaves: deployment.schema.json'),

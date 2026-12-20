@@ -483,6 +483,8 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       ...autonomy(a, b, mode),
       // AU-17
       learn: learn(a.learn, b.learn, mode),
+      // Context auto-merge: off wins, as `learn`; a pack policy never sets it.
+      context: prune({ autoMerge: learn(a.context?.autoMerge, b.context?.autoMerge, mode) }),
       // AU-16
       autopilot: autopilot(a.autopilot, b.autopilot, mode),
       autoMergeMaxRisk: autoMergeMaxRisk(a.autoMergeMaxRisk, b.autoMergeMaxRisk, mode),

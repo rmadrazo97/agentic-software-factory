@@ -52,6 +52,12 @@ export interface ContextCountEvent {
 
 /** The agent a curator lane names (CUR switch). */
 export const CURATOR_AGENT = 'core:context-review' as const;
+
+/**
+ * The policy setting that lets the factory merge the curator's own context pull requests with no
+ * person (`policy.spec.context.autoMerge`), as a `merge.auto` row names it.
+ */
+export const CONTEXT_AUTO_MERGE_SETTING = 'context.autoMerge' as const;
 /** The trigger of a curator lane. */
 export const CURATOR_TRIGGER = 'schedule' as const;
 /** CUR-2: one open curator pull request per repo; the lane budget is capped at this. */

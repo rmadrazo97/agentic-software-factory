@@ -250,6 +250,9 @@ export function buildEffectiveConfig(
       : {}),
     // AU-17: set only when the combined local policies say `learn: true` (absent stays absent: X-1).
     ...(combined.learn === true ? { learn: true as const } : {}),
+    // Context auto-merge: set only when the combined local policies say `context.autoMerge: true`
+    // (absent stays absent: X-1).
+    ...(combined.contextAutoMerge === true ? { context: { autoMerge: true as const } } : {}),
     // AU-16: the preset's notes (its settings are already in the fields above), and the merge risk
     // limit; each set only when the local policy sets it (absent stays absent: X-1).
     ...(combined.autopilot === true
