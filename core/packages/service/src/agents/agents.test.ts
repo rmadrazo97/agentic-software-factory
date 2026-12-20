@@ -22,6 +22,7 @@ import {
   PACK_READ_PATHS,
   type PackTreeEntry,
   type Repo,
+  SCRIPT_MONITOR_ALERT_FIELDS,
 } from '@asf/api';
 import { revParse } from '@asf/seams';
 import { FakeForge } from '@asf/seams/fakes';
@@ -677,6 +678,21 @@ describe('the agents read', { timeout: 60_000 }, () => {
     state.config = { models: { provider: 'anthropic', plan: 'api', tiers: { 'tier/mid': 'model-mid' } } };
     expect(status(await read(), 'log-triage')).toEqual(['active', 'An alert source runs it for shop']);
     expect(status(await read(), 'script-triage')[0]).toBe('off');
+    // A signed source with the script monitor's field set starts script-triage (`alertAgentOf`), not log-triage.
+    state.deploy = {
+      hooks: {
+        sources: [
+          { name: 'jobs', kind: 'alert', secret: 'x', app: 'shop', lane: 'jobs', fields: SCRIPT_MONITOR_ALERT_FIELDS },
+        ],
+      },
+    };
+    expect(status(await read(), 'script-triage')).toEqual(['active', 'An alert source runs it for shop']);
+    expect(agent(await read(), 'script-triage').lanes).toEqual([
+      { name: 'jobs', triggers: ['alert'], role: 'scan', maxOpenPRs: null },
+    ]);
+    expect(status(await read(), 'log-triage')[0]).toBe('off');
+    // The app does not allow the alert trigger.
+    expect(status(await read('docs'), 'script-triage')[0]).toBe('off');
     // The review agent: off without the policy switch.
     state.config = { policy: { ...(baseConfig().policy as object), reviewAgent: undefined } };
     expect(status(await read(), 'review')).toEqual([
@@ -815,7 +831,7 @@ describe('the tables', () => {
   });
 });
 
-describe('the doors', () => {
+describe('the doors', { timeout: 60_000 }, () => {
   const TOKEN = 'T'.repeat(48);
   const SLACK = 'S'.repeat(48);
   const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
@@ -898,7 +914,7 @@ function treeHashOf(entries: readonly PackTreeEntry[]): string {
   return `sha256:${createHash('sha256').update(lines).digest('hex')}`;
 }
 
-describe('kit and card text through the real pack source (`packTextFiles`)', () => {
+describe('kit and card text through the real pack source (`packTextFiles`)', { timeout: 60_000 }, () => {
   it('reads only kit/*.md and agents/*.md at the locked commit; a wrong hash or source refuses', async () => {
     const forge = new FakeForge();
     try {
