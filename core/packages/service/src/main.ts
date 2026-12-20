@@ -115,6 +115,7 @@ import { createPackSource } from './packs/index.js';
 import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
 import { whoami } from './people/whoami.js';
+import { type PipelineCtx, readPipeline } from './pipeline/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
 import { operationsServed, operationsView } from './run/operations-view.js';
@@ -807,6 +808,18 @@ export async function startService(
         killedApps: () => killedAppListOf(ctx.control),
         appDrift: () => appDrift.current(),
       });
+    // The pipeline read's context, built once: the pack source's OFS read is bound once, so the
+    // read's cache (by that function) holds across requests.
+    const pipeline: PipelineCtx = {
+      forge: ctx.forge,
+      factory: ctx.factory,
+      store: ctx.store,
+      config: ctx.config,
+      clock: ctx.clock,
+      mask: ctx.mask,
+      log: ctx.log,
+      ...(packSource.ofsPackFiles ? { packFiles: packSource.ofsPackFiles.bind(packSource) } : {}),
+    };
     const api: HttpApi = createHttpApi({
       optional: {
         // V1 plan, item 7: always served.
@@ -837,6 +850,9 @@ export async function startService(
         // The context browser: always bound, no switch (as `undo`); `cli` and `console` only.
         contextFiles: (input) => listContextFiles(ctx, input),
         contextFile: (input) => readContextFile(ctx, input),
+        // The pipeline screen: always bound, no switch; `cli` and `console` only. A legacy tree's
+        // blueprint is the pinned core pack's, through the pack source's OFS read.
+        pipeline: (input) => readPipeline(pipeline, input),
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
