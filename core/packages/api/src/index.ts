@@ -65,6 +65,8 @@ export * from './script-monitor.js';
 export * from './secret-fixtures.js';
 // plan-ofs WP7c: the settings writer's served half (`settingsPropose`).
 export * from './settings.js';
+// The Skills & tools screen: the `skills` read.
+export * from './skills-catalogue.js';
 export * from './sre.js';
 export * from './states.js';
 export * from './steps.js';

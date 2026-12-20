@@ -129,6 +129,8 @@ export interface OptionalActionHandlers {
   contextFile?: OptionalActionHandler<'contextFile'>;
   /** The pipeline screen: the blueprint and an app's step stats, bound always (`cli`, `console`). */
   pipeline?: OptionalActionHandler<'pipeline'>;
+  /** The Skills & tools screen: the factory's skills and tools, bound always (`cli`, `console`). */
+  skills?: OptionalActionHandler<'skills'>;
   /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
   undo?: (input: UndoInput, caller: Caller) => Promise<UndoOutput>;
 }
@@ -746,6 +748,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     contextFile: 'status',
     // The pipeline screen: a read, as `status`.
     pipeline: 'status',
+    // The Skills & tools screen: a read, at the level `pipeline` reads.
+    skills: 'status',
     undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
