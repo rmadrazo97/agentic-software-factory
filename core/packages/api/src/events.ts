@@ -24,6 +24,8 @@ import {
   OperatorAccessDataSchema,
   PageSentDataSchema,
   PatchStaleDataSchema,
+  PEOPLE_REFUSALS,
+  PERSON_LEVELS,
   RestoreCheckedDataSchema,
 } from './launch.js';
 import { NotesGivenSchema, NotesPutBackSchema } from './notes.js';
@@ -236,7 +238,22 @@ export type BriefRefusalCheck = (typeof BRIEF_REFUSAL_CHECKS)[number];
  * GH-115 part 3: the decisions besides `accept` whose refusals log `decision.refused { action }`
  * (`OWNER_DECISION_ACTIONS` in `actions.ts`).
  */
-export const DECISION_REFUSAL_ACTIONS = ['adjust', 'cancel', 'answer'] as const;
+export const DECISION_REFUSAL_ACTIONS = [
+  'adjust',
+  'cancel',
+  'answer',
+  // Operate from the console (PRD §4.5, A3): the actions whose app or control check may refuse.
+  // `approve` and `requestChanges` are named before their actions exist (A4, R).
+  'retry',
+  'close',
+  'kill',
+  'approve',
+  'requestChanges',
+  'pause',
+  'resume',
+  'onboard',
+  'request',
+] as const;
 /**
  * GH-115 part 3: why `adjust`, `cancel` or `answer` refused: `decision.refused { action, check }`.
  * An adjust in accept mode runs accept's checks, so every `BRIEF_REFUSAL_CHECKS` entry is one; then
@@ -251,8 +268,68 @@ export const DECISION_REFUSAL_CHECKS = [
   'not-waiting',
   'not-requester',
   'note-unredacted',
+  // Operate from the console (PRD §4.5, A3). Only here: `BRIEF_REFUSAL_CHECKS` and
+  // `REQUEST_REFUSAL_CHECKS` feed `digest` (X-1) and do not grow. The review head moved
+  // (`head-moved`), a person reviewing their own work (`self-review`), a review token that is not
+  // usable (`review-token`), GitHub refused the review (`review-rejected`), a non-owner decision on a
+  // cross-app item (`cross-app`); the people rules are reused for the app and control checks.
+  'head-moved',
+  'self-review',
+  'review-token',
+  'review-rejected',
+  'cross-app',
+  ...PEOPLE_REFUSALS,
 ] as const;
 export type DecisionRefusalCheck = (typeof DECISION_REFUSAL_CHECKS)[number];
+
+// ---- Operate from the console (PRD §4.5, A3): the access a decision or refusal was judged on ----
+
+/** Which check judged the caller: the item's app (`levelFor(person, app)`) or the factory-wide level. */
+export const ACCESS_SCOPES = ['app', 'control'] as const;
+export type AccessScope = (typeof ACCESS_SCOPES)[number];
+/**
+ * The GitHub role on the app's repo, folded (PRD §4.2): a custom role is `other` (its power comes from
+ * its base permission, never from this name).
+ */
+export const ACCESS_ROLES = ['read', 'triage', 'write', 'maintain', 'admin', 'none', 'other'] as const;
+export type AccessRole = (typeof ACCESS_ROLES)[number];
+/** Where the level came from: the configured owner, the repo role, or `Policy.levels`. */
+export const ACCESS_SOURCES = ['owner', 'repo-role', 'levels'] as const;
+export type AccessSource = (typeof ACCESS_SOURCES)[number];
+
+/**
+ * `access` on a decision or refusal row (PRD §4.5): codes only, the repo named by app name. `role`
+ * is null when no repo role was read (the owner's shortcut, a factory-wide level); `level` is null
+ * when the caller holds none. Optional on every row that carries it: a missing `access` reads as
+ * "owner, before this change". Written only while `access.fromGitHub` is on.
+ */
+export const AccessDataSchema = z
+  .object({
+    scope: z.enum(ACCESS_SCOPES),
+    app: AppNameSchema.optional(),
+    role: z.enum(ACCESS_ROLES).nullable(),
+    level: z.enum(PERSON_LEVELS).nullable(),
+    source: z.enum(ACCESS_SOURCES),
+  })
+  .strict();
+export type AccessData = z.infer<typeof AccessDataSchema>;
+
+/**
+ * The run-log events that may carry `access` (PRD §4.5; criterion 10 reads this list). A6 adds the
+ * rows retry, close, kill and onboard write.
+ */
+export const ACCESS_EVENTS = [
+  'brief.accepted',
+  'brief.adjusted',
+  'item.cancelled',
+  'run.answered',
+  'brief.refused',
+  'decision.refused',
+  'request.refused',
+  'factory.paused',
+  'factory.resumed',
+] as const satisfies readonly LogEventName[];
+export type AccessEventName = (typeof ACCESS_EVENTS)[number];
 
 /** `merge.decision { check }`: `merged`, or why the service did not merge. */
 export const MERGE_CHECKS = [
@@ -413,6 +490,7 @@ export const LOG_EVENTS = {
     .object({
       requesterId: PersonRefSchema.nullable(),
       check: z.enum(REQUEST_REFUSAL_CHECKS),
+      access: AccessDataSchema.optional(),
     })
     .strict(),
   'brief.drafted': z
@@ -450,6 +528,7 @@ export const LOG_EVENTS = {
        * answered (every one; the masked texts are the run's, never in this row). Absent on `accept`.
        */
       answers: count.optional(),
+      access: AccessDataSchema.optional(),
     })
     .strict()
     // AU-1: a rule is named exactly on an accept by rule.
@@ -495,6 +574,7 @@ export const LOG_EVENTS = {
        */
       unverified: z.literal(true).optional(),
       door: z.enum(DOOR_KINDS).optional(),
+      access: AccessDataSchema.optional(),
     })
     .strict(),
   'brief.expired': z.object({ briefId: id }).strict(),
@@ -509,6 +589,7 @@ export const LOG_EVENTS = {
       version: z.number().int().positive(),
       sha256: Sha256HexSchema,
       signedInAt: TimestampSchema.optional(),
+      access: AccessDataSchema.optional(),
     })
     .strict(),
   /**
@@ -520,6 +601,7 @@ export const LOG_EVENTS = {
       via: z.enum(['run', 'close']),
       reason: z.enum(PERSON_CLOSE_REASONS).optional(),
       signedInAt: TimestampSchema.optional(),
+      access: AccessDataSchema.optional(),
     })
     .strict(),
   /**
@@ -532,6 +614,7 @@ export const LOG_EVENTS = {
       check: z.enum(DECISION_REFUSAL_CHECKS),
       unverified: z.literal(true).optional(),
       door: z.enum(DOOR_KINDS).optional(),
+      access: AccessDataSchema.optional(),
     })
     .strict(),
   // ---- end GH-115 part 3 ----
@@ -671,6 +754,11 @@ export const LOG_EVENTS = {
        * find met: `no`, `unclear` or not answered. Empty: all met. Absent on rows written before it.
        */
       open: z.array(z.number().int().min(1).max(STEP_LIMITS.acceptanceMax)).max(STEP_LIMITS.acceptanceMax).optional(),
+      /**
+       * Operate from the console (PRD §8.2, A3): the head whose diff verify read, so `card` can bind
+       * the result to a head. Absent on rows written before it (I1a writes it).
+       */
+      headSha: ShaSchema.optional(),
     })
     .strict(),
   /**
@@ -740,9 +828,9 @@ export const LOG_EVENTS = {
     .object({ scope: z.enum(KILL_SCOPES), killLive: z.boolean(), app: AppNameSchema.optional() })
     .strict()
     .refine((k) => (k.scope === 'app') === (k.app !== undefined), { message: 'an app exactly with scope app' }),
-  'factory.paused': z.object({ killLive: z.boolean() }).strict(),
+  'factory.paused': z.object({ killLive: z.boolean(), access: AccessDataSchema.optional() }).strict(),
   /** v0.8 (inv-83): `app` when `resume {app}` lifts one app kill only; `{}` lifts every block and the pause. */
-  'factory.resumed': z.object({ app: AppNameSchema.optional() }).strict(),
+  'factory.resumed': z.object({ app: AppNameSchema.optional(), access: AccessDataSchema.optional() }).strict(),
   'config.applied': z.object({ commit: ShaSchema }).strict(),
   'config.refused': z
     .object({ commit: ShaSchema, problems: count, rules: z.array(z.string().regex(/^[a-z0-9.-]{1,64}$/)).max(20) })
@@ -756,7 +844,7 @@ export const LOG_EVENTS = {
   /** A `spec` step parked the run on `answer` with `count` questions (1 to 5); their text is in `run_text` only. */
   'run.parked': z.object({ count: z.number().int().min(1).max(5) }).strict(),
   /** The requester answered every open question (`count`); the run is queued again. No answer text. */
-  'run.answered': z.object({ count: z.number().int().min(1).max(5) }).strict(),
+  'run.answered': z.object({ count: z.number().int().min(1).max(5), access: AccessDataSchema.optional() }).strict(),
   /** A `spec` step changed the acceptance criteria: a new draft brief `version` waits for a CLI accept. */
   'brief.changed': z.object({ version: z.number().int().positive() }).strict(),
   /**
