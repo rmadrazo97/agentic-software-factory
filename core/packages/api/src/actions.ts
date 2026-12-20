@@ -60,6 +60,7 @@ import {
 import { OperatorSessionRowSchema, PERSON_LEVELS, ReplayViewSchema, RunnerNameSchema } from './launch.js';
 // AU-17: the rule suggestions' optional action.
 import { LearnSuggestionsInputSchema, LearnSuggestionsOutputSchema } from './learn.js';
+import { MachinesInputSchema, MachinesOutputSchema } from './machines.js';
 import { NotesKnewSchema, RemembersSchema } from './notes.js';
 import { PACK_REFUSALS } from './pack.js';
 import { PipelineInputSchema, PipelineOutputSchema } from './pipeline.js';
@@ -2610,6 +2611,22 @@ export const OPTIONAL_ACTIONS = {
     output: SkillsCatalogueOutputSchema,
     doors: ['cli', 'console'],
     path: '/v1/skills',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * The machines screen (`machines.ts`): the machines the factory uses (the workspace slot VMs and
+   * ci-local's runner VMs), view only. Read only, at the level `status` needs; bound always, with no
+   * switch (as `pipeline`). `cli` and `console` only.
+   */
+  machines: action({
+    name: 'machines',
+    summary:
+      'The machines the factory uses: its workspace slot VMs and the CI runner VMs, with their size, state and isolation settings',
+    input: MachinesInputSchema,
+    output: MachinesOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/machines',
     mcpTool: null,
     mutates: false,
   }),

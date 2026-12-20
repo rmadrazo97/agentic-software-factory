@@ -189,6 +189,8 @@ describe('ASK', () => {
       'pipeline',
       // The Skills & tools screen
       'skills',
+      // The machines screen
+      'machines',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');

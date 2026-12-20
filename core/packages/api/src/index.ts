@@ -43,6 +43,8 @@ export * from './launch-store.js';
 // AU-17: lessons, the lessons proposal and rule suggestions.
 export * from './learn.js';
 export * from './local.js';
+// The machines screen: the `machines` read.
+export * from './machines.js';
 export * from './map-rules.js';
 export * from './mask.js';
 export * from './mcp.js';
