@@ -1,5 +1,6 @@
 import {
   type Actor,
+  type AppStepReportText,
   type RunStep,
   type RunStepKind,
   ShaSchema,
@@ -328,6 +329,45 @@ export async function listStepReports(db: Db, runId: string): Promise<StepReport
     [runId],
   );
   return rows.map((r) => ({ stepId: r.id, seq: Number(r.seq), kind: r.kind, body: r.body }));
+}
+
+/**
+ * The context browser: `app`'s unexpired step reports, newest first. Read through the step's pointer
+ * (the partial `run_steps_report_text` index holds only steps with a report), then the run, which
+ * must be the app's: another app's report is never read. No migration: no new index.
+ */
+export async function listAppStepReports(db: Db, app: string, o: { limit: number }): Promise<AppStepReportText[]> {
+  const limit = Math.max(1, Math.min(1000, Math.trunc(o.limit)));
+  const rows = await db.query<{
+    id: string;
+    seq: number;
+    kind: RunStepKind;
+    body: string;
+    run_id: string;
+    key: string;
+    created_at: Date;
+    expires_at: Date;
+  }>(
+    `SELECT s.id, s.seq, s.kind, t.body, s.run_id, w.key, t.created_at, t.expires_at
+     FROM run_steps s
+     JOIN run_text t ON t.id = s.report_text_id AND t.expires_at > now()
+     JOIN runs r ON r.id = s.run_id AND r.app = $1
+     JOIN work_items w ON w.id = r.work_item_id
+     WHERE s.report_text_id IS NOT NULL
+     ORDER BY t.created_at DESC, s.seq DESC, s.id
+     LIMIT $2`,
+    [app, limit],
+  );
+  return rows.map((r) => ({
+    runId: r.run_id,
+    key: r.key,
+    stepId: r.id,
+    seq: Number(r.seq),
+    kind: r.kind,
+    body: r.body,
+    createdAt: new Date(r.created_at),
+    expiresAt: new Date(r.expires_at),
+  }));
 }
 
 export async function getStep(db: Db, id: string): Promise<RunStep | null> {

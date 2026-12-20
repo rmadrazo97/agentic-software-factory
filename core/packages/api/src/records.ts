@@ -327,7 +327,8 @@ export interface RunStep {
   /**
    * The `report` text row of what the step reported (masked); null when none was stored or once the
    * 30-day wipe deleted it, so a pointer does not prove a readable text: read `store.listStepReports`.
-   * Absent: null. For later steps of the run only: no door, status or log shows it.
+   * Absent: null. For later steps of the run only, and for the context browser: no door but the
+   * `contextFiles` and `contextFile` actions (`cli` and `console` only) shows it, and no status or log.
    */
   reportTextId?: string | null;
 }
@@ -339,6 +340,17 @@ export interface StepReportText {
   kind: RunStepKind;
   /** Masked text, as `setStepReport` got it. */
   body: string;
+}
+
+/**
+ * A step's stored report with its run and dates, for the context browser (`store.listAppStepReports`).
+ * `key` is the run's item key; `createdAt` and `expiresAt` are the text row's.
+ */
+export interface AppStepReportText extends StepReportText {
+  runId: string;
+  key: string;
+  createdAt: Date;
+  expiresAt: Date;
 }
 
 export interface RunText {

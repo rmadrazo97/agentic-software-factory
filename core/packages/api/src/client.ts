@@ -75,6 +75,12 @@ export type ApiClient = {
    */
   operations?(input: OptionalActionInput<'operations'>): Promise<OptionalActionOutput<'operations'>>;
   /**
+   * The context browser: `contextFiles` and `contextFile`, optional actions. An older service answers
+   * `not-found`. Optional here so a hand-made client need not carry them.
+   */
+  contextFiles?(input: OptionalActionInput<'contextFiles'>): Promise<OptionalActionOutput<'contextFiles'>>;
+  contextFile?(input: OptionalActionInput<'contextFile'>): Promise<OptionalActionOutput<'contextFile'>>;
+  /**
    * V1 plan, item 7: `undo` (`UNDO_ACTION`). A service that does not serve it answers `not-found`.
    * Optional here so a hand-made client need not carry it.
    */
@@ -195,6 +201,11 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     // plan-ofs WP7b: operations as code (served only on an OFS install).
     operations: (input: OptionalActionInput<'operations'>) =>
       post(OPTIONAL_ACTIONS.operations as unknown as Def, input) as Promise<OptionalActionOutput<'operations'>>,
+    // The context browser.
+    contextFiles: (input: OptionalActionInput<'contextFiles'>) =>
+      post(OPTIONAL_ACTIONS.contextFiles as unknown as Def, input) as Promise<OptionalActionOutput<'contextFiles'>>,
+    contextFile: (input: OptionalActionInput<'contextFile'>) =>
+      post(OPTIONAL_ACTIONS.contextFile as unknown as Def, input) as Promise<OptionalActionOutput<'contextFile'>>,
     // V1 plan, item 7.
     undo: (input: UndoInput) => post(UNDO_ACTION as unknown as Def, input) as Promise<UndoOutput>,
   } as Record<string, unknown>;
@@ -249,6 +260,15 @@ export interface ConsoleApiClient {
   ): Promise<OptionalActionOutput<'vmToolchains'>>;
   slots(input: OptionalActionInput<'slots'>, userToken?: string): Promise<OptionalActionOutput<'slots'>>;
   operations(input: OptionalActionInput<'operations'>, userToken?: string): Promise<OptionalActionOutput<'operations'>>;
+  /** The context browser: an app's context files, and one file's masked text. */
+  contextFiles(
+    input: OptionalActionInput<'contextFiles'>,
+    userToken?: string,
+  ): Promise<OptionalActionOutput<'contextFiles'>>;
+  contextFile(
+    input: OptionalActionInput<'contextFile'>,
+    userToken?: string,
+  ): Promise<OptionalActionOutput<'contextFile'>>;
   /**
    * Inbox reads. `whoami`: who the console's caller is and what would pass now; with `signedInAt`
    * (when the GitHub sign-in finished) it also says when the 8-hour proof ends. `history`: finished
@@ -322,6 +342,8 @@ export function createConsoleApiClient(
     vmToolchains: (input, userToken) => optional(as(userToken).vmToolchains)(input),
     slots: (input, userToken) => optional(as(userToken).slots)(input),
     operations: (input, userToken) => optional(as(userToken).operations)(input),
+    contextFiles: (input, userToken) => optional(as(userToken).contextFiles)(input),
+    contextFile: (input, userToken) => optional(as(userToken).contextFile)(input),
     // `ActionInput<'whoami'>` reads `{}` as a record of nothing, so the console's own field is cast in.
     whoami: (input, userToken) => as(userToken).whoami(input as ActionInput<'whoami'>),
     history: (input, userToken) => as(userToken).history(input),

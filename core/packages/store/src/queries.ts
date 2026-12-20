@@ -62,6 +62,7 @@ export function bindQueries(db: Db): StoreQueries {
     recordPushedCommit: (runId, stepId, sha) => steps.recordPushedCommit(db, runId, stepId, sha),
     setStepReport: (i) => steps.setStepReport(db, i),
     listStepReports: (runId) => steps.listStepReports(db, runId),
+    listAppStepReports: (app, o) => steps.listAppStepReports(db, app, o),
     getStep: (id) => steps.getStep(db, id),
     listSteps: (f) => steps.listSteps(db, f),
     reportedCostByItem: (ids) => steps.reportedCostByItem(db, ids),

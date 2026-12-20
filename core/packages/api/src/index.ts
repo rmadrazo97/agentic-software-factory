@@ -16,6 +16,7 @@ export * from './ci-runners.js';
 export * from './client.js';
 export * from './code-deploy.js';
 export * from './config.js';
+export * from './context-files.js';
 export * from './context-paths.js';
 export * from './context-review.js';
 // GH-115 part 1: the owner's decision-doors setting.
@@ -28,6 +29,8 @@ export * from './events.js';
 // AU-20: the `visual:explain` data.
 export * from './explain.js';
 export * from './export.js';
+// The `source` and `stale_after` flags of a context file (moved from `@asf/ask`).
+export * from './frontmatter.js';
 export * from './harness.js';
 export * from './heartbeat.js';
 export * from './hidden-text.js';
