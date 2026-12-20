@@ -183,7 +183,7 @@ async function branchRule(i: CiCheckInput, gitDir: string, head: string): Promis
   try {
     const files = new Map<string, Buffer | null>();
     for (const p of CODEOWNERS_PATHS) files.set(p, await readBlob(gitDir, head, p));
-    out.push(...checkCodeowners(pickCodeowners(files), i.owner.login));
+    out.push(...checkCodeowners(pickCodeowners(files), i.owner.login, i.reviews));
   } catch {
     out.push(failure('CODEOWNERS', 'data-unavailable'));
   }
