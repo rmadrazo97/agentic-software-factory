@@ -15,6 +15,12 @@
 // This ports the rule of setup's `codeowners` check (`service/src/gates/codeowners.ts`, used by
 // `poc-setup.sh`), made strict as §7.8 says ("any rule other than `* @<host owner.login>`"): setup's
 // check also accepts more rules that name only the owner. The two meet in WP8b.
+//
+// Decision 75 (owner, 2026-12-20): when the control repo's own app entry is `reviews: optional`,
+// only config and repo settings need the owner's review. Apply then also accepts a file made only
+// of owner-only rules (`<pattern> @<owner>`, one space, nothing else) that together cover
+// `.factory/`, `.github/` and `CODEOWNERS`: the rule the CI check uses (`coversFactoryConfig`).
+import type { AppReviews } from '@asf/api';
 import { diag, type FactoryDiagnostic } from './diagnostics.js';
 
 /** Where GitHub looks, in its order: the first one present is the one it uses. */
@@ -32,16 +38,43 @@ export type CodeownersFile = { path: string; bytes: Uint8Array } | { path: strin
 const LOGIN = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})';
 /** One line: blank, a comment, or the one rule. Nothing else, and no other whitespace. */
 const LINE_RE = new RegExp(`^(?:|#[\\x20-\\x7e\\t]*|\\* @(${LOGIN}))$`);
+/** Decision 75: one line of a review-optional file: blank, a comment, or `<pattern> @<login>`. */
+const OPTIONAL_LINE_RE = new RegExp(`^(?:|#[\\x20-\\x7e\\t]*|([\\x21\\x22\\x24-\\x7e][\\x21-\\x7e]*) @(${LOGIN}))$`);
 /** Printable ASCII, tab, CR and LF only. */
 const TEXT_RE = /^[\x20-\x7e\t\r\n]*$/;
+
+/** The patterns that give a folder (`.factory`, `.github`) to a rule's owners: `/d/`, `d/`, `/d/**`, `d/**`. */
+const dirPatterns = (dir: string): string[] => [`/${dir}/`, `${dir}/`, `/${dir}/**`, `${dir}/**`];
+
+/**
+ * Decision 75, shared by apply and the CI check: do owner-only rules with these `patterns` cover
+ * `.factory/`, `.github/` and the root `CODEOWNERS` (`/CODEOWNERS` or `CODEOWNERS`), and also
+ * `docs/CODEOWNERS` when that is the file GitHub uses (`codeownersPath`)? `*` covers every one.
+ * The caller makes sure every rule lists only the owner, so no later rule can take a path back
+ * (the last matching rule wins). Pure.
+ */
+export function coversFactoryConfig(patterns: ReadonlySet<string>, codeownersPath: string): boolean {
+  if (patterns.has('*')) return true;
+  const targets = [dirPatterns('.factory'), dirPatterns('.github'), ['/CODEOWNERS', 'CODEOWNERS']];
+  // A pattern with no slash (`CODEOWNERS`) matches the name in any folder.
+  if (codeownersPath === 'docs/CODEOWNERS') targets.push(['/docs/CODEOWNERS', 'docs/CODEOWNERS', 'CODEOWNERS']);
+  return targets.every((ps) => ps.some((p) => patterns.has(p)));
+}
 
 /**
  * §7.8: `file` holds exactly `* @<owner>` (case-insensitive login), with any number of comment or
  * blank lines (LF or CRLF). One `codeowners-changed` error names the first difference; it never
  * quotes another login.
  */
-export function checkCodeowners(file: CodeownersFile, ownerLogin: string): FactoryDiagnostic[] {
-  const fix = `make .github/CODEOWNERS a regular text file holding the one rule \`* @${ownerLogin}\` (the host's owner)`;
+export function checkCodeowners(
+  file: CodeownersFile,
+  ownerLogin: string,
+  reviews: AppReviews = 'required',
+): FactoryDiagnostic[] {
+  const fix =
+    reviews === 'optional'
+      ? `make .github/CODEOWNERS a regular text file whose rules each name only @${ownerLogin} (the host's owner) and give it .factory/, .github/ and CODEOWNERS (or \`*\`)`
+      : `make .github/CODEOWNERS a regular text file holding the one rule \`* @${ownerLogin}\` (the host's owner)`;
   const refuse = (path: string, message: string, line?: number): FactoryDiagnostic[] => [
     diag('codeowners-changed', path, message, fix, line === undefined ? {} : { line }),
   ];
@@ -61,6 +94,7 @@ export function checkCodeowners(file: CodeownersFile, ownerLogin: string): Facto
   }
   if (!TEXT_RE.test(text)) return refuse(file.path, `${file.path} holds a character other than printable ASCII`);
   const want = ownerLogin.toLowerCase();
+  if (reviews === 'optional') return checkOptional(file.path, text, want, refuse);
   let rules = 0;
   const lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop();
@@ -76,5 +110,31 @@ export function checkCodeowners(file: CodeownersFile, ownerLogin: string): Facto
   }
   if (rules !== 1)
     return refuse(file.path, rules === 0 ? `${file.path} holds no rule` : `${file.path} repeats the rule`);
+  return [];
+}
+
+/** Decision 75: the review-optional form. Every rule names only the owner; together they cover the config. */
+function checkOptional(
+  path: string,
+  text: string,
+  want: string,
+  refuse: (path: string, message: string, line?: number) => FactoryDiagnostic[],
+): FactoryDiagnostic[] {
+  const patterns = new Set<string>();
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  for (const [idx, raw] of lines.entries()) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    const m = OPTIONAL_LINE_RE.exec(line);
+    if (!m) return refuse(path, `${path} line ${idx + 1} is not a rule \`<pattern> @<owner>\``, idx + 1);
+    if (m[1] === undefined || m[2] === undefined) continue;
+    if (m[2].toLowerCase() !== want) {
+      return refuse(path, `${path} line ${idx + 1} names an owner other than the host's`, idx + 1);
+    }
+    patterns.add(m[1]);
+  }
+  if (!coversFactoryConfig(patterns, path)) {
+    return refuse(path, `${path} does not give .factory/, .github/ and CODEOWNERS to the host's owner`);
+  }
   return [];
 }

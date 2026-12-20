@@ -232,6 +232,25 @@ async function verifyUpstream(
   return diffs.filter((d) => d.severity === 'error').map((d) => mismatch(d.message));
 }
 
+/**
+ * Decision 75: the control repo's own reviews mark. `optional` only when at least one app entry
+ * names the control repo and every such entry is marked `reviews: optional`.
+ */
+export function controlRepoReviewsOf(
+  config: Pick<EffectiveConfig, 'apps' | 'policy'>,
+  controlRepo: Repo,
+): 'required' | 'optional' {
+  const same = (a: Repo) =>
+    a.owner.toLowerCase() === controlRepo.owner.toLowerCase() &&
+    a.name.toLowerCase() === controlRepo.name.toLowerCase();
+  const names = Object.keys(config.apps).filter((n) => {
+    const repo = config.apps[n]?.repo;
+    return repo !== undefined && same(repo);
+  });
+  const optional = (n: string) => Object.hasOwn(config.policy.apps, n) && config.policy.apps[n]?.reviews === 'optional';
+  return names.length > 0 && names.every(optional) ? 'optional' : 'required';
+}
+
 /** Steps 1–6 above, for the tree at `commit` (the head, or the applied commit on restart). */
 export async function loadOfsVersion(deps: OfsApplyDeps, commit: string): Promise<OfsVersion> {
   // 1. host.yaml (§7.2).
@@ -290,10 +309,8 @@ export async function loadOfsVersion(deps: OfsApplyDeps, commit: string): Promis
   }
 
   // 3. CODEOWNERS (§7.8), at the same commit.
-  const co = checkCodeowners(await readCodeownersAt(deps.forge, deps.controlRepo, commit), host.owner.login);
-  if (co.length > 0) {
-    return { ok: false, problems: co.map((d) => ({ ...toSpecProblem(d), file: d.file })) };
-  }
+  const codeowners = await readCodeownersAt(deps.forge, deps.controlRepo, commit);
+  let co = checkCodeowners(codeowners, host.owner.login);
 
   // 4. FactoryApi.load.
   const r = loadFactory({
@@ -302,6 +319,15 @@ export async function loadOfsVersion(deps: OfsApplyDeps, commit: string): Promis
     controlRepo: deps.controlRepo,
     host: { secrets: host.secrets, trust: host.trust },
   });
+  // Decision 75: a control repo whose own app entry is `reviews: optional` may instead give only
+  // its config to the owner. Asked only when `* @owner` is refused, so a `required` repo (or a tree
+  // that does not load) is checked and reported exactly as before.
+  if (co.length > 0 && r.ok && controlRepoReviewsOf(r.loaded.config, deps.controlRepo) === 'optional') {
+    co = checkCodeowners(codeowners, host.owner.login, 'optional');
+  }
+  if (co.length > 0) {
+    return { ok: false, problems: co.map((d) => ({ ...toSpecProblem(d), file: d.file })) };
+  }
   if (!r.ok) return { ok: false, problems: r.problems };
   const loaded = r.loaded;
 

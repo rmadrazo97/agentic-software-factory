@@ -1039,7 +1039,38 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
     await push({ [worker]: tree[worker] as string, '.factory/factory.lock': tree['.factory/factory.lock'] as string });
     await push({ '.github/CODEOWNERS': `* @${OWNER.login}\n.factory/ @someone-else\n` });
     expect(rules(await applied.refresh())).toEqual(['codeowners-changed']);
-    const back = await push({ '.github/CODEOWNERS': `* @${OWNER.login}\n` });
+    let back = await push({ '.github/CODEOWNERS': `* @${OWNER.login}\n` });
+    expect(await applied.refresh()).toMatchObject({ applied: true, commit: back });
+
+    // Decision 75: owner-only rules for .factory/, .github/ and CODEOWNERS apply once the control
+    // repo's own app entry is `reviews: optional`; unmarked, the same file is refused.
+    const o = `@${OWNER.login}`;
+    const configOnly = `/.factory/ ${o}\n/.github/ ${o}\n/CODEOWNERS ${o}\n`;
+    await push({ '.github/CODEOWNERS': configOnly });
+    expect(rules(await applied.refresh())).toEqual(['codeowners-changed']);
+    const { parse: parseYaml } = await import('yaml');
+    type RepoEntry = { owner: string; name: string; 'x-asf'?: { apps?: Record<string, Record<string, unknown>> } };
+    const marked = parseYaml(tree['.factory/factory.yaml'] as string) as { repositories: RepoEntry[] };
+    const own = marked.repositories.find((r) => r.owner === CONTROL.owner && r.name === CONTROL.name);
+    if (!own) throw new Error('the init tree lists the control repo');
+    const apps = own['x-asf']?.apps ?? { control: { triggers: ['request'] } };
+    for (const app of Object.values(apps)) app.reviews = 'optional';
+    own['x-asf'] = { ...own['x-asf'], apps };
+    // Marked, `* @owner` still applies; then the config-only file does too.
+    const markedStar = await push({ '.factory/factory.yaml': stringify(marked), '.github/CODEOWNERS': `* ${o}\n` });
+    const rStar = await applied.refresh();
+    expect(rStar, JSON.stringify(rStar.problems)).toMatchObject({ applied: true, commit: markedStar });
+    const relaxed = await push({ '.github/CODEOWNERS': configOnly });
+    const rOpt = await applied.refresh();
+    expect(rOpt, JSON.stringify(rOpt.problems)).toMatchObject({ applied: true, commit: relaxed });
+    await push({ '.github/CODEOWNERS': `/.factory/ ${o}\n/.github/ ${o}\n` });
+    expect(rules(await applied.refresh())).toEqual(['codeowners-changed']);
+    await push({ '.github/CODEOWNERS': `${configOnly}/.factory/ @someone-else\n` });
+    expect(rules(await applied.refresh())).toEqual(['codeowners-changed']);
+    back = await push({
+      '.factory/factory.yaml': tree['.factory/factory.yaml'] as string,
+      '.github/CODEOWNERS': `* @${OWNER.login}\n`,
+    });
     expect(await applied.refresh()).toMatchObject({ applied: true, commit: back });
 
     // S13: a legacy tree after an OFS apply is refused, not applied the legacy way.

@@ -1,7 +1,7 @@
 // plan-ofs WP6b (§7.2, §8.4, §8.6): `loadFactory`, the service's one entry onto an OFS tree. It runs
 // every layer in order and stops at the first that refuses; the host view adds the host checks.
 import { describe, expect, it } from 'vitest';
-import { checkCodeowners } from './codeowners.js';
+import { checkCodeowners, coversFactoryConfig } from './codeowners.js';
 import { loadFactory, pinsOfFactory } from './load.js';
 import { baseSpec, COMMIT, CONTROL, edited, keyBudgets, specFiles, type TreeSpec, xa } from './testing/tree.js';
 
@@ -117,5 +117,59 @@ describe('codeowners (§7.8, S26)', () => {
   it('a location that cannot be read refuses (never the next location), and docs/CODEOWNERS refuses (interim, Q10)', () => {
     expect(checkCodeowners({ path: '.github/CODEOWNERS', refused: 'it is too large' }, 'octo')).toHaveLength(1);
     expect(check('* @octo\n', 'docs/CODEOWNERS')).toEqual(['codeowners-changed']);
+  });
+
+  describe('decision 75: the control repo marked reviews: optional', () => {
+    const opt = (text: string, path = '.github/CODEOWNERS') =>
+      checkCodeowners({ path, bytes: enc(text) }, 'Octo', 'optional').map((d) => d.code);
+    const CONFIG = '/.factory/ @octo\n/.github/ @octo\n/CODEOWNERS @octo\n';
+
+    it('the default and `required` stay exactly `* @owner`', () => {
+      expect(check(CONFIG)).toEqual(['codeowners-changed']);
+      expect(checkCodeowners({ path: 'CODEOWNERS', bytes: enc(CONFIG) }, 'Octo', 'required')).toHaveLength(1);
+      expect(checkCodeowners({ path: 'CODEOWNERS', bytes: enc(CONFIG) }, 'Octo', 'required')[0]?.fix).toContain(
+        'the one rule `* @Octo`',
+      );
+    });
+
+    it('accepts owner-only rules that cover .factory/, .github/ and CODEOWNERS, in every spelling, or `* @owner`', () => {
+      expect(opt(CONFIG)).toEqual([]);
+      expect(opt(`# config only\r\n${CONFIG.replaceAll('\n', '\r\n')}`, 'CODEOWNERS')).toEqual([]);
+      expect(opt('.factory/ @Octo\n.github/ @octo\nCODEOWNERS @octo\n')).toEqual([]);
+      expect(opt('/.factory/** @octo\n.github/** @octo\n/CODEOWNERS @octo\n/docs/ @octo\n')).toEqual([]);
+      expect(opt('* @octo\n')).toEqual([]);
+    });
+
+    it('refuses a gap, another owner, a second owner, lenient spacing and docs/CODEOWNERS', () => {
+      for (const bad of [
+        '/.factory/ @octo\n/.github/ @octo\n',
+        '/.factory/ @octo\n/CODEOWNERS @octo\n',
+        '/.github/ @octo\n/CODEOWNERS @octo\n',
+        '/.factory/* @octo\n/.github/ @octo\n/CODEOWNERS @octo\n',
+        `${CONFIG}/.factory/ @someone-else\n`,
+        `${CONFIG}/.github/\n`,
+        '/.factory/ @octo @other\n/.github/ @octo\n/CODEOWNERS @octo\n',
+        '/.factory/  @octo\n/.github/ @octo\n/CODEOWNERS @octo\n',
+        `${CONFIG}/src/ @octo # me\n`,
+        '',
+      ]) {
+        expect(opt(bad), JSON.stringify(bad)).toEqual(['codeowners-changed']);
+      }
+      expect(opt(CONFIG, 'docs/CODEOWNERS')).toEqual(['codeowners-changed']);
+      expect(checkCodeowners(null, 'octo', 'optional').map((d) => d.code)).toEqual(['codeowners-changed']);
+      expect(checkCodeowners({ path: 'CODEOWNERS', bytes: enc('/x @octo\n') }, 'Octo', 'optional')[0]?.fix).toContain(
+        'give it .factory/, .github/ and CODEOWNERS',
+      );
+    });
+
+    it('coversFactoryConfig: the rule the CI check shares', () => {
+      const c = (ps: string[], path = 'CODEOWNERS') => coversFactoryConfig(new Set(ps), path);
+      expect(c(['*'])).toBe(true);
+      expect(c(['/.factory/', '/.github/', '/CODEOWNERS'])).toBe(true);
+      expect(c(['/.factory/', '/.github/'], '.github/CODEOWNERS')).toBe(false);
+      expect(c(['/.factory/', '/.github/', '/CODEOWNERS'], 'docs/CODEOWNERS')).toBe(false);
+      expect(c(['/.factory/', '/.github/', 'CODEOWNERS'], 'docs/CODEOWNERS')).toBe(true);
+      expect(c(['/.factory/', '/.github/', '/docs/CODEOWNERS'], 'docs/CODEOWNERS')).toBe(false);
+    });
   });
 });

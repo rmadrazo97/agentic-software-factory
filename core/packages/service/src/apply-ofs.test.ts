@@ -12,7 +12,7 @@ import { FakeForge } from '@asf/seams/fakes';
 import { spec } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAppliedConfig } from './apply.js';
-import { readCodeownersAt, restartNeededKeys, treeFormatOf } from './apply-ofs.js';
+import { controlRepoReviewsOf, readCodeownersAt, restartNeededKeys, treeFormatOf } from './apply-ofs.js';
 import type { ServiceLogger } from './context.js';
 
 const FIXTURE = fileURLToPath(new URL('../../spec/src/testing/fixtures/v0.1/.factory/', import.meta.url));
@@ -270,5 +270,24 @@ describe('readCodeownersAt (§7.8, review of #204): the first present location d
     expect(linked).toEqual({ path: '.github/CODEOWNERS', refused: 'it is not a regular file' });
     const big = await at({ '.github/CODEOWNERS': `# ${'x'.repeat(70 * 1024)}\n* @owner\n`, CODEOWNERS: '* @owner\n' });
     expect(big).toEqual({ path: '.github/CODEOWNERS', refused: 'it is too large' });
+  });
+});
+
+describe('controlRepoReviewsOf (decision 75)', () => {
+  const CONTROL: Repo = { owner: 'Octo', name: 'Control' };
+  const cfg = (apps: Record<string, Repo>, marks: Record<string, 'required' | 'optional'>) =>
+    ({
+      apps: Object.fromEntries(Object.entries(apps).map(([n, repo]) => [n, { repo }])),
+      policy: { apps: Object.fromEntries(Object.entries(marks).map(([n, reviews]) => [n, { reviews }])) },
+    }) as unknown as Parameters<typeof controlRepoReviewsOf>[0];
+
+  it('optional only when every app entry on the control repo is marked optional', () => {
+    const control = { owner: 'octo', name: 'control' };
+    expect(controlRepoReviewsOf(cfg({ c: control }, { c: 'optional' }), CONTROL)).toBe('optional');
+    expect(controlRepoReviewsOf(cfg({ c: control }, {}), CONTROL)).toBe('required');
+    expect(controlRepoReviewsOf(cfg({ c: control }, { c: 'required' }), CONTROL)).toBe('required');
+    expect(controlRepoReviewsOf(cfg({ c: control, d: control }, { c: 'optional' }), CONTROL)).toBe('required');
+    // Another repo's mark does not relax the control repo; no entry for it is `required`.
+    expect(controlRepoReviewsOf(cfg({ a: REPO }, { a: 'optional' }), CONTROL)).toBe('required');
   });
 });
