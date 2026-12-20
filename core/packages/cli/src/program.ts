@@ -59,6 +59,7 @@ import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
 import { migrateCommand } from './commands/migrate.js';
+import { pipelineCommand } from './commands/pipeline.js';
 import { settingsProposeCommand } from './commands/settings.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
@@ -521,6 +522,16 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
         contextCommand(deps, (await api()).client, app, o),
       ),
     );
+
+  // The pipeline screen: the optional `pipeline` action (cli and console only).
+  program
+    .command('pipeline')
+    .description(
+      "The factory's blueprint, stage by stage (worker, gates, next stages), with an app's 30-day step stats per stage",
+    )
+    .argument('<app>', 'the app', parseAppName)
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (app: string, o: { json?: boolean }) => pipelineCommand(deps, (await api()).client, app, o)));
 
   program
     .command('retry')
