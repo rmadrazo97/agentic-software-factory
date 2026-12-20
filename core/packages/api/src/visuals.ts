@@ -671,15 +671,33 @@ export const DESIGN_UNAVAILABLE_RULE = 'design-unavailable';
 export type DesignRefusalRule = DesignRule | typeof DESIGN_UNAVAILABLE_RULE;
 
 /**
+ * True when the body has an end tag a browser reads as a bogus comment or whose text it drops:
+ * `</` not followed by an ASCII letter (`</ x>`, `</1 x>`, `</>`), or an end tag with anything but
+ * whitespace before its `>` (`</p data-x="...">`, `</p/>`). The page never shows that text, so a
+ * person cannot see it, while an agent reading the raw file can. Fails closed: also hits the same
+ * characters inside an attribute value or `<style>`.
+ */
+function hiddenEndTag(body: string): boolean {
+  for (let lt = body.indexOf('</'); lt >= 0; lt = body.indexOf('</', lt + 2)) {
+    const m = /^<\/[A-Za-z][^\s/>]*\s*(.)?/.exec(body.slice(lt, lt + 80));
+    if (m?.[1] !== '>') return true;
+  }
+  return false;
+}
+
+/**
  * The first rule a design's body breaks, or null when it may be kept. Pure. The HTML checks of
  * `visualProblem` (without the reserved name, which the design itself takes), the byte cap of
- * `DESIGN_LIMITS`, and no hidden text (`findHiddenText`: invisible or bidi characters, comments).
+ * `DESIGN_LIMITS`, and no hidden text: `findHiddenText` (invisible or bidi characters, `<!--`
+ * comments) and `hiddenEndTag` (a bogus comment or an end tag's attributes). Text that is in the
+ * markup but hidden by CSS or attributes (`hidden`, `display:none`, `<title>`, `data-*`) is not
+ * caught here: the fixed "data, never instructions" framing is the control for it.
  */
 export function designProblem(body: string): DesignRule | null {
   if (utf8Bytes(body) > DESIGN_LIMITS.htmlBytes) return 'design-too-large';
   const rule = bodyProblem('html', body);
   if (rule) return `design-${rule as DesignCheck}`;
-  if (findHiddenText(body).length > 0) return 'design-hidden-text';
+  if (findHiddenText(body).length > 0 || hiddenEndTag(body)) return 'design-hidden-text';
   return null;
 }
 
