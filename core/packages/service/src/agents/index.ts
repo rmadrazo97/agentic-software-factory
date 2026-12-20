@@ -10,6 +10,10 @@
 //   tools resolver (`resolveSkillsCatalogue`), never a second table.
 // - The first layer: OFS, the stage's `prompt.file` (`.factory/stages/<file>`); legacy, the kit parts
 //   `PACK_KIT_COMPOSITION` names for the stage's step kind (`kit/<part>.md`, read by `packTextFiles`).
+//   A session review is a run-less verify step: it launches with the verify kit (`executor.ts`:
+//   `ctx.pack.kitText.verify`), never `sessionKitText` (the text of a person's `factory start`).
+// - The bodies (charters, prompts, kit text), masked and cut, are cached by applied commit, mode and
+//   pins (`bodyCache`); stats, live steps, statuses and every per-app part are computed on each call.
 // - Tools, turns, write scope: `stepToolsFor(host)`, `SANDBOX_TOOLS_BY_KIND`, `STEP_WRITE_SCOPE`.
 // - Statuses: `status.ts`. Stats: the pipeline read's (`appStepStats`, `stageStats`). Live steps: the
 //   store's running steps, matched to a stage by the pipeline's selectors (`selectorOf`).
@@ -60,7 +64,7 @@ import {
 } from '@asf/api';
 import { CHECKS_SKILL_DIR, KIT_STAGES, REVIEW_STAGE, SESSION_STAGE, SIBLING_STAGES } from '@asf/factory';
 import { raiseCaps, raiseToolAllowed } from '@asf/raise';
-import { PACK_CHECKS_RULE_FILE, PACK_KIT_COMPOSITION, PACK_SESSION_COMPOSITION } from '@asf/spec';
+import { PACK_CHECKS_RULE_FILE, PACK_KIT_COMPOSITION, PACK_REVIEW_COMPOSITION } from '@asf/spec';
 import type { ServiceContext } from '../context.js';
 import { packRepo, packsAllowOf } from '../packs/allow.js';
 import { NEW_PRODUCT_ALIAS } from '../packs/new-product.js';
@@ -196,17 +200,18 @@ export function stageRun(
   return { builtinTools: [...row.tools], mcpTools, mcp: row.mcp, turns, writeScope };
 }
 
-/** The `kit/` files a legacy launch composes a stage from (`PACK_KIT_COMPOSITION`, AU-4's review, the session kit). */
+/**
+ * The `kit/` files a legacy launch composes a stage from: `PACK_KIT_COMPOSITION` by step kind (the
+ * session stage is verify kind: a session review launches with the verify kit), AU-4's review kit
+ * (`PACK_REVIEW_COMPOSITION`).
+ */
 function kitFilesOf(stage: string, kind: StepKind | null): string[] {
-  // AU-4: `autonomy.review.kitText` is the `run` part, then the `core:review` skill (`autonomyOf`).
   const parts: readonly string[] =
     stage === REVIEW_STAGE
-      ? ['run']
-      : stage === SESSION_STAGE
-        ? PACK_SESSION_COMPOSITION
-        : kind !== null && Object.hasOwn(PACK_KIT_COMPOSITION, kind)
-          ? ((PACK_KIT_COMPOSITION as Readonly<Record<string, readonly string[]>>)[kind] ?? [])
-          : [];
+      ? PACK_REVIEW_COMPOSITION
+      : kind !== null && Object.hasOwn(PACK_KIT_COMPOSITION, kind)
+        ? ((PACK_KIT_COMPOSITION as Readonly<Record<string, readonly string[]>>)[kind] ?? [])
+        : [];
   return parts.filter((p) => !NOT_A_KIT_FILE.test(p)).map((p) => `kit/${p}.md`);
 }
 
@@ -217,19 +222,85 @@ interface Served {
   problem: string | null;
 }
 
-function serveBody(bytes: Uint8Array | null, mask: Mask, left: { bytes: number }): Served {
-  if (bytes === null) return { body: '', truncated: false, problem: 'unreadable' };
-  if (bytes.length > AGENTS_LIMITS.bodyBytes * 4) return { body: '', truncated: false, problem: 'over the size limit' };
+/** A body masked and cut to its own cap, before the total: what `bodyCache` keeps. */
+interface CutBody {
+  body: string;
+  truncated: boolean;
+  problem: string | null;
+  size: number;
+}
+
+/**
+ * Served bodies by mask, then by scope (control repo, applied commit, mode, pins: `answerCache`'s
+ * key), then by file. Masking a long body is slow and the console polls: a body is masked once per
+ * scope. An unreadable body is never kept (it is read again next call).
+ */
+const bodyCache = new WeakMap<object, Map<string, { bodies: Map<string, CutBody>; bytes: number }>>();
+const BODY_CACHE_SCOPES = 4;
+/** Past this many bytes kept in one scope, new bodies are served but not kept. */
+const BODY_CACHE_SCOPE_BYTES = AGENTS_LIMITS.totalBytes * 2;
+
+type BodyScope = { bodies: Map<string, CutBody>; bytes: number };
+
+function bodyScopeOf(mask: Mask, key: string): BodyScope {
+  let scopes = bodyCache.get(mask);
+  if (!scopes) {
+    scopes = new Map();
+    bodyCache.set(mask, scopes);
+  }
+  let scope = scopes.get(key);
+  if (scope) {
+    scopes.delete(key);
+    scopes.set(key, scope);
+    return scope;
+  }
+  scope = { bodies: new Map(), bytes: 0 };
+  scopes.set(key, scope);
+  while (scopes.size > BODY_CACHE_SCOPES) {
+    const oldest = scopes.keys().next().value;
+    if (oldest === undefined) break;
+    scopes.delete(oldest);
+  }
+  return scope;
+}
+
+function cutBody(bytes: Uint8Array, mask: Mask): CutBody {
+  if (bytes.length > AGENTS_LIMITS.bodyBytes * 4)
+    return { body: '', truncated: false, problem: 'over the size limit', size: 0 };
   const t = skillText(bytes);
-  if (!t.ok) return { body: '', truncated: false, problem: t.problem };
+  if (!t.ok) return { body: '', truncated: false, problem: t.problem, size: 0 };
   const cut = cutBytes(mask(t.body), AGENTS_LIMITS.bodyBytes);
-  const size = encoder.encode(cut.text).length;
-  if (size > left.bytes) {
+  return { body: cut.text, truncated: cut.cut, problem: null, size: encoder.encode(cut.text).length };
+}
+
+/**
+ * A body as served: refused on hidden text or a control character, else masked and cut (kept in
+ * `scope` under `id`); then within the call's total (`left`), which is never cached.
+ */
+function serveBody(
+  bytes: () => Uint8Array | null,
+  mask: Mask,
+  left: { bytes: number },
+  scope: BodyScope,
+  id: string,
+): Served {
+  let c = scope.bodies.get(id);
+  if (!c) {
+    const b = bytes();
+    if (b === null) return { body: '', truncated: false, problem: 'unreadable' };
+    c = cutBody(b, mask);
+    if (scope.bytes + c.size <= BODY_CACHE_SCOPE_BYTES) {
+      scope.bodies.set(id, c);
+      scope.bytes += c.size;
+    }
+  }
+  if (c.problem !== null) return { body: '', truncated: false, problem: c.problem };
+  if (c.size > left.bytes) {
     left.bytes = 0;
     return { body: '', truncated: true, problem: null };
   }
-  left.bytes -= size;
-  return { body: cut.text, truncated: cut.cut, problem: null };
+  left.bytes -= c.size;
+  return { body: c.body, truncated: c.truncated, problem: null };
 }
 
 /** A name or path as served: masked, cut to `max`, never empty. */
@@ -326,16 +397,24 @@ function raiseRow(config: EffectiveConfig, stepKinds: readonly StepKind[], holde
   return { name: RAISE_TOOL, allowed: false, reason: RAISE_REASONS.never };
 }
 
+/** A running step of the app: its stage when the selectors tell it, and its run's agent. */
+interface LiveStep {
+  stage: PipelineStage | null;
+  agent: string | null;
+  key: string;
+  startedAt: string | null;
+}
+
 /** The live steps of the app, each matched to a stage by the pipeline stats' selectors. */
 async function liveSteps(
   ctx: AgentsCtx,
   app: string,
   stages: readonly PipelineStage[],
   workers: Readonly<Record<string, PipelineWorker>>,
-): Promise<{ stage: PipelineStage | null; key: string; startedAt: string | null }[]> {
+): Promise<LiveStep[]> {
   try {
     const running = await ctx.store.getRunningSteps();
-    const out: { stage: PipelineStage | null; key: string; startedAt: string | null }[] = [];
+    const out: LiveStep[] = [];
     for (const step of running) {
       const item = await ctx.store.getWorkItem(step.workItemId);
       if (!item || item.app !== app) continue;
@@ -343,7 +422,7 @@ async function liveSteps(
       // The selectors read what the store records of a step: its kind, whether it has a run, the run's agent.
       const group = { kind: step.kind, inRun: step.runId !== null, agent: run?.agent ?? null } as AppStepStatsGroup;
       const stage = stages.find((s) => selectorOf(s, workers, stages)?.(group) === true) ?? null;
-      out.push({ stage, key: item.key, startedAt: step.startedAt.toISOString() });
+      out.push({ stage, agent: run?.agent ?? null, key: item.key, startedAt: step.startedAt.toISOString() });
     }
     return out;
   } catch (e) {
@@ -484,6 +563,25 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
   const deploy = ctx.config.deploy;
   const runner = runnerOf(ctx, config, mask);
   const left = { bytes: AGENTS_LIMITS.totalBytes };
+  const bodies = bodyScopeOf(
+    mask,
+    [
+      `${control.owner}/${control.name}`.toLowerCase(),
+      config.commit,
+      mode,
+      ...pins.map((p) => `${p.alias}@${p.lock.git}@${p.lock.commit}@${p.lock.contentHash}@${p.lock.path ?? ''}`),
+    ].join('\n'),
+  );
+  // A session review launches with the verify kit: the verify stage's prompt and composed skills.
+  const verifyStage = stages.find((s) => s.id === KIT_STAGES.verify) ?? null;
+  const kitStageOf = (s: PipelineStage): PipelineStage | null => (s.id === SESSION_STAGE ? verifyStage : s);
+  /** A skill the verify kit composes (the resolver links it to `verify`), not a pack's per-app or launch-added one. */
+  const verifyKitSkill = (sk: CatalogueSkill) =>
+    verifyStage !== null &&
+    sk.usedBy.stages.includes(verifyStage.id) &&
+    sk.pack !== VISUAL_ALIAS &&
+    sk.pack !== NEW_PRODUCT_ALIAS &&
+    sk.ref !== 'core:raise';
   const corePack = lockOf('core');
   const coreText = mode === 'legacy' && corePack ? await packTextOf(ctx, corePack, allow) : null;
   const appRefs = (own(config.apps, app)?.skills ?? []).map((s) => s.ref);
@@ -553,8 +651,10 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
     if (mode === 'ofs') {
       // The stage's `prompt.file`, vendored under `.factory/` (`vendoredPath`: `ofs/<rel>` → `<rel>`).
       const byFile = new Map<string, string[]>();
-      for (const s of modelStages)
-        if (s.prompt && s.compose.includes('prompt')) byFile.set(s.prompt, [...(byFile.get(s.prompt) ?? []), s.id]);
+      for (const s of modelStages) {
+        const k = kitStageOf(s);
+        if (k?.prompt && k.compose.includes('prompt')) byFile.set(k.prompt, [...(byFile.get(k.prompt) ?? []), s.id]);
+      }
       for (const [file, on] of byFile) {
         const path = `.factory/${file}`;
         const t = w.source.read.fileText(file);
@@ -565,7 +665,7 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
             path,
             url: githubUrl(control, config.commit, path),
             stages: on,
-            ...serveBody(t === null ? null : encoder.encode(t), mask, left),
+            ...serveBody(() => (t === null ? null : encoder.encode(t)), mask, left, bodies, `control:${path}`),
           }),
         );
       }
@@ -583,7 +683,7 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
             path,
             url: repo ? githubUrl(repo, corePack.commit, path) : null,
             stages: on,
-            ...serveBody(coreText ? (coreText.get(file) ?? null) : null, mask, left),
+            ...serveBody(() => (coreText ? (coreText.get(file) ?? null) : null), mask, left, bodies, `core:${file}`),
           }),
         );
       }
@@ -601,12 +701,24 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
       if (mode === 'ofs') {
         // `worker.md` is what the launch reads; it is generated from the pack's `agents/<n>.md`.
         const path = `.factory/workers/${w.id}/worker.md`;
-        const s = serveBody(w.text === null ? null : encoder.encode(w.text), mask, left);
+        const s = serveBody(
+          () => (w.text === null ? null : encoder.encode(w.text)),
+          mask,
+          left,
+          bodies,
+          `control:${path}`,
+        );
         charter = { path, sourcePath, url: githubUrl(control, config.commit, path), ...s };
       } else if (lock && card && sourcePath) {
         // `loadPack` / `loadAddOnPack` read the card from `agents/<n>.md` at the locked commit.
         const files = alias === 'core' ? coreText : await packTextOf(ctx, lock, allow);
-        const s = serveBody(files ? (files.get(`agents/${card}.md`) ?? null) : null, mask, left);
+        const s = serveBody(
+          () => (files ? (files.get(`agents/${card}.md`) ?? null) : null),
+          mask,
+          left,
+          bodies,
+          `${alias}:agents/${card}.md`,
+        );
         charter = {
           path: sourcePath,
           sourcePath,
@@ -627,6 +739,7 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
       const on = byWorker
         ? modelStages.filter((s) => s.compose.some((c) => c.startsWith('skill:'))).map((s) => s.id)
         : sk.usedBy.stages.filter((s) => ids.has(s));
+      if (ids.has(SESSION_STAGE) && verifyKitSkill(sk)) on.push(SESSION_STAGE);
       if (on.length === 0) continue;
       const name = sk.ref.slice(sk.ref.indexOf(':') + 1);
       let kind: AgentLayerKind = 'skill';
@@ -771,9 +884,14 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
     if (ref !== null) {
       for (const [name, l] of Object.entries(config.scanLanes ?? {}))
         if (l.agent === ref) lanes.push({ name, triggers: [l.trigger], role: 'scan', maxOpenPRs: null });
-      for (const s of deploy?.hooks?.sources ?? [])
-        if (s.kind === 'alert' && s.app === app && typeof s.lane === 'string' && alertAgentOf(s) === ref)
-          lanes.push({ name: s.lane, triggers: ['alert'], role: 'scan', maxOpenPRs: null });
+      for (const s of deploy?.hooks?.sources ?? []) {
+        if (s.kind !== 'alert' || s.app !== app || typeof s.lane !== 'string' || alertAgentOf(s) !== ref) continue;
+        // A lane is one row: an alert source of a lane `scanLanes` already lists joins that row.
+        const prior = lanes.find((l) => l.role === 'scan' && l.name === s.lane);
+        if (prior) {
+          if (!prior.triggers.includes('alert')) prior.triggers.push('alert');
+        } else lanes.push({ name: s.lane, triggers: ['alert'], role: 'scan', maxOpenPRs: null });
+      }
     }
     // sre's runs are the service's `maintenance` runs, woken by the app's event triggers (`events/poll.ts`).
     if (ref === 'core:sre')
@@ -818,8 +936,10 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
           };
     const defRepo = mode === 'ofs' || !w.source.lock ? control : packRepo(w.source.lock.git);
 
+    // A step no selector tells (two scan stages of one agent, a kind no stage composes) shows on the
+    // worker whose agent ref is its run's agent, with `stage` null; a run-less one shows nowhere.
     const myLive: AgentLive[] = live
-      .filter((l) => l.stage !== null && l.stage.worker === w.id)
+      .filter((l) => (l.stage !== null ? l.stage.worker === w.id : l.agent !== null && l.agent === ref))
       .slice(0, AGENTS_LIMITS.live)
       .map((l) => ({ key: l.key, stage: l.stage ? named(l.stage.id, mask) : null, startedAt: l.startedAt }));
 
@@ -879,7 +999,7 @@ export async function readAgents(ctx: AgentsCtx, input: AgentsInput): Promise<Ag
       startsWith,
       live: myLive,
     });
-    // Masking a long body is slow: yield between agents so the event loop is never held for all of them.
+    // Masking a long body is slow (once per scope: `bodyCache`): yield between agents so the event loop is never held.
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 

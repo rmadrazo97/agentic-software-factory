@@ -329,7 +329,12 @@ describe('the agents read', { timeout: 60_000 }, () => {
       // AU-8: an app's skills reach AU-4's review step as `review`.
       ['app-skill', 'house'],
     ]);
-    expect(agent(out, 'session').layers.map((l) => l.ref)).toEqual(['packs/core/kit/session.md']);
+    // A session review is a run-less verify step: it launches with the verify kit, not `kit/session.md`
+    // (that is `factory start`'s text for a person's session).
+    expect(agent(out, 'session').layers.map((l) => [l.kind, l.ref, l.stages])).toEqual([
+      ['kit-text', 'packs/core/kit/run.md', ['session']],
+      ['skill', 'core:verify', ['session']],
+    ]);
     // Engines send nothing to a model.
     expect(agent(out, 'foreman').layers).toEqual([]);
     expect(agent(out, 'curator').layers).toEqual([]);
@@ -400,6 +405,12 @@ describe('the agents read', { timeout: 60_000 }, () => {
     expect(scanner.pack).toBe('security');
     expect(scanner.layers[0]?.ref).toBe('.factory/stages/scan.md');
     expect(agent(out, 'curator').kind).toBe('engine');
+    // The session review launches with the verify stage's prompt and skill, never `stages/session.md`.
+    const session = agent(out, 'session').layers;
+    expect(session[0]).toMatchObject({ kind: 'stage-prompt', ref: '.factory/stages/verify.md', stages: ['session'] });
+    expect(session.map((l) => l.ref)).not.toContain('.factory/stages/session.md');
+    expect(session.find((l) => l.kind === 'skill')?.ref).toBe(agent(out, 'verify').layers[1]?.ref);
+    expect(session.find((l) => l.kind === 'skill')?.stages).toEqual(['session']);
   });
 
   it('an OFS tree without the security pack: its workers are not listed, its alias is unpinned', async () => {
@@ -589,6 +600,28 @@ describe('the agents read', { timeout: 60_000 }, () => {
     expect(agent(out, 'implement').startsWith).toBeNull();
   });
 
+  it('a lane scanLanes lists and an alert source also names is one row', async () => {
+    await legacy();
+    state.config = {
+      models: { provider: 'anthropic', plan: 'api', tiers: { 'tier/mid': 'model-mid' } },
+      scanLanes: { watch: { trigger: 'alert', agent: 'security:log-triage' } },
+    };
+    state.deploy = {
+      hooks: { sources: [{ name: 'logs', kind: 'alert', secret: 'x', auth: 'token', app: 'shop', lane: 'watch' }] },
+    };
+    expect(agent(await read(), 'log-triage').lanes).toEqual([
+      { name: 'watch', triggers: ['alert'], role: 'scan', maxOpenPRs: null },
+    ]);
+    // A schedule lane of the same name gains the alert trigger, still one row.
+    state.config = {
+      models: { provider: 'anthropic', plan: 'api', tiers: { 'tier/mid': 'model-mid' } },
+      scanLanes: { watch: { trigger: 'schedule', agent: 'security:log-triage' } },
+    };
+    expect(agent(await read(), 'log-triage').lanes).toEqual([
+      { name: 'watch', triggers: ['schedule', 'alert'], role: 'scan', maxOpenPRs: null },
+    ]);
+  });
+
   it('stats reuse the pipeline read’s, and say which stage counts a stage', async () => {
     await legacy();
     let impl = agent(await read(), 'implement');
@@ -637,7 +670,8 @@ describe('the agents read', { timeout: 60_000 }, () => {
     expect(agent(out, 'sre').live).toEqual([{ key: 'SHOP-2', stage: 'event-build', startedAt: at.toISOString() }]);
     expect(agent(out, 'verify').live[0]?.stage).toBe('verify');
     expect(agent(out, 'scanner').live[0]?.key).toBe('SHOP-5');
-    expect(agent(out, 'curator').live).toEqual([]);
+    // No selector tells a context-review step's stage: it shows on the worker of its run's agent, stage null.
+    expect(agent(out, 'curator').live).toEqual([{ key: 'SHOP-6', stage: null, startedAt: at.toISOString() }]);
     expect(out.agents.flatMap((a) => a.live).map((l) => l.key)).not.toContain('DOCS-4');
   });
 
@@ -712,6 +746,44 @@ describe('the agents read', { timeout: 60_000 }, () => {
     expect(status(await read(), 'session')).toEqual(['off', 'The session lane has 0 review slots']);
   });
 
+  it('the review agent is off when the real locked core pack has no review kit', async () => {
+    await legacy();
+    const noReview = () => {
+      const files = loaderFiles('core');
+      files.delete('skills/review/SKILL.md');
+      return files;
+    };
+    (ctx as { packSource: unknown }).packSource = {
+      load: async (l: LockedPack<'core'>) => {
+        const r = loadPack({ files: noReview(), lock: l });
+        if (!r.ok) throw new Error('invalid');
+        return r.pack;
+      },
+    };
+    expect(loadPack({ files: noReview(), lock: CORE }).ok).toBe(true);
+    const review = agent(await read(), 'review');
+    expect([review.status, review.statusReason]).toEqual([
+      'off',
+      'No review kit in the locked core pack: every agent review is refused',
+    ]);
+  });
+
+  it('a scan lane the clock fires but cannot run, and a cron that does not parse, say so', async () => {
+    // OFS with the security workers vendored but the pack not pinned: the lane fires, no run starts.
+    await ofs();
+    state.config = { addOnPacks: {} };
+    const scanner = agent(await read(), 'scanner');
+    expect([scanner.status, scanner.statusReason]).toEqual([
+      'off',
+      'The clock cannot run this agent: only the curator and a pinned security pack’s agents run on a schedule',
+    ]);
+    state.config = {};
+    state.deploy = { schedules: { nightly: 'not a cron', tidy: '0 4 * * *' } };
+    expect(agent(await read(), 'scanner').statusReason).toBe(
+      'Its schedule lane’s cron does not parse: the clock never fires it',
+    );
+  });
+
   it('masks every name and text, and serves no URL that holds a secret', async () => {
     await legacy();
     state.config = { lane: { ...(baseConfig().lane as object), name: SECRET } };
@@ -730,6 +802,96 @@ describe('the agents read', { timeout: 60_000 }, () => {
     await control(files);
     const layer = agent(await read(), 'implement').layers[0];
     expect(layer).toMatchObject({ kind: 'stage-prompt', body: '', problem: expect.stringContaining('hidden text') });
+  });
+
+  it('masks a secret inside a charter and a stage prompt', async () => {
+    await ofs(['core']);
+    state.config = { addOnPacks: {} };
+    const charter = readFileSync(new URL('core/ofs/workers/implement/worker.md', PACKS), 'utf8');
+    await control({
+      ...vendored('core'),
+      '.factory/factory.yaml': ofsFactoryYaml(['core']),
+      '.factory/workers/implement/worker.md': `${charter}\nThe deploy key is ${SECRET} for now.\n`,
+      '.factory/stages/build.md': `# Build\n\nUse ${SECRET} to log in.\n`,
+    });
+    const out = await read();
+    const impl = agent(out, 'implement');
+    expect(impl.charter?.body).toContain('The deploy key is');
+    expect(impl.charter?.body).not.toContain(SECRET);
+    expect(impl.layers[0]).toMatchObject({ kind: 'stage-prompt', ref: '.factory/stages/build.md' });
+    expect(impl.layers[0]?.body).toContain('to log in.');
+    expect(impl.layers[0]?.body).not.toContain(SECRET);
+    expect(JSON.stringify(out)).not.toContain(SECRET);
+  });
+
+  it('bodies: cut at bodyBytes, refused past 4x, and empty once the total is spent', async () => {
+    await ofs(['core']);
+    state.config = { addOnPacks: {} };
+    // Short lines, so masking stays quick.
+    const lines = (bytes: number) => 'A line of charter text.\n'.repeat(Math.ceil(bytes / 24));
+    const many = 40;
+    const extra = Array.from(
+      { length: many },
+      (_, i) => `    extra-${i}:\n      worker: big${i}\n      x-asf: { compose: [body] }\n      to: end`,
+    ).join('\n');
+    const files: Record<string, string | Buffer> = {
+      ...vendored('core'),
+      '.factory/factory.yaml': `${ofsFactoryYaml(['core'])}${extra}\n`,
+      '.factory/stages/build.md': lines(AGENTS_LIMITS.bodyBytes + 4096),
+      '.factory/stages/fix.md': lines(AGENTS_LIMITS.bodyBytes * 4 + 1024),
+    };
+    for (let i = 0; i < many; i++)
+      files[`.factory/workers/big${i}/worker.md`] = `---\ndescription: big ${i}\n---\n${lines(60 * 1024)}`;
+    await control(files);
+    const out = await read();
+    const impl = agent(out, 'implement');
+    const build = impl.layers.find((l) => l.ref === '.factory/stages/build.md');
+    expect(build?.truncated).toBe(true);
+    expect(new TextEncoder().encode(build?.body ?? '').length).toBeLessThanOrEqual(AGENTS_LIMITS.bodyBytes);
+    expect(build?.body).toContain('A line of charter text.');
+    const fix = impl.layers.find((l) => l.ref === '.factory/stages/fix.md');
+    expect(fix).toMatchObject({ body: '', truncated: false, problem: 'over the size limit' });
+    // 40 charters of 60 KiB pass the 2 MiB total: the later ones are '' and truncated.
+    const big = out.agents.filter((a) => a.id.startsWith('big'));
+    expect(big.length).toBe(many);
+    const spent = big.filter((a) => a.charter?.body === '' && a.charter.truncated);
+    expect(spent.length).toBeGreaterThan(0);
+    expect(spent.every((a) => a.charter?.problem === null)).toBe(true);
+    const served = out.agents.reduce(
+      (n, a) =>
+        n +
+        new TextEncoder().encode(a.charter?.body ?? '').length +
+        a.layers.reduce((m, l) => m + new TextEncoder().encode(l.body ?? '').length, 0),
+      0,
+    );
+    expect(served).toBeLessThanOrEqual(AGENTS_LIMITS.totalBytes);
+  });
+
+  it('caches the masked bodies by applied commit, mode and pins; per-app facts are read each call', async () => {
+    await ofs(['core']);
+    state.config = { addOnPacks: {} };
+    let long = 0;
+    const counting = ((t: string) => {
+      // Longer than any description (`DESCRIPTION_MAX_BYTES`) or name: a body.
+      if (t.length > 1024) long++;
+      return mask(t);
+    }) as typeof mask;
+    (ctx as { mask: unknown }).mask = counting;
+    const first = await read();
+    const masked = long;
+    expect(masked).toBeGreaterThan(0);
+    // Same commit, mode and pins: no body is masked again, and the bodies are the same.
+    const second = await read();
+    expect(long).toBe(masked);
+    expect(agent(second, 'implement').charter?.body).toBe(agent(first, 'implement').charter?.body);
+    // A per-app fact still changes on the next call.
+    state.config = { addOnPacks: {}, attended: null };
+    expect(agent(await read(), 'session').status).toBe('off');
+    expect(long).toBe(masked);
+    // A new pin is a new scope: the bodies are masked again.
+    state.config = { addOnPacks: {}, pack: lock('core', 'e') };
+    await read();
+    expect(long).toBeGreaterThan(masked);
   });
 
   it('`__proto__` and `constructor` worker ids stay plain entries', async () => {

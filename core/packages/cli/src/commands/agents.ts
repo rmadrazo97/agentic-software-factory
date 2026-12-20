@@ -20,7 +20,7 @@ export function renderAgents(app: string, v: AgentsOutput): string {
     ),
   );
   if (count('unknown') > 0) out.push(line(`${count('unknown')} not reported`));
-  for (const p of v.unpinnedPacks) out.push(line(`${p} pack not pinned: its agents are not listed`));
+  for (const p of v.unpinnedPacks) out.push(line(`${p} pack not pinned`));
   const width = Math.min(24, Math.max(0, ...v.agents.map((a) => a.id.length)));
   out.push('');
   for (const a of v.agents) {

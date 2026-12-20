@@ -15,7 +15,7 @@ import { appTriggers, triggerAllowed } from '../onboard/levels.js';
 import { selectedRoute } from '../run/key-route.js';
 import { LaneUnreadable, laneMax } from '../session/slots.js';
 import { alertAgentOf } from '../triggers/alert.js';
-import { scheduleAgentRunnable, scheduledLanes } from '../triggers/clock.js';
+import { parseCron, scheduleAgentRunnable, scheduledLanes } from '../triggers/clock.js';
 
 export interface StatusFacts {
   config: EffectiveConfig;
@@ -66,6 +66,10 @@ function scheduledFor(f: StatusFacts, agent: string): boolean {
   return scheduledLanes(f.config, f.deploy?.schedules).some((s) => s.app === f.app && s.agent === agent);
 }
 
+/** `scheduleAgentRunnable` is false: the clock fires the lane but starts no run of the agent. */
+const SCHEDULE_NOT_RUNNABLE =
+  'The clock cannot run this agent: only the curator and a pinned security pack’s agents run on a schedule';
+
 /** Why a schedule lane of `agent` does not fire for the app, in the order `scheduledLanes` checks. */
 function scheduleGap(f: StatusFacts, agent: string): string {
   const lanes = Object.entries(f.config.scanLanes ?? {}).filter(
@@ -73,8 +77,24 @@ function scheduleGap(f: StatusFacts, agent: string): string {
   );
   if (lanes.length === 0) return 'No schedule lane in factory.yaml names it';
   const crons = f.deploy?.schedules ?? {};
-  if (!lanes.some(([name]) => Object.hasOwn(crons, name))) return 'Its schedule lane has no cron in the deployment';
-  return `${f.app} does not list the schedule trigger`;
+  const withCron = lanes.filter(([name]) => Object.hasOwn(crons, name));
+  if (withCron.length === 0) return 'Its schedule lane has no cron in the deployment';
+  if (!(appTriggers(f.config, f.app)?.includes('schedule') ?? false))
+    return `${f.app} does not list the schedule trigger`;
+  // `scheduledLanes` skips a lane whose cron does not parse (`scheduleProblems` refuses it at start).
+  if (
+    !withCron.some(([name]) => {
+      try {
+        parseCron(crons[name] as string);
+        return true;
+      } catch {
+        return false;
+      }
+    })
+  )
+    return 'Its schedule lane’s cron does not parse: the clock never fires it';
+  if (!scheduleAgentRunnable(f.config, agent)) return SCHEDULE_NOT_RUNNABLE;
+  return 'Its schedule lane does not fire for this app';
 }
 
 /**
@@ -145,7 +165,8 @@ export function agentStatus(a: StatusAgent, f: StatusFacts): Status {
   }
   if (a.scan && a.agentRef !== null) {
     const ref = a.agentRef;
-    if (scheduledFor(f, ref) && scheduleAgentRunnable(config, ref))
+    const fires = scheduledFor(f, ref);
+    if (fires && scheduleAgentRunnable(config, ref))
       return { status: 'active', reason: `A schedule lane runs it for ${app}` };
     const hooks = f.deploy?.hooks ?? null;
     const sources = (hooks?.sources ?? []).filter((s) => s.app === app && alertAgentOf(s) === ref);
@@ -154,6 +175,7 @@ export function agentStatus(a: StatusAgent, f: StatusFacts): Status {
       return { status: 'active', reason: `An alert source runs it for ${app}` };
     }
     if (sources.length > 0) return { status: 'off', reason: `${app} does not list the alert trigger` };
+    if (fires) return { status: 'off', reason: SCHEDULE_NOT_RUNNABLE };
     // A schedule lane names it, but the clock does not fire it for this app: say which part is missing.
     const scheduled = Object.values(config.scanLanes ?? {}).some((l) => l.trigger === 'schedule' && l.agent === ref);
     const triggers = appTriggers(config, app) ?? [];

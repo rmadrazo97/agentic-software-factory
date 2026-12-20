@@ -268,3 +268,27 @@ Layers (A2):
   have no run, so they get none.
 - `unpinnedPacks` lists every add-on alias that is not pinned (security, new-product, visual), even
   though only security ships workers today.
+- A session review is a run-less verify step, so it launches with the verify kit
+  (`ctx.pack.kitText.verify`, executor.ts). Its first layer is the verify kit, not `kit/session.md`
+  or `stages/session.md`, which are `sessionKitText`, the text of a person's `factory start`. Legacy:
+  `PACK_KIT_COMPOSITION.verify` (`kit/run.md`, then `core:verify`). OFS: the verify stage's prompt and
+  the skills it composes.
+- The review agent's kit parts come from one table, `PACK_REVIEW_COMPOSITION` (spec), which the loader
+  (`autonomyOf`) and this read both use.
+- The CLI prints "<pack> pack not pinned" for each entry of `unpinnedPacks`. It makes no claim that the
+  pack has agents.
+
+Cache, live steps and lanes (A2):
+- The cache holds the bodies (charters, stage prompts, kit text), masked and cut to their own cap. It
+  is keyed by control repo, applied commit, mode and pins (`bodyCache`, mirroring the skills read's
+  `answerCache` key). The worker list, layers and every per-app part are rebuilt on each call from the
+  cached blueprint and pack reads, because they depend on config, deploy and the app. Stats, live
+  steps and statuses are never cached. The total cap is applied on each call, in worker order, and an
+  unreadable body is never cached.
+- A running step that no selector matches to a stage (for example two scan stages of one agent, or a
+  kind no stage composes) appears on the worker whose agent ref is its run's agent, with `stage: null`.
+  A run-less step that no selector matches appears on no agent.
+- A lane appears once per agent. An alert source of a lane that `scanLanes` already lists adds
+  `alert` to that lane's row.
+- A scan agent whose schedule lane fires but which the clock cannot run (`scheduleAgentRunnable`) gets
+  its own reason, as does a lane whose cron does not parse.

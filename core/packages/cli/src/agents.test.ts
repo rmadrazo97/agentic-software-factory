@@ -96,6 +96,7 @@ describe('factory agents', () => {
     expect(out).toContain('shop: 4 agents, 2 active, 1 off (legacy config; core@abcdef1)');
     expect(out).toContain('1 not reported');
     expect(out).toContain('security pack not pinned');
+    expect(out).not.toContain('agents are not listed');
     expect(out).toMatch(
       /◆ maker\s+active: The development lane runs it · build, fix · 6 steps in 30d · working on SHOP-3/,
     );
