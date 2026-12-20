@@ -267,3 +267,10 @@ Time-based rules are tested with a fake clock.
 | Have the take-back delete the run's recent note | A take-back publish must be exactly the accepted tree. Stated as a behaviour change and a follow-up (3.6) |
 | A `factory init` question for the curator's schedule | Dropped from v1 (section 4) |
 | A first step that opens the notes pull request on any repo for a person to merge | On a reviews-required repo it doubles the approvals and merges nothing sooner. WP4 and WP5 give exactly this step on review-optional repos |
+
+## Owner decisions (2026-12-20)
+
+1. **Apps:** all of them. Every app is now `reviews: optional` (control-repo PR asf-gui#96), and the rulesets require 0 approvals. asf-gui keeps code-owner review, with CODEOWNERS limited to `.factory/`, `.github/` and `CODEOWNERS`. The account has GitHub Pro, so rulesets on private repos are enforced.
+2. **Notes merge:** **yes, merge them too.** The factory merges a run's notes alone even when the auto-merge switch merged the code. This overrides the recommendation and the review's blocker on purpose. Keep every other guard: the head binding, not taken back, the checks and the scans.
+3. **Switches:** one setting, `context.autoMerge`.
+4. **X-1:** yes. WP1 re-records the output hashes its new log events move, in its own PR.
