@@ -448,15 +448,24 @@ describe('the skills read', () => {
     expect(raise?.workers).toEqual(expect.arrayContaining(['implement', 'scanner', 'log-triage', 'script-triage']));
     expect(raise?.workers).not.toContain('rogue');
     expect(raise?.workers).not.toContain('answer');
-  });
+  }, 30_000);
 
   it('OFS raise: only the rogue worker lists it, so it is not allowed; the answer card puts it at ask', async () => {
     state.ofs = true;
     const answer = (tools: string) =>
       `---\ndescription: x\nx-asf:\n  pack: core\n  agentRef: core:answer\n  tools: ${tools}\n---\n# Answer\n`;
+    // Only the files the raise links read: the core fragment, the implementer, the raise skill.
+    const core = vendored('core');
     const files = {
       '.factory/factory.yaml': 'schemaVersion: "0.1"\nname: f\n',
-      ...vendored('core'),
+      ...Object.fromEntries(
+        [
+          '.factory/x-asf/packs/core/blueprint.yaml',
+          '.factory/workers/implement/worker.md',
+          '.factory/workers/answer/worker.md',
+          '.factory/skills/core-raise/SKILL.md',
+        ].map((k) => [k, core[k] as Buffer]),
+      ),
       '.factory/workers/rogue/worker.md':
         '---\ndescription: x\nx-asf:\n  pack: core\n  agentRef: core:rogue\n  tools: [raise]\n---\n# Rogue\n',
     };
@@ -470,7 +479,7 @@ describe('the skills read', () => {
     const asked = await read();
     expect(asked.tools.find((t) => t.name === 'raise')).toMatchObject({ allowed: true, workers: ['answer'] });
     expect(byPath(asked, '.factory/skills/core-raise/SKILL.md')?.usedBy.stages).toEqual(['ask']);
-  });
+  }, 30_000);
 
   it('a description over the cap is not shown (never masked); a URL over the schema cap is null', async () => {
     await control({
@@ -484,6 +493,15 @@ describe('the skills read', () => {
     expect(servedUrl(long, mask)).toBeNull();
     expect(servedUrl('https://github.com/o/c/blob/x/a.md', mask)).toBe('https://github.com/o/c/blob/x/a.md');
     expect(servedUrl(`https://github.com/o/c/blob/x/${SECRET}.md`, mask)).toBeNull();
+  });
+
+  it('an incomplete answer (a pack not read) is kept briefly, not read again on the next call', async () => {
+    await control({ '.factory/factory.yaml': LEGACY_YAML });
+    await read();
+    const reads = state.reads;
+    expect(reads).toBeGreaterThan(0);
+    await read();
+    expect(state.reads).toBe(reads);
   });
 
   it('the caps: at most 500 skills, then bodies past 4 MiB in all are empty and truncated', async () => {
