@@ -35,6 +35,7 @@ import {
 } from './context-files.js';
 import { DecisionDoorSchema } from './decision-doors.js';
 import { LocalModeViewSchema } from './deploy.js';
+import { DeployCheckSchema } from './deploy-check.js';
 import { ChatUserKeySchema, type DoorKind } from './door.js';
 import { ApiError, type ApiErrorCode } from './errors.js';
 import {
@@ -1612,6 +1613,12 @@ export const ACTIONS = {
            * (key, null, null, door), for `cancel` and `answer`. Absent on every other door.
            */
           decisionNonce: DecisionNonceSchema.optional(),
+          /**
+           * Ship v1 (F2): on a merged item, the check named `deploy` on its merge commit (`passed`,
+           * `failed`, `pending`, `skipped`, `none`, or `unknown` when the forge read failed). Display
+           * only: nothing gates on it. Absent: not merged, no merge SHA, or an older service.
+           */
+          deploy: DeployCheckSchema.optional(),
         })
         .strict(),
     ]),
