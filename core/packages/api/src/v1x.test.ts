@@ -187,6 +187,8 @@ describe('ASK', () => {
       'contextFile',
       // The pipeline screen
       'pipeline',
+      // The Skills & tools screen
+      'skills',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');

@@ -66,6 +66,7 @@ import { PipelineInputSchema, PipelineOutputSchema } from './pipeline.js';
 import { PLAIN_TEXT_MAX, PlainStatusFields } from './plain.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import { SettingsProposeInputSchema, SettingsProposeOutputSchema } from './settings.js';
+import { SkillsCatalogueInputSchema, SkillsCatalogueOutputSchema } from './skills-catalogue.js';
 import {
   APP_REVIEWS,
   AUTO_MERGE_BLOCKERS,
@@ -2594,6 +2595,21 @@ export const OPTIONAL_ACTIONS = {
     output: PipelineOutputSchema,
     doors: ['cli', 'console'],
     path: '/v1/pipeline',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * The Skills & tools screen (`skills-catalogue.ts`): every skill and tool the factory gives its
+   * agents, where each is defined and who uses it. Read only, at the level `pipeline` reads; bound
+   * always, with no switch. `cli` and `console` only, as the pipeline screen.
+   */
+  skills: action({
+    name: 'skills',
+    summary: 'The skills and tools the factory gives its agents: where each is defined in code and who uses it',
+    input: SkillsCatalogueInputSchema,
+    output: SkillsCatalogueOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/skills',
     mcpTool: null,
     mutates: false,
   }),
