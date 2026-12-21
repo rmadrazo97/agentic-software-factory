@@ -1,7 +1,7 @@
 // Everything the commands touch outside their own logic, injected so each command runs against a
 // stub server, a temp home and fake prompts in tests. `bin.ts` builds the real set.
 
-import type { HostConfig, SpecApi } from '@asf/api';
+import type { ApiClient, HostConfig, SpecApi } from '@asf/api';
 import type { LoadedFactory } from '@asf/factory';
 import type { StartDeps, StartOptions, StartOutcome } from '@asf/launcher';
 import type { validateFactory } from '@asf/spec';
@@ -147,6 +147,11 @@ export interface CliDeps {
   copyText?(text: string): Promise<boolean>;
   /** Sign-in [12]: opens an https URL in the person's browser; false when nothing could be started. */
   openUrl?(url: string): Promise<boolean>;
+  /**
+   * Sign-in [13]: reads `access.fromGitHub` (`person.ts`). Absent: read from the service's `config`
+   * answer, false when it says nothing. Tests set it.
+   */
+  readAccessSwitch?(client: Pick<ApiClient, 'config'>): Promise<boolean>;
 }
 
 /**

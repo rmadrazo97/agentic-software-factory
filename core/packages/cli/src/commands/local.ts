@@ -1,10 +1,12 @@
 // Local commands (plan §10): `start` (the launcher), `up` (start-up script), `logout` (drop the
 // cached user token). `validate` is in validate.ts.
 import { type ApiClient, ApiError, DEFAULT_INSTANCE } from '@asf/api';
-import { connect, withPersonDecisions } from '../connect.js';
+import { accessSwitch, connect, withPersonDecisions } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
+import { carriedToken, revokePage, signedOutLines, signInNow, signOutHere } from '../person.js';
 import { line, renderFactoryStatus } from '../render.js';
+import { identityClient } from '../service-config.js';
 import { dropUserToken, getUserToken, markActAsPerson } from '../user-token.js';
 
 /**
@@ -114,14 +116,63 @@ export async function upCommand(deps: CliDeps, extra: readonly string[]): Promis
  * level their host teams give them now (not as the owner whose API token the host holds).
  */
 export async function loginCommand(deps: CliDeps): Promise<ExitCode> {
+  // Sign-in [13]: with `access.fromGitHub` on, the GitHub sign-in of this computer (keychain,
+  // refreshed while used). The switch is read from the service; unreachable reads as off.
+  if (await accessSwitch(deps)) {
+    const kept = await carriedToken(deps);
+    const who = kept ? await signedInAs(deps, kept) : null;
+    if (who) {
+      deps.io.out(`Already signed in with GitHub on this computer as ${line(who)}. \`factory logout\` signs out.`);
+      return EXIT.ok;
+    }
+    await signInNow(deps);
+    deps.io.out('Signed in: this CLI now acts as you, with your GitHub role on each repo, until `factory logout`.');
+    return EXIT.ok;
+  }
   await getUserToken(deps);
   await markActAsPerson(deps.homeDir, deps.instance);
   deps.io.out('Signed in: this CLI now acts as you, at your level, until the token expires or `factory logout`.');
   return EXIT.ok;
 }
 
+/**
+ * The login the service verifies for `token`, or null when it refuses the sign-in itself (a new
+ * sign-in follows). Any other failure (service down, unavailable) stops: it says nothing about the
+ * sign-in, so no new device flow is started for it.
+ */
+async function signedInAs(deps: CliDeps, token: string): Promise<string | null> {
+  try {
+    return (await (await connect(deps, { userToken: token })).client.whoami({})).login;
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'unauthorized') return null;
+    throw new CliError(
+      `the service could not check your GitHub sign-in (${e instanceof Error ? e.message : String(e)}); try \`factory login\` again`,
+      EXIT.error,
+    );
+  }
+}
+
+/**
+ * Drops the 8-hour file and, when this computer signed in with GitHub (item 12's keychain
+ * sign-in), deletes that too. Needs no service. It cannot revoke at GitHub: that needs the sign-in
+ * app's client secret, which the CLI never holds, so it says so and names where to revoke.
+ */
 export async function logoutCommand(deps: CliDeps): Promise<ExitCode> {
   const dropped = await dropUserToken(deps.homeDir, deps.instance);
+  const signedOut = await signOutHere(deps);
+  if (signedOut !== false && signedOut.kept) {
+    deps.io.err(`Could not delete your GitHub sign-in from the ${signedOut.store}: run \`factory logout\` again.`);
+    return EXIT.error;
+  }
+  if (signedOut) {
+    const kind = await identityClient(deps.homeDir, deps.env, deps.instance).then(
+      (c) => c.kind,
+      () => 'github-app',
+    );
+    for (const l of signedOutLines(signedOut.store, revokePage(kind))) deps.io.out(l);
+    if (dropped) deps.io.out('Dropped the cached GitHub token as well.');
+    return EXIT.ok;
+  }
   deps.io.out(dropped ? 'Dropped the cached GitHub token.' : 'No cached GitHub token.');
   return EXIT.ok;
 }

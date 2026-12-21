@@ -919,7 +919,7 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
 
   program
     .command('logout')
-    .description('Drop the cached GitHub user token')
+    .description("Drop the cached GitHub user token and this computer's GitHub sign-in (not revoked at GitHub)")
     .action(run(async () => logoutCommand(deps)));
 
   // AU-14: --detail/-v on the top-down commands, --for on digest.

@@ -18,11 +18,11 @@ import {
 
 import { answerDraftCommand, draftQuestions } from '../answer-command.js';
 import { resolveApp } from '../app.js';
+import { bodyUserToken, dropBodyUserToken } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderBrief, renderItemHeader } from '../render.js';
 import { renderUndo, undoCommandOf } from '../render-undo.js';
-import { dropUserToken, getUserToken } from '../user-token.js';
 
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
 
@@ -136,15 +136,15 @@ export async function acceptFlow(
     return EXIT.refused;
   }
 
-  const userToken = await getUserToken(deps);
+  const userToken = await bodyUserToken(deps);
   try {
     const r = await client.accept({ key, confirmKey: typed, version: b.version, sha256, userToken });
     deps.io.out(`Accepted ${r.key}: run ${r.runId} is ${r.state}. Follow it: factory status ${r.key} --watch`);
     return EXIT.ok;
   } catch (e) {
     if (e instanceof ApiError && isUserTokenRefusal(e)) {
-      await dropUserToken(deps.homeDir, deps.instance);
-      deps.io.err('The cached GitHub token was dropped; the next accept signs in again.');
+      const said = await dropBodyUserToken(deps, e, userToken, 'accept');
+      if (said) deps.io.err(said);
     }
     throw e;
   }

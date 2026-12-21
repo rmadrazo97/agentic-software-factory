@@ -20,10 +20,10 @@ import {
   RememberSchema,
   STEP_LIMITS,
 } from '@asf/api';
+import { bodyUserToken, dropBodyUserToken } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line } from '../render.js';
-import { dropUserToken, getUserToken } from '../user-token.js';
 import { agentSessionRefusal, isUserTokenRefusal, itemStatus, showDraftBrief, typedKeyRefusal } from './accept.js';
 
 export const ADJUST_USAGE =
@@ -165,7 +165,7 @@ export async function adjustCommand(
     deps.io.err('Not accepted.');
     return EXIT.refused;
   }
-  const userToken = await getUserToken(deps);
+  const userToken = await bodyUserToken(deps);
   try {
     const r = await client.adjust({
       key,
@@ -183,8 +183,8 @@ export async function adjustCommand(
     return EXIT.ok;
   } catch (e) {
     if (e instanceof ApiError && isUserTokenRefusal(e)) {
-      await dropUserToken(deps.homeDir, deps.instance);
-      deps.io.err('The cached GitHub token was dropped; the next accept signs in again.');
+      const said = await dropBodyUserToken(deps, e, userToken, 'accept');
+      if (said) deps.io.err(said);
     }
     throw e;
   }
