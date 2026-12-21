@@ -1,0 +1,320 @@
+// GitHub sign-in, plan item 8 (decision github-signin §5.5, §5.6): the run-control and read gates
+// read the action-to-role table (`ACTION_ROLES`). With `access.fromGitHub` on, a call that names a
+// verified person (the CLI's or console's user token, an MCP session's user, a linked chat account)
+// is judged by that person's GitHub role instead of a level on the control repository:
+// - `app`: the role on the repository of the app the input names, or of the item its `key` names
+//   (`orFactory`: the control repository's role also suffices).
+// - `apps`: with an app or key named, as `app`; with none, the person sees only the apps on whose
+//   repository they hold the role (rows of other apps are dropped from the answer, `filterRoleRows`).
+//   An answer the gate cannot cut per app (`ask`, `externalStatus`, `learnSuggestions` with no app,
+//   the chat door's views) is refused unless the person holds the role on every app.
+// - `factory`: the control repository's role (`andApp`: and the named app's). `rowsByApp`: rows of
+//   apps the person does not hold that role on are dropped; `replay` acts on several apps, so it is
+//   refused unless the person holds it on every app.
+// - `person`: any verified person.
+//
+// A change (run control, `config {refresh}`, `digest {claimPost}`) reads the role live; a read may
+// use the 60 s cache (§5.6). Fail closed: GitHub unreadable for any repository the call needs, no
+// role, a role below the need, an unknown item or app, or no app where one is needed refuses, with
+// fixed text and no opaque ID minted. With the switch off nothing here is called: the levels decide
+// and the forge is never asked for a role.
+//
+// The decisions (`accept`, `adjust`, `cancel`, `answer`) are item 7's (`intake/decision-role.ts`);
+// `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` keep the level check here.
+import {
+  type GitHubRole,
+  type Repo,
+  type RoleAction,
+  type RoleNeed,
+  roleAtLeast,
+  roleMeets,
+  roleNeedFor,
+} from '@asf/api';
+import type { ActingPerson } from '../launch-context.js';
+import type { RoleReader, RoleReading } from './roles.js';
+
+/** The actions this gate judges while `access.fromGitHub` is on (plan item 8). */
+export const RUN_READ_ROLE_ACTIONS: ReadonlySet<RoleAction> = new Set<RoleAction>([
+  // Run control.
+  'kill',
+  'pause',
+  'resume',
+  'replay',
+  'takeover',
+  'undo',
+  // Reads.
+  'status',
+  'needsYou',
+  'history',
+  'getStepInput',
+  'config',
+  'digest',
+  'operations',
+  'machines',
+  'vmToolchains',
+  'slots',
+  'pipeline',
+  'skills',
+  'agents',
+  'ask',
+  'learnSuggestions',
+  'externalStatus',
+  'contextFiles',
+  'contextFile',
+]);
+
+/** Whether `action` is judged by this gate while the switch is on. */
+export function isRunReadRoleAction(action: string): action is RoleAction {
+  return RUN_READ_ROLE_ACTIONS.has(action as RoleAction);
+}
+
+/** `apps`-scoped and `rowsByApp` actions whose answer `filterRoleRows` can cut per app. */
+const ROWS_CUT: ReadonlySet<RoleAction> = new Set<RoleAction>([
+  'status',
+  'needsYou',
+  'history',
+  'digest',
+  'operations',
+  'slots',
+]);
+
+/** Which apps' rows a person may see in this call's answer. */
+export type AppVisibility = { kind: 'all' } | { kind: 'some'; apps: ReadonlySet<string> };
+
+export interface RoleGateRefusal {
+  rule: 'role-none' | 'role-too-low' | 'role-unreadable' | 'role-no-app' | 'role-some-apps';
+  message: string;
+}
+
+export const ROLE_GATE_REFUSALS = {
+  none: { rule: 'role-none', message: 'you hold no role on the GitHub repository this needs' },
+  tooLow: { rule: 'role-too-low', message: 'your role on the GitHub repository does not allow this action' },
+  unreadable: { rule: 'role-unreadable', message: 'GitHub roles could not be read; nothing was done' },
+  noApp: { rule: 'role-no-app', message: 'name the app or the item: this action is judged on its repository' },
+  someApps: {
+    rule: 'role-some-apps',
+    message: 'you hold a role on some apps only: name the app or the item',
+  },
+} as const satisfies Record<string, RoleGateRefusal>;
+
+export type RoleGateResult =
+  | { ok: true; person: ActingPerson; visible: AppVisibility }
+  | { ok: false; refusal: RoleGateRefusal };
+
+export interface RoleGateDeps {
+  /** The role reader (`intake/decision-role.ts` `roleReaderOf`: one per forge, its cache shared). */
+  reader: Pick<RoleReader, 'roleFor'>;
+  /** The applied configuration's apps and their repositories; null with none applied. */
+  apps: () => Readonly<Record<string, { readonly repo: Repo }>> | null;
+  /** The control repository (the factory-wide actions). */
+  controlRepo: Repo;
+  /** The configured owner (their acting level stays `ship`, as today). */
+  ownerId: number;
+  /** The app of the item `key` names; null when there is no such item. */
+  itemApp: (key: string) => Promise<string | null>;
+  /** The person's opaque ID (created on first use): called only for a person who passed. */
+  personId: (forgeId: number) => Promise<string>;
+}
+
+export interface RoleGateOptions {
+  /** The answer cannot be cut per app (the chat door's views): a partial view is refused. */
+  whole?: boolean;
+}
+
+export interface RoleGate {
+  check(forgeId: number, action: RoleAction, input: unknown, opts?: RoleGateOptions): Promise<RoleGateResult>;
+  /** Drops the rows of apps outside `visible` from `action`'s answer (`filterRoleRows`). */
+  filter(action: RoleAction, out: unknown, visible: AppVisibility): Promise<unknown>;
+}
+
+/** A change: the role is read live. Everything else may use the 60 s cache. */
+export function roleReadIsLive(action: RoleAction, input: unknown): boolean {
+  const i = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+  if (action === 'config') return i.refresh === true;
+  if (action === 'digest') return i.claimPost === true;
+  return ['kill', 'pause', 'resume', 'replay', 'takeover', 'undo'].includes(action);
+}
+
+/** The level handlers still read off `Caller.person`: the owner `ship`, `write` and above `build`. */
+function levelOf(forgeId: number, ownerId: number, role: GitHubRole | null): ActingPerson['level'] {
+  if (forgeId === ownerId) return 'ship';
+  return roleAtLeast(role, 'write') ? 'build' : 'propose';
+}
+
+type Named = { kind: 'none' } | { kind: 'app'; app: string } | { kind: 'unknown-item' };
+
+export function createRoleGate(deps: RoleGateDeps): RoleGate {
+  return {
+    async check(forgeId, action, input, opts = {}) {
+      if (!Number.isSafeInteger(forgeId) || forgeId <= 0) return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
+      const need = roleNeedFor(action, input);
+      const cached = !roleReadIsLive(action, input);
+      const apps = deps.apps() ?? {};
+      const read = (repo: Repo): Promise<RoleReading> => deps.reader.roleFor(forgeId, repo, { cached });
+      const pass = async (role: GitHubRole | null, visible: AppVisibility): Promise<RoleGateResult> => ({
+        ok: true,
+        person: { opaqueId: await deps.personId(forgeId), level: levelOf(forgeId, deps.ownerId, role) },
+        visible,
+      });
+      if (need.scope === 'person') return pass(null, { kind: 'all' });
+
+      const named = await namedApp(deps, input);
+      if (named.kind === 'unknown-item') return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
+
+      /** The role on one repository: a role, null for none, or `unreadable`. */
+      const roleOn = async (repo: Repo | undefined): Promise<GitHubRole | null | 'unreadable'> => {
+        if (repo === undefined) return null;
+        const r = await read(repo);
+        if (r.kind === 'role') return r.role;
+        if (r.kind === 'none') return null;
+        return 'unreadable';
+      };
+      const repoOf = (app: string): Repo | undefined => (Object.hasOwn(apps, app) ? apps[app]?.repo : undefined);
+
+      /** The apps on whose repository the person holds `role`; `unreadable` when any read failed. */
+      const visibleFor = async (role: GitHubRole): Promise<AppVisibility | 'unreadable'> => {
+        const names = Object.keys(apps);
+        const held = await Promise.all(names.map((a) => roleOn(repoOf(a))));
+        if (held.includes('unreadable')) return 'unreadable';
+        const seen = new Set(names.filter((_, i) => roleAtLeast(held[i] as GitHubRole | null, role)));
+        return seen.size === names.length ? { kind: 'all' } : { kind: 'some', apps: seen };
+      };
+
+      const appNeed = async (app: string, n: Extract<RoleNeed, { role: GitHubRole }>): Promise<RoleGateResult> => {
+        const appRole = await roleOn(repoOf(app));
+        if (appRole === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+        const need1 = { ...n, scope: 'app' } as const;
+        if (roleMeets(need1, { appRole })) return pass(appRole, { kind: 'all' });
+        if (n.orFactory !== undefined) {
+          const factoryRole = await roleOn(deps.controlRepo);
+          if (factoryRole === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+          if (roleMeets(need1, { appRole, factoryRole })) return pass(factoryRole, { kind: 'all' });
+        }
+        return { ok: false, refusal: appRole === null ? ROLE_GATE_REFUSALS.none : ROLE_GATE_REFUSALS.tooLow };
+      };
+
+      if (need.scope === 'app') {
+        if (named.kind !== 'app') {
+          // `kill {app}` and the like name their app; an `orFactory` row with no app is refused too.
+          return { ok: false, refusal: ROLE_GATE_REFUSALS.noApp };
+        }
+        return appNeed(named.app, need);
+      }
+
+      if (need.scope === 'apps') {
+        if (named.kind === 'app') return appNeed(named.app, need);
+        const visible = await visibleFor(need.role);
+        if (visible === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+        if (visible.kind === 'some') {
+          if (visible.apps.size === 0) return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
+          if (opts.whole === true || !ROWS_CUT.has(action)) return { ok: false, refusal: ROLE_GATE_REFUSALS.someApps };
+        }
+        return pass(null, visible);
+      }
+
+      // `factory`: the control repository's role, and the named app's for `andApp`.
+      const factoryRole = await roleOn(deps.controlRepo);
+      if (factoryRole === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+      let appRole: GitHubRole | null = null;
+      if (need.andApp !== undefined) {
+        if (named.kind !== 'app') return { ok: false, refusal: ROLE_GATE_REFUSALS.noApp };
+        const r = await roleOn(repoOf(named.app));
+        if (r === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+        appRole = r;
+      }
+      if (!roleMeets(need, { factoryRole, appRole })) {
+        return {
+          ok: false,
+          refusal:
+            factoryRole === null || (need.andApp !== undefined && appRole === null)
+              ? ROLE_GATE_REFUSALS.none
+              : ROLE_GATE_REFUSALS.tooLow,
+        };
+      }
+      if (need.rowsByApp === undefined) return pass(factoryRole, { kind: 'all' });
+      const visible = await visibleFor(need.rowsByApp);
+      if (visible === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+      if (visible.kind === 'some' && (opts.whole === true || !ROWS_CUT.has(action))) {
+        // `replay` re-runs several apps: only for a person who holds the role on every one.
+        return { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
+      }
+      return pass(factoryRole, visible);
+    },
+
+    filter: (action, out, visible) => filterRoleRows(action, out, visible, deps.itemApp),
+  };
+}
+
+/** The app the input names: `app`, or the app of the item `key` names. */
+async function namedApp(deps: Pick<RoleGateDeps, 'itemApp'>, input: unknown): Promise<Named> {
+  if (typeof input !== 'object' || input === null) return { kind: 'none' };
+  const i = input as Record<string, unknown>;
+  if (typeof i.app === 'string') return { kind: 'app', app: i.app };
+  if (typeof i.key === 'string') {
+    const app = await deps.itemApp(i.key);
+    return app === null ? { kind: 'unknown-item' } : { kind: 'app', app };
+  }
+  return { kind: 'none' };
+}
+
+/**
+ * The answer with the rows of apps outside `visible` dropped. Generic over the answer's shape: an
+ * array element with an `app` (or a `scope` `{ kind: 'app', app }`) outside it goes, as does a name
+ * in a `pausedApps` list. A live step (`status`'s `liveStep`, `slots`' `liveStep`) names only its
+ * item, so its app is looked up. `needsYou`'s totals are counted again from the rows that are left,
+ * and its agent-item counts (not per app) are left out. Factory-wide counts stay: they are the
+ * control repository's, not an app's.
+ */
+export async function filterRoleRows(
+  action: RoleAction,
+  out: unknown,
+  visible: AppVisibility,
+  itemApp: (key: string) => Promise<string | null>,
+): Promise<unknown> {
+  if (visible.kind === 'all') return out;
+  const sees = (app: unknown): boolean => typeof app === 'string' && visible.apps.has(app);
+  const cut = cutRows(out, sees);
+  if (typeof cut !== 'object' || cut === null) return cut;
+  const o = cut as Record<string, unknown>;
+  const liveStepSeen = async (step: unknown): Promise<boolean> => {
+    if (typeof step !== 'object' || step === null) return true;
+    const key = (step as { key?: unknown }).key;
+    return typeof key === 'string' && sees(await itemApp(key));
+  };
+  if (action === 'status' && o.kind === 'factory' && !(await liveStepSeen(o.liveStep))) o.liveStep = null;
+  if (action === 'slots' && Array.isArray(o.slots)) {
+    for (const s of o.slots as Record<string, unknown>[]) {
+      if (!(await liveStepSeen(s.liveStep))) s.liveStep = null;
+    }
+  }
+  if (action === 'needsYou' && Array.isArray(o.rows)) {
+    const rows = o.rows as { kind?: unknown }[];
+    o.briefsTotal = rows.filter((r) => r.kind === 'brief').length;
+    o.openSessionPrs = rows.filter((r) => r.kind === 'session-pr').length;
+    delete o.raisedTotal;
+    delete o.raisedUnverified;
+    delete o.raisedPending;
+    delete o.raisedPrivate;
+  }
+  return o;
+}
+
+function isAppRow(v: unknown, sees: (app: unknown) => boolean): boolean {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return true;
+  const r = v as Record<string, unknown>;
+  if (Object.hasOwn(r, 'app') && !sees(r.app)) return false;
+  const scope = r.scope as { kind?: unknown; app?: unknown } | undefined;
+  if (typeof scope === 'object' && scope !== null && scope.kind === 'app' && !sees(scope.app)) return false;
+  return true;
+}
+
+/** A copy of `v` with every array element that names an app outside the view dropped. */
+function cutRows(v: unknown, sees: (app: unknown) => boolean): unknown {
+  if (Array.isArray(v)) return v.filter((e) => isAppRow(e, sees)).map((e) => cutRows(e, sees));
+  if (typeof v !== 'object' || v === null) return v;
+  const copy: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    copy[k] = k === 'pausedApps' && Array.isArray(x) ? x.filter((a) => sees(a)) : cutRows(x, sees);
+  }
+  return copy;
+}

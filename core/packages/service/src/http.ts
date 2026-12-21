@@ -47,6 +47,7 @@ import {
   OWNER_DECISION_ACTIONS,
   ownerActor,
   personActor,
+  type RoleAction,
   StoreConflictError,
   TEAM_CHAT_ACTION_NAMES,
   TEAM_CHAT_ACTIONS,
@@ -78,6 +79,7 @@ import {
 } from './context.js';
 import { HEALTHZ_PATH } from './health.js';
 import type { ActingPerson } from './launch-context.js';
+import { type AppVisibility, isRunReadRoleAction, type RoleGate } from './people/role-gate.js';
 import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE } from './schema-behind.js';
 import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
 
@@ -274,6 +276,14 @@ export interface HttpApiOptions {
    * Absent or false: today's level check.
    */
   rolesOn?: () => boolean;
+  /**
+   * Sign-in plan item 8: while `rolesOn()` is true, a run-control or read action
+   * (`RUN_READ_ROLE_ACTIONS`) that names a verified person is judged by that person's GitHub role
+   * (`people/role-gate.ts`) instead of `authorizeCall`'s level, and the rows of apps they may not
+   * read are dropped from its answer. A call with no person (a door token) keeps today's path.
+   * Absent: today's level check.
+   */
+  roleGate?: RoleGate;
 }
 
 /** Sign-in plan item 7: the decisions whose handlers read the role table while `access.fromGitHub` is on. */
@@ -438,6 +448,17 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   /** The console door (2026-12-16): the only `GET` paths the console's token reaches (AU-19, AU-20). */
   const consoleReads = (path: string): boolean => CONSOLE_GET_PATH.test(path);
   const teamCalls = new WeakSet<FastifyRequest>();
+  /** Sign-in plan item 8: the apps whose rows a role-gated call's answer keeps (absent: all). */
+  const rowsSeen = new WeakMap<Caller, AppVisibility>();
+  /** The answer as the call's person may see it: rows of other apps dropped (plan item 8). */
+  async function seenBy(caller: Caller, action: RoleAction, out: unknown): Promise<unknown> {
+    const visible = rowsSeen.get(caller);
+    if (visible === undefined) return out;
+    // A partial view with no gate to cut it is never sent whole (fail closed).
+    if (!o.roleGate)
+      throw new ApiError('refused', 'you hold a role on some apps only: name the app or the item', 'role-some-apps');
+    return o.roleGate.filter(action, out, visible);
+  }
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
 
   /**
@@ -474,6 +495,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     user: VerifiedUser | null,
     extra: Pick<Caller, 'sessionUserId'> = {},
     bodyPerson = false,
+    role?: { action: RoleAction; input: unknown },
   ): Promise<Caller> {
     // The console door (2026-12-16): a console call that changes state names its signed-in person.
     if (door === 'console' && user === null && (CONSOLE_SIGNED_IN_ACTIONS as readonly string[]).includes(name)) {
@@ -503,6 +525,24 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // Sign-in plan item 7: with `access.fromGitHub` on, a CLI decision by a verified person is gated
     // by that person's GitHub role in its handler, not by a level on the control repository.
     if (door === 'cli' && user !== null && ROLE_GATED_DECISIONS.includes(name) && o.rolesOn?.() === true) return base;
+    // Sign-in plan item 8: with `access.fromGitHub` on, run control and reads by a verified person
+    // are judged by that person's GitHub role (the table), not by a level on the control repository.
+    if (
+      user !== null &&
+      role !== undefined &&
+      o.roleGate &&
+      o.rolesOn?.() === true &&
+      isRunReadRoleAction(role.action)
+    ) {
+      const g = await o.roleGate.check(user.id, role.action, role.input);
+      if (!g.ok) {
+        o.log.info('http.person_refused', { action: role.action, door, rule: g.refusal.rule });
+        throw new ApiError('refused', g.refusal.message, g.refusal.rule);
+      }
+      const caller: Caller = { ...base, actor: personActor(g.person.opaqueId, door), person: g.person };
+      if (g.visible.kind === 'some') rowsSeen.set(caller, g.visible);
+      return caller;
+    }
     const a = await o.authorizeCall({ forgeId: user?.id ?? o.owner.id, ownerToken: user === null }, name);
     if (!a.ok) {
       o.log.info('http.person_refused', { action: name, door, rule: a.rule });
@@ -598,7 +638,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        await callerFor(door, 'status', await userOf(userToken, 'status', door));
+        await callerFor(door, 'status', await userOf(userToken, 'status', door), {}, false, {
+          action: 'status',
+          input: { key },
+        });
         const view = ItemVisualsViewSchema.safeParse(await readVisuals(key as string, door));
         if (!view.success) {
           o.log.error('http.bad_output', { action: 'visuals' });
@@ -658,7 +701,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const caller = await callerFor(door, 'status', await userOf(userToken, 'status', door));
+        const caller = await callerFor(door, 'status', await userOf(userToken, 'status', door), {}, false, {
+          action: 'status',
+          input: { key },
+        });
         const view = ExplainViewSchema.safeParse(await readExplain(key as string, door));
         if (!view.success) {
           o.log.error('http.bad_output', { action: 'explain' });
@@ -726,11 +772,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
         // signin 0.2: an accept-mode `adjust` names its person in its body (verified by its handler).
         const bodyPerson = name === 'adjust' && (input.data as { mode?: unknown }).mode === 'accept';
-        const called = await callerFor(door, name, await userOf(userToken, name, door), {}, bodyPerson);
+        const called = await callerFor(door, name, await userOf(userToken, name, door), {}, bodyPerson, {
+          action: name,
+          input: input.data,
+        });
         // AU-1: the CLI's agent-session marker, an honesty signal read on `request` only.
         const caller =
           name === 'request' && req.headers[AGENT_SHELL_HEADER] === '1' ? { ...called, agentShell: true } : called;
-        const out = await handler(input.data as never, caller);
+        const out = await seenBy(called, name, await handler(input.data as never, caller));
         const checked = def.output.safeParse(out);
         if (!checked.success) {
           o.log.error('http.bad_output', { action: name });
@@ -797,6 +846,37 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
+  /**
+   * The team call's `Caller`: the linked person at their level now, or (sign-in plan item 8) while
+   * `access.fromGitHub` is on, at their GitHub role for `status`, `needsYou` and `ask` (`request`
+   * keeps the level). The team views are not cut per app, so a partial view is refused (`whole`).
+   */
+  async function teamCaller(
+    name: TeamChatActionName,
+    door: HttpDoor,
+    p: { person: string; forgeId: number },
+    input: TeamChatInput<TeamChatActionName>,
+  ): Promise<Caller> {
+    if (name !== 'request' && o.roleGate && o.rolesOn?.() === true) {
+      const key = (input as { key?: string }).key;
+      const g = await o.roleGate.check(p.forgeId, name, key !== undefined ? { key } : {}, { whole: true });
+      if (!g.ok) {
+        o.log.info('http.person_refused', { action: TEAM_CHAT_ACTIONS[name].name, door, rule: g.refusal.rule });
+        throw new ApiError('refused', g.refusal.message, g.refusal.rule);
+      }
+      return { door, owner: { ...o.owner }, actor: personActor(g.person.opaqueId, door), person: g.person };
+    }
+    if (!o.authorizeCall) throw new ApiError('unavailable', 'person checks are not wired', 'unwired');
+    const a = await o.authorizeCall({ forgeId: p.forgeId, ownerToken: false }, TEAM_CHAT_ACTIONS[name].levelAs);
+    if (!a.ok) {
+      o.log.info('http.person_refused', { action: TEAM_CHAT_ACTIONS[name].name, door, rule: a.rule });
+      throw new ApiError('refused', DOOR_PEOPLE_LINES[a.rule], a.rule);
+    }
+    // With no applied configuration only the owner passes (`a.person` null): they act as the owner.
+    return a.person === null
+      ? { door, owner: { ...o.owner }, actor: actorOf(door) }
+      : { door, owner: { ...o.owner }, actor: personActor(a.person.opaqueId, door), person: a.person };
+  }
   /** One team call: `slack` door, linked person, that person's level now, then the action as them. */
   async function runTeam(
     name: TeamChatActionName,
@@ -823,17 +903,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // CHT-1 at the service as well as the door: an unlinked chat account reaches no handler.
     const p = await team.resolve(input.chatUser);
     if (!p) throw new ApiError('forbidden', 'this chat account is not linked; type `/factory link`', 'unlinked');
-    const a = await o.authorizeCall({ forgeId: p.forgeId, ownerToken: false }, def.levelAs);
-    if (!a.ok) {
-      o.log.info('http.person_refused', { action: def.name, door, rule: a.rule });
-      throw new ApiError('refused', DOOR_PEOPLE_LINES[a.rule], a.rule);
-    }
-    // With no applied configuration only the owner passes (`a.person` null): they act as the owner.
-    const caller: Caller =
-      a.person === null
-        ? { door, owner: { ...o.owner }, actor: actorOf(door) }
-        : { door, owner: { ...o.owner }, actor: personActor(a.person.opaqueId, door), person: a.person };
-    if (a.person !== null && a.person.opaqueId !== p.person) {
+    const caller = await teamCaller(name, door, p, input);
+    if (caller.person !== undefined && caller.person.opaqueId !== p.person) {
       throw new ApiError('forbidden', 'the link does not name this person', 'unlinked');
     }
     let out: unknown;
@@ -1013,8 +1084,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // names (the link book's rules apply); it is never authorized as the owner.
     const caller = teamCall
       ? { door, owner: { ...o.owner }, actor: actorOf(door) }
-      : await callerFor(door, optionalLevelAs[name], user, extra);
-    const out = await handler(input.data as never, caller, user);
+      : await callerFor(door, optionalLevelAs[name], user, extra, false, { action: name, input: input.data });
+    const out = await seenBy(caller, name, await handler(input.data as never, caller, user));
     const checked = def.output.safeParse(out);
     if (!checked.success) {
       o.log.error('http.bad_output', { action: name });
@@ -1103,11 +1174,13 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         name as HttpActionName,
         who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null,
         who.sessionUserId !== undefined ? { sessionUserId: who.sessionUserId } : {},
+        false,
+        { action: name, input: input.data },
       );
       // v1.x ACC: the page's in-process accept (never reachable over HTTP: `via` is not a header).
       const withVia =
         name === 'accept' && who.door === 'cli' && who.via === 'page' ? { ...caller, via: who.via } : caller;
-      out = await handler(input.data as never, withVia);
+      out = await seenBy(caller, name, await handler(input.data as never, withVia));
     } catch (e) {
       if (e instanceof ApiError) {
         o.log.info('invoke.refused', { action: name, door: who.door, code: e.code, rule: e.rule ?? null });

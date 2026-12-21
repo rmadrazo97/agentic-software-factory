@@ -1,0 +1,156 @@
+// Sign-in plan item 8: run control and reads by a verified person read the role table while
+// `access.fromGitHub` is on; with it off (the default) the level check decides and GitHub is never
+// asked for a role.
+import {
+  ACTIONS,
+  type ActionOutput,
+  type GitHubRole,
+  HTTP_ACTION_NAMES,
+  type HttpActionName,
+  USER_TOKEN_HEADER,
+} from '@asf/api';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from './context.js';
+import { createHttpApi, type HttpApi } from './http.js';
+import { createRoleGate } from './people/role-gate.js';
+
+const TOKEN = 'T'.repeat(48);
+const OWNER = { login: 'octo', id: 4242 };
+const ALICE = { login: 'alice', id: 77 };
+const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
+const T = '2026-12-21T10:00:00.000Z';
+
+let api: HttpApi;
+let url: string;
+let rolesOn: boolean;
+let roles: Record<string, GitHubRole | null>;
+let roleReads: string[];
+let asked: { forgeId: number; action: string }[];
+let calls: { name: string; caller: Caller }[];
+
+const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
+  pause: { paused: true },
+  kill: { cancelled: [], paused: false, killedLiveStep: false },
+  history: {
+    items: [
+      { key: 'WEB-1', app: 'web', title: null, state: 'merged', reason: null, actor: null, at: T, prUrl: null },
+      { key: 'API-1', app: 'api', title: null, state: 'merged', reason: null, actor: null, at: T, prUrl: null },
+    ],
+    next: null,
+  },
+};
+
+beforeEach(async () => {
+  rolesOn = false;
+  roles = {};
+  roleReads = [];
+  asked = [];
+  calls = [];
+  api = createHttpApi({
+    apiToken: TOKEN,
+    owner: OWNER,
+    log: quiet,
+    verifyUser: async (t) => {
+      if (t === 'ghu_alice') return ALICE;
+      if (t === 'ghu_owner') return OWNER;
+      throw Object.assign(new Error('bad'), { code: 'bad-token' });
+    },
+    authorizeCall: async (who, action) => {
+      asked.push({ forgeId: who.forgeId, action });
+      return { ok: true, person: null };
+    },
+    rolesOn: () => rolesOn,
+    roleGate: createRoleGate({
+      reader: {
+        async roleFor(_id, repo) {
+          roleReads.push(repo.name);
+          const r = roles[repo.name];
+          return r ? { kind: 'role', role: r } : { kind: 'none' };
+        },
+      },
+      apps: () => ({ web: { repo: { owner: 'acme', name: 'web' } }, api: { repo: { owner: 'acme', name: 'api' } } }),
+      controlRepo: { owner: 'acme', name: 'control' },
+      ownerId: OWNER.id,
+      itemApp: async (key) => ({ 'WEB-1': 'web', 'API-1': 'api' })[key] ?? null,
+      personId: async (id) => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`,
+    }),
+  });
+  for (const name of HTTP_ACTION_NAMES) {
+    const handler: ActionHandler<HttpActionName> = async (_input, caller) => {
+      calls.push({ name, caller });
+      return outputs[name] as never;
+    };
+    api.forModule(ACTION_OWNERS[name]).handle(name, handler);
+  }
+  url = await api.listen(0);
+});
+
+afterEach(async () => {
+  await api.close();
+});
+
+async function send(name: HttpActionName, body: unknown, userToken?: string) {
+  const res = await fetch(`${url}${ACTIONS[name].path}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${TOKEN}`,
+      ...(userToken ? { [USER_TOKEN_HEADER]: userToken } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, json: (await res.json()) as Record<string, unknown> & { error?: { rule?: string } } };
+}
+
+describe('sign-in plan item 8: run control and reads read the role table', () => {
+  it('switch off: the level check decides and GitHub is never asked for a role', async () => {
+    roles = { web: 'read' };
+    const r = await send('history', {}, 'ghu_alice');
+    expect(r.status).toBe(200);
+    expect((r.json.items as unknown[]).length).toBe(2);
+    expect(asked).toEqual([{ forgeId: ALICE.id, action: 'history' }]);
+    expect(roleReads).toEqual([]);
+  });
+
+  it('switch on: a person who reads one app sees that app’s rows only, with no level check', async () => {
+    rolesOn = true;
+    roles = { web: 'read' };
+    const r = await send('history', {}, 'ghu_alice');
+    expect(r.status).toBe(200);
+    expect(r.json.items).toEqual([expect.objectContaining({ key: 'WEB-1', app: 'web' })]);
+    expect(asked).toEqual([]);
+    expect(calls[0]?.caller.person).toEqual({ opaqueId: '00000000-0000-4000-8000-000000000077', level: 'propose' });
+    expect(calls[0]?.caller.actor).toBe('person:00000000-0000-4000-8000-000000000077@cli');
+  });
+
+  it('switch on: a role below the need is refused before any handler runs', async () => {
+    rolesOn = true;
+    roles = { web: 'triage' };
+    const r = await send('kill', { key: 'WEB-1' }, 'ghu_alice');
+    expect(r.status).toBe(422);
+    expect(r.json.error?.rule).toBe('role-too-low');
+    expect(calls).toEqual([]);
+    roles = { web: 'write' };
+    expect((await send('kill', { key: 'WEB-1' }, 'ghu_alice')).status).toBe(200);
+    expect(calls.map((c) => c.name)).toEqual(['kill']);
+  });
+
+  it('switch on: the door token alone keeps today’s path (the local stop never waits on GitHub)', async () => {
+    rolesOn = true;
+    expect((await send('pause', {})).status).toBe(200);
+    expect((await send('history', {})).status).toBe(200);
+    expect(roleReads).toEqual([]);
+    expect(asked).toEqual([{ forgeId: OWNER.id, action: 'history' }]);
+  });
+
+  it('switch on: the in-process invoker (MCP) is gated and cut the same way', async () => {
+    rolesOn = true;
+    roles = { api: 'read' };
+    const out = await api.invoker.call('history', {}, { door: 'mcp', user: ALICE });
+    expect(out.items.map((i) => i.app)).toEqual(['api']);
+    roles = {};
+    await expect(api.invoker.call('history', {}, { door: 'mcp', user: ALICE })).rejects.toMatchObject({
+      rule: 'role-none',
+    });
+  });
+});
