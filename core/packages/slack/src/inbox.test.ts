@@ -55,6 +55,7 @@ describe('Inbox reads in Slack', () => {
     });
     expect(open).toContain('ASF-8 notes PR #7 waiting');
     expect(open).toContain('open since');
+    expect(open).toContain('<https://github.com/o/r/pull/7|PR #7>');
     const lost = t.needsYouRow({
       ...base,
       id: `context-pr:${RUN}:lost`,

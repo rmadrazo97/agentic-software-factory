@@ -29,7 +29,7 @@ export function isContextRunBranch(branch: string): boolean {
 
 // ---- Caps and spacing (3.4, 3.7) ----
 
-/** A context pull request the factory merges changes at most this many files, all reserved notes. */
+/** A context pull request the factory merges adds at most this many files, all reserved notes (3.4; deletions of expired recent notes are ruled separately). */
 export const CONTEXT_SPLIT_MAX_FILES = 6;
 /** ... and adds at most this many lines. */
 export const CONTEXT_SPLIT_MAX_ADDED_LINES = 80;

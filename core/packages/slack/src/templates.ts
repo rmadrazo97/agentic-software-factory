@@ -768,7 +768,7 @@ export function needsYouRow(r: NeedsYouRow): string {
         r.state === 'lost' ? `${r.key} notes not held` : `${r.key} notes PR #${r.prNumber} waiting`,
         field(r.app),
         r.title === undefined ? AGENT_TITLE : title(r.title),
-        r.state === 'lost' ? `since ${r.since}` : `open since ${r.since}: ${field(r.prUrl ?? '')}`,
+        r.state === 'lost' ? `since ${r.since}` : `open since ${r.since}: ${prLink(r.prUrl, r.prNumber)}`,
       ]);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
