@@ -1,5 +1,7 @@
 # 01. Install the factory on your machine
 
+> For the short path, read the [quickstart](../quickstart.md). This guide is the long form, with each App permission.
+
 > **In short**
 > - **You get:** the factory running on your machine in local mode, and a control repo whose `.factory/` the service has applied.
 > - **The one command:** `./scripts/poc-setup.sh` in `~/asf/core` (or `/factory-setup` in Claude Code to be walked through it).

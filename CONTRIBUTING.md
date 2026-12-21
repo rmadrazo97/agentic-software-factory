@@ -2,32 +2,9 @@
 
 This page takes you from a fresh clone to a passing check and a pull request that can merge.
 
-## Before you start
-
-- **No licence is chosen yet.** There is no `LICENSE` file, and every package says `UNLICENSED`.
-  Ask before you reuse the code elsewhere.
-- **The project is a proof of concept.** The [roadmap](ROADMAP.md) says what works today.
-- **CI runs on a self-hosted runner** that belongs to the maintainer. Pull requests from forks do
-  not run workflows there. Run the checks below on your own machine before you open a pull request.
-
-## Set up
-
-You need Node 24.11 or later, git and [ShellCheck](https://www.shellcheck.net/). On macOS, run
-`brew install bash shellcheck`: the system bash 3.2 cannot parse the shell lint script. From the
-repository root:
-
-```sh
-cd core
-corepack enable
-pnpm install --frozen-lockfile
-pnpm run build
-```
-
-Install ends with `Done in … using pnpm v10.28.0`. Build runs `tsc -b` and prints no errors.
-
 ## The checks
 
-Run every command from `core/`.
+Run every command from `core/`, after [setup](#set-up).
 
 | Command | What it checks | Needs |
 |---|---|---|
@@ -54,6 +31,29 @@ Some cases need root, sshd, Envoy, nftables or unprivileged user namespaces. The
 skipped, never passed. Only the CI `checks` job runs them. Do not copy those CI steps to your
 machine: they create users and change the firewall.
 
+## Before you start
+
+- **No licence is chosen yet.** There is no `LICENSE` file, and every package says `UNLICENSED`.
+  Ask before you reuse the code elsewhere.
+- **The project is a proof of concept.** The [roadmap](ROADMAP.md) says what works today.
+- **CI runs on a self-hosted runner** that belongs to the maintainer. Pull requests from forks do
+  not run workflows there. Run [the checks](#the-checks) on your own machine before you open a pull request.
+
+## Set up
+
+You need Node 24.11 or later, git and [ShellCheck](https://www.shellcheck.net/). On macOS, run
+`brew install bash shellcheck`: the system bash 3.2 cannot parse the shell lint script. From the
+repo root:
+
+```sh
+cd core
+corepack enable
+pnpm install --frozen-lockfile
+pnpm run build
+```
+
+Install ends with `Done in … using pnpm v10.28.0`. Build runs `tsc -b` and prints no errors.
+
 ## How CI runs
 
 ```mermaid
@@ -65,7 +65,7 @@ flowchart LR
   subgraph checks["checks job"]
     c1["install and build"] --> c2["lint, depcruise, licence gate"]
     c2 --> c3["validate examples, pack lint"]
-    c3 --> c4["root steps: Envoy and nftables, firewall script, sshd and runner, seat box, setup"]
+    c3 --> c4["root steps: Envoy and nftables, firewall script, sshd and runner, seat box (the cloud-mode box around the claude login), setup"]
   end
   subgraph test["test job"]
     t1["Postgres 16 service, install and build"] --> t2["pnpm test"]
@@ -87,9 +87,8 @@ context/         what agents must know that the code does not say
 research/        sources, ideas and findings
 ```
 
-A **seam** is an interface the service uses for an outside system, such as GitHub. An **adapter**
-implements one seam for one vendor. A **pack** is a folder of agent instructions and skills that a
-factory pins by commit.
+[Architecture](docs/architecture.md) explains [seams and adapters](docs/architecture.md#seams-and-adapters)
+and [packs](docs/architecture.md#packs).
 
 ## Rules the linters enforce
 
@@ -129,7 +128,7 @@ Never edit these by hand.
 | File | Regenerate with |
 |---|---|
 | `core/packages/spec/src/generated/*.ts` | `pnpm --filter @asf/spec generate`, from `core/` |
-| `research/desk.html` | `python3 research/tools/build_desk.py .`, from the repository root |
+| `research/desk.html` | `python3 research/tools/build_desk.py .`, from the repo root |
 | `dist/`, `*.tsbuildinfo`, `coverage/` | The build and test runs; git ignores them |
 
 ## Tests

@@ -23,9 +23,11 @@ Writing code is now cheap. Reading it, checking it and keeping it working are no
 
 ## What you get
 
-- **Four doors, one service.** A door is a thin client: the `factory` CLI, a web console, an MCP server for your own agent, and Slack chat (optional). Every door calls one set of actions, and the service checks each call.
+- **Four [doors](docs/how-it-works.md#doors), one service.** The `factory` CLI, a web console, an MCP server for your own agent, and Slack (optional). Every door calls one set of actions, and the service checks each call.
 - **Config as code.** The factory's settings live in a `.factory/` folder in a control repo, a git repo you own. They change only by a merged pull request.
 - **The agent never holds the GitHub credential.** The service commits, pushes, opens the pull request and merges. The agent only edits files inside its sandbox.
+
+![The web console's inbox, on example data: work that needs you, failed, blocked, working and done. The console labels the plan a brief.](docs/assets/console-inbox.png)
 
 ## Status
 

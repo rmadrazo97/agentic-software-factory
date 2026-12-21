@@ -4,7 +4,7 @@ This page says what the factory trusts, what it does not, and which protections 
 
 **The threat:** the agent, and everything it reads (request text, repo files, web pages, packages), is untrusted.
 
-![Trust zones: the host holds the service and every secret; the sandbox holds the agent with no forge credential; only the service reaches GitHub](assets/trust-zones.svg)
+![Trust zones: the host holds the service and every secret; the sandbox holds the agent with no GitHub credential; only the service reaches GitHub](assets/trust-zones.svg)
 
 ## Trust zones
 
@@ -15,6 +15,8 @@ This page says what the factory trusts, what it does not, and which protections 
 ## Standing rules
 
 - The service publishes. The agent never commits, pushes or opens a pull request.
+- Publish treats the worktree as hostile. It refuses forbidden paths (`.factory`, `.github`, `CODEOWNERS`, `.claude`, `.mcp.json`, `.gitmodules`, `.git`), hidden text, likely secrets, oversized changes and a moved head.
+- When the service cannot read a fact, the run stays where it is. Nothing passes by default.
 - By default a person says yes twice: accept the plan, then approve the head commit.
 - A change to `.factory/**`, `.github/**` or `CODEOWNERS` is always merged by a person.
 - The doors bind loopback only. The service refuses to start with a network listen address.
@@ -51,8 +53,8 @@ flowchart LR
 
 ## Not enforced yet
 
-- **Budget:** the factory records spend and stops no run. Enforcement is planned; your model provider's spend limit is the hard stop.
-- **Credential injection:** the proxy adds no app secret to a run. Planned; until then an app that lists a credential cannot run.
+- **Budget:** the factory records spend and stops no run; your model provider's spend limit is the hard stop. Enforcement is built, not proven, and one constant holds it off.
+- **Credential injection:** the proxy adds no app secret to a run. Injection is built, not proven; the code refuses it until a hostile-sandbox test passes. Until then an app that lists a credential cannot run.
 - **GitHub roles:** off by default. When on, a person's GitHub role decides what they may request and decide. Either way, only the configured owner's approval merges a pull request.
 
 ## Remote access
@@ -65,7 +67,6 @@ Do not open a public issue for a vulnerability. GitHub private vulnerability rep
 
 ## Read next
 
-- [Roadmap](../ROADMAP.md)
 - [The security rules](../context/security.md): what must keep holding, and what is still open.
 - [The console's security notes](https://github.com/rmadrazo97/asf-gui/blob/main/docs/security.md): sign-in, decisions on this computer, cookies and tokens.
 - [The security design record](security/README.md): the full threat analysis.

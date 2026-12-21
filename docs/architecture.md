@@ -2,9 +2,7 @@
 
 This page shows the factory's parts and how they connect: packages, the service loop, the store, seams and adapters, the VM and the network. For what happens to one request from start to merge, read [How it works](how-it-works.md).
 
-> **State.** The factory is a proof of concept. Local mode, on the owner's Mac, is the only setup in daily use, and it runs with three protections off (see [where a step runs](#where-a-step-runs-in-local-mode)). Cloud mode is built, not proven.
-
-An **item** is one piece of requested work. A **run** is one attempt to finish an item. A **step** is one agent session inside a sandbox; a run has one or more steps. The **control repo** is the GitHub repository that holds the factory's settings in `.factory/`. An **app repo** is a repository the factory changes.
+> **State.** The factory is a proof of concept. Local mode, on a Mac, is the only setup in daily use, and it runs with three protections off (see [where a step runs](#where-a-step-runs-in-local-mode)). Cloud mode is built, not proven.
 
 ## One process, one Postgres
 
@@ -36,11 +34,21 @@ flowchart LR
   adapters -.->|"implement"| seams
 ```
 
-The factory is one Node service and one Postgres database. A **door** is a thin client that people and agents use to reach it: the CLI, the console, Slack or the MCP door. Every door call names an action in one catalogue, and one handler serves it. Team chat, off by default, has its own routes. [Using it](using-it.md) covers each door.
+The factory is one Node service and one Postgres database. Every [door](how-it-works.md#doors) call names an action in one catalogue, and one handler serves it. Team chat, off by default, has its own routes. [Using it](using-it.md) covers each door.
 
-**Start-up.** The service reads its config, checks Postgres, builds its modules, checks that every action has a handler, and applies `.factory/` from the control repo. It then sweeps runs that a crash left behind, opens the MCP door, probes the VM, opens the HTTP API and starts the loop. Three faults refuse the start: Postgres down, a missing module, or an action with no handler. A bad `.factory/` or a silent VM does not: `factory status` shows the problem, and runs fail their own start checks.
+**Start-up.** The service:
 
-**The loop.** Each tick runs one module at a time in a fixed order: core, recovery, intake, run, session, publish, review, onboard. A failing tick is logged and the loop goes on. With more than one live step, the run module also ticks on its own timer.
+1. reads its config;
+2. checks Postgres;
+3. builds its modules and checks that every action has a handler;
+4. applies `.factory/` from the control repo;
+5. sweeps runs that a crash left behind;
+6. opens the MCP door and probes the VM;
+7. opens the HTTP API and starts the loop.
+
+The start is refused when the host config is invalid, when the deploy block is missing or cannot be wired, when Postgres is down, when a module is missing, or when an action has no handler. A bad `.factory/` or a silent VM does not refuse it: `factory status` shows the problem, and runs fail their own start checks.
+
+**The loop.** Each tick runs one module at a time in a fixed order: core, recovery, intake, run, session, publish, review. Other modules only register actions. A failing tick is logged and the loop goes on. With more than one live step, the run module also ticks on its own timer.
 
 ## Package map
 
@@ -67,8 +75,8 @@ A **seam** is a TypeScript interface for anything outside the service. An **adap
 |---|---|---|---|
 | Sandbox | `sandbox-poc`: Lima VM over ssh (local mode, works today). `sandbox-e2b`: E2B microVM (cloud mode, built, not proven) | `FakeSandbox` | `sandboxContract`, `sandboxVmContract` |
 | Proxy | `open-local`: enforces nothing (local mode). `proxy`: Envoy (cloud mode, built, not proven) | `FakeProxy` | `proxyContract`, `egressContract` |
-| Harness | `harness-claude`: the unmodified `claude -p` | `FakeHarness` | `harnessContract` |
-| Forge | `forge-github`: a GitHub App | `FakeForge` | `forgeContract` |
+| Harness (the agent program) | `harness-claude`: the unmodified `claude -p` | `FakeHarness` | `harnessContract` |
+| Forge (the git host) | `forge-github`: a GitHub App | `FakeForge` | `forgeContract` |
 | Tracker | `tracker-github`: GitHub Issues | `FakeTracker` | `trackerContract` |
 | Model route | seat route: your Claude login (works today). `route-key`: an API key held at the proxy (built, not proven) | `fakeSeatRoute`, `fakeKeyRoute` | `modelRouteContract`, `keyRouteContract` |
 | Telemetry | `telemetry-otlp` (off by default) | `RecordingTelemetry` | `telemetryContract` |
@@ -113,7 +121,7 @@ sequenceDiagram
   S->>G: push the factory/ branch, open the pull request
 ```
 
-Each step gets one sandbox, from create to destroy. The agent reads its plan only through the MCP tool `get_step_input`. The step never publishes: the service treats the worktree as untrusted, runs the publish checks, then commits, pushes and opens the pull request itself.
+Each step gets one sandbox, from create to destroy. The agent reads its plan only through the MCP tool `get_step_input`. The service, not the step, [publishes](how-it-works.md#the-loop).
 
 In the VM, a root-owned program, `asf-runner`, does the work. Its verbs are create, put, exec, get, destroy, list, toolchains and stats. It resets the run user's home before each exec and kills every run-user process after it.
 
@@ -128,7 +136,7 @@ In the VM, a root-owned program, `asf-runner`, does the work. Its verbs are crea
 
 The service reaches the VM only over ssh. For exec, one reverse forward brings the MCP port into the VM's loopback. An nftables rule lets `asf-run` reach that port, the local DNS stub and the public internet. It drops the host gateway, private and link-local ranges, and all IPv6.
 
-Three protections are off in local mode: there is no microVM, egress is open with no run proxy, and the `claude` login sits beside the agent's commands. Local mode therefore starts only for the owner's own repositories and refuses client work. The [security model](security-model.md) explains what this costs.
+Local mode turns three protections off; the [security model](security-model.md#local-mode-and-cloud-mode) lists them and what they cost.
 
 ## Egress
 
@@ -137,11 +145,11 @@ Three protections are off in local mode: there is no microVM, egress is open wit
 | Local mode | Open IPv4 to the internet; host, private ranges and IPv6 blocked | Works today, open by design |
 | Cloud mode | One Envoy proxy per run, default deny, only the hosts the run's plan allows; a host firewall for the Envoy user | Built, not proven |
 
-**Cloud mode** uses E2B microVMs and Envoy. Without a sandbox, a proxy and a model route configured, the service refuses to start in cloud mode. Cloud mode has not passed a real conformance run.
+**Cloud mode** uses E2B microVMs and Envoy. Without a sandbox, a proxy and a model route configured, the service refuses to start in cloud mode. Its contract tests have not run on a real account.
 
 ## GitHub
 
-The factory acts on GitHub as a GitHub App. It polls; the App's webhook is inactive. Each call gets an installation token for one repository, with write access only to push, open a pull request, set a status or merge. Tokens stay in the service's memory. The App pushes only to `factory/**` branches, and each push must match the expected head and be a fast-forward. Requests become issues in a tracker repository, which the service also polls.
+The factory acts on GitHub as a GitHub App. It polls; the App's webhook is inactive. Each call gets an installation token for one repo, with write access only to push, open a pull request, set a status or merge. Tokens stay in the service's memory. The App pushes only to `factory/**` branches, and each push must match the expected head and be a fast-forward. Requests become issues in a tracker repo, which the service also polls.
 
 ## Packs
 
@@ -157,7 +165,7 @@ A **pack** is a versioned folder of agent text: workers, stage prompts and skill
 
 - One live step at a time by default. Local mode allows up to 4, with one Lima VM per slot; cloud mode refuses more than 1.
 - One harness: Claude Code. Other harnesses are planned.
-- The doors bind loopback only. A team-reachable listen address is refused at start (planned).
+- The doors bind loopback only. The service refuses a team-reachable listen address; serving a team is planned.
 - One forge: GitHub.
 
 ## Design records

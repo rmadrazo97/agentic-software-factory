@@ -6,14 +6,14 @@ This index sends you to the one page you need. Start with the first table; the d
 
 | Page | Answers | Read time |
 |---|---|---|
-| [Quickstart](quickstart.md) | How do I run a local factory and ship one request? | 10 min |
+| [Quickstart](quickstart.md) | How do I run a local factory and ship one request? | 8 min; an hour to follow |
 | [How it works](how-it-works.md) | What happens between a request and a merge? | 5 min |
-| [Architecture](architecture.md) | What are the parts, and how do they connect? | 5 min |
-| [Using it](using-it.md) | Which door do I use, and for what? | 5 min |
+| [Architecture](architecture.md) | What are the parts, and how do they connect? | 7 min |
+| [Using it](using-it.md) | Which door do I use, and for what? | 7 min |
 | [Configuration](configuration.md) | Where does each setting live, and how do I change it? | 5 min |
-| [Security model](security-model.md) | What can an agent reach, and what does local mode switch off? | 5 min |
-| [Roadmap](../ROADMAP.md) | What comes next, and how sure is each item? | 3 min |
-| [Contributing](../CONTRIBUTING.md) | How do I build, test and send a change? | 3 min |
+| [Security model](security-model.md) | What can an agent reach, and what does local mode switch off? | 3 min |
+| [Roadmap](../ROADMAP.md) | What comes next, and how sure is each item? | 4 min |
+| [Contributing](../CONTRIBUTING.md) | How do I build, test and send a change? | 5 min |
 
 ## Run and operate
 

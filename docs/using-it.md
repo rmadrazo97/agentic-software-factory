@@ -15,7 +15,7 @@ when the factory waits for a person. It assumes you finished the [quickstart](qu
 | Undo a merged change | `factory undo <key>`, then approve the pull request it opens | CLI, then GitHub |
 
 The factory does the rest alone. It triages the request, runs each step in a sandbox, opens the
-pull request, runs fix steps when CI fails (two per run by default), checks the diff against the
+pull request, runs fix steps when CI fails, checks the diff against the
 plan, and merges once you approve. Merging without a person is off by default.
 [How it works](how-it-works.md) follows one request end to end.
 
@@ -37,7 +37,7 @@ flowchart LR
   catalogue --> handlers["Service handlers"]
 ```
 
-A door is a thin client of the factory service. Every door calls the same action catalogue: one
+Every [door](how-it-works.md#doors) calls the same action catalogue: one
 definition per action, with its input, its output and the doors allowed to call it. The API
 listens on 127.0.0.1 only and refuses any request a browser sends. Each door has its own token,
 and the service tells doors apart by the token, never by what the client claims.
@@ -90,15 +90,15 @@ but does not revoke it at GitHub.
 ## Console
 
 The console is a web page for one factory, served on 127.0.0.1 by its own small server. It lives
-in its own repository; the [console README](https://github.com/rmadrazo97/asf-gui#readme) covers
+in its own repo; the [console README](https://github.com/rmadrazo97/asf-gui#readme) covers
 installing it and the Cloudflare tunnel. It shows the inbox, runs, a dashboard, and read-only views
 of apps, context, skills, pipeline, machines and agents. It refreshes every 15 seconds, marks old
 data as stale, and never shows sample data.
 
-After you sign in with GitHub, you can decide (accept, adjust, cancel, answer) and control runs
-(request, retry, kill, close, pause, resume) from the console. That works only on this computer.
+After you sign in with GitHub, you can decide (accept, adjust, cancel), answer questions and control
+runs (request, retry, kill, close, pause, resume) from the console. That works only on this computer.
 A viewer who comes through a Cloudflare tunnel can read; every write answers "only possible on this
-computer". The console holds its own key and refuses the CLI's owner token.
+computer". The console holds its own token and refuses the CLI's owner token.
 Configuration stays code: the console shows a command to copy, never a settings form.
 
 ## MCP
@@ -134,9 +134,9 @@ The Slack owner door is a direct message between you and the factory's Slack app
 Mode, so it needs no public URL, and it answers one pinned workspace and user. Each message runs at
 most one action. It is off by default: the Slack step of setup turns it on.
 
-The team door lets workspace members request work, ask and see status, each in their own DM. It is
-off by default. A member links their GitHub account with `/factory link` before anything else, and
-guests and bots are dropped. Pause, kill, retry and the other owner commands stay in the owner's DM.
+Slack's team chat lets workspace members request work, ask and see status, each in their own DM.
+It is off by default. A member links their GitHub account with `/factory link` before anything
+else, and the door drops guests and bots. Pause, kill, retry and the other owner commands stay in the owner's DM.
 Microsoft Teams is planned.
 
 ## Who may do what
@@ -175,4 +175,3 @@ owner. Merging still waits for the configured owner's approval, with the switch 
 - [Configuration](configuration.md)
 - [Daily use](getting-started/05-daily-use.md): logs, files, the weekly digest and upkeep.
 - [Optional modules](getting-started/07-optional-modules.md): every switch that is off by default.
-- [Security model](security-model.md): what each door and token can reach.

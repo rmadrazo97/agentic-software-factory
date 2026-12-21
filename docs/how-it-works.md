@@ -22,7 +22,7 @@ sequenceDiagram
     S->>X: build step in a fresh sandbox
     X-->>S: changed files
     S->>S: publish checks
-    S->>G: push factory/KEY and open the pull request
+    S->>G: push the factory/ branch and open the pull request
     G-->>S: CI result
     alt CI red
         S->>X: fix step
@@ -36,11 +36,11 @@ sequenceDiagram
 
 The **service** is one Node process with one Postgres database. It owns every decision in the loop.
 
-1. **Request.** A person asks in plain words through a door. The service creates an **item**: an issue in the tracker (GitHub Issues). It keeps the key and the requester, not the text.
+1. **Request.** A person asks in plain words through a door. The service creates an **item**: one piece of requested work, tracked as an issue in the tracker (GitHub Issues). It keeps the key and the requester, not the text.
 2. **Triage.** An agent reads the request text, with no tools and no checkout. It returns a draft **plan** (the brief): a route, acceptance criteria, questions and assumptions. A malformed plan fails the item; the service never repairs it.
 3. **Accept.** A person reads the plan and accepts it. This is the first yes. It approves the plan, not the code.
 4. **Run.** The service claims the oldest queued **run**, one attempt at the item, and executes its **steps**. Each step gets a fresh **sandbox** that is destroyed when the step ends.
-5. **Publish.** The service, never the agent, reads the step's files, runs the publish checks, commits, pushes a `factory/<key>` branch and opens the pull request.
+5. **Publish.** The service, never the agent, reads the step's files, runs the publish checks, commits, pushes a `factory/<key>-<run id>` branch and opens the pull request.
 6. **Checks and verify.** The service waits for CI. When CI is green, a read-only verify step compares the diff with the plan. The service posts the result and sets the `factory/verify` status.
 7. **Approve.** The configured owner approves the pull request on GitHub. This is the second yes. It counts only on the head commit: a later push voids it.
 8. **Merge.** The service merges with the head it expects. If anyone pushed in between, GitHub refuses the merge.
@@ -60,16 +60,7 @@ The **control repo** holds the factory's own settings in `.factory/`. An **app r
 
 ## Doors
 
-A **door** is a thin client. Every door calls the same **action catalogue**: one schema per action, checked by the service. The service tells doors apart by the token that matched, and refuses any action that door does not hold.
-
-| Door | Reaches the service through | May decide (accept, adjust, cancel) |
-|---|---|---|
-| CLI (`factory`) | loopback HTTP API | yes, and only the CLI can take over a run |
-| Console (web) | loopback HTTP API, through its own server | yes, after GitHub sign-in on this computer |
-| MCP | loopback MCP endpoint | no: accept returns the CLI command to run |
-| Slack (owner DM) | loopback HTTP API | no: accept returns the CLI command to run |
-
-The owner sets the decision doors in the control repo; the CLI can never be removed. Every door may request, answer a question, read status and retry. [Using it](using-it.md) covers each door.
+A **door** is a thin client of the service. There are four: the `factory` CLI, the web console, the MCP server for your own agent, and Slack (optional; its team chat for workspace members is part of the Slack door). Every door calls the same **action catalogue**: one schema per action, checked by the service. The service tells doors apart by the token that matched, and refuses any action that door does not hold. [Using it](using-it.md#the-doors) shows which door may do what.
 
 ## Agents
 
@@ -85,16 +76,7 @@ The **agent** is the unmodified `claude` CLI, started once per step. The service
 
 ## Where code runs
 
-Local mode works today: each step runs in a Lima VM on your Mac, one VM per parallel slot. It turns three protections off and accepts only repos in the owner's own GitHub account. Cloud mode (an E2B microVM per step behind an Envoy proxy) is built, not proven. [Architecture](architecture.md) shows both.
-
-## Safety by structure
-
-- The agent holds no GitHub credential. Only the service pushes, through a GitHub App limited to `factory/**` branches.
-- Publish treats the worktree as hostile. It refuses forbidden paths (`.factory`, `.github`, `CODEOWNERS`, `.claude`, `.mcp.json`, `.gitmodules`, `.git`), hidden text, likely secrets, oversized changes and a moved head.
-- The factory never changes its own rules. A change to `.factory/**`, `.github/**` or `CODEOWNERS` is always merged by a person.
-- When the service cannot read a fact, the run stays where it is. Nothing passes by default.
-
-The [Security model](security-model.md) lists what is trusted and what is off.
+Local mode, a Lima VM on your Mac, works today; cloud mode is built, not proven. [Architecture](architecture.md#where-a-step-runs-in-local-mode) shows both, and the [security model](security-model.md) lists what keeps the agent in and what local mode turns off.
 
 ## When things go wrong
 
@@ -102,7 +84,7 @@ The [Security model](security-model.md) lists what is trusted and what is off.
 - **Questions** from a spec step park the run until a person answers.
 - **A blocker** reported by a build or fix step parks the run for the owner.
 - **Failed or cancelled** work can be retried. A retry is a new run on the same item.
-- **A crash** is swept at restart. A run that lost its step goes back to the queue from its last pushed head, spending one attempt. If the branch moved, the run fails as interrupted.
+- **A crash:** at restart the service sweeps crashed runs. A run that lost its step goes back to the queue from its last pushed head, spending one attempt. If the branch moved, the run fails as interrupted.
 
 ## States
 

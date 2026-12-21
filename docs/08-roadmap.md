@@ -1,6 +1,6 @@
 # Phase 8 — Roadmap: from the first version to the full design
 
-> History: this is the original rung ladder. For the current plan, see [the roadmap](../ROADMAP.md).
+> History: this is the original build order. For the current plan, see [the roadmap](../ROADMAP.md).
 
 > **Status: v1 — 2026-11-30, after reviews A–E · Slack door added 2026-11-30.** Proposal for the owner. It adds no design; it orders what the [design inventory](poc/inputs/design-inventory.md) and [vision](01-vision.md) §8 already hold. The first rung is specified in the [PoC plan](poc/plan.md).
 
