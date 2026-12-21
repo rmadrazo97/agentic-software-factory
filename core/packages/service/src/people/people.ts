@@ -45,7 +45,7 @@ export function createPeople(deps: PeopleDeps): People {
     const permission = deps.forge.permission;
     if (!deps.writersRepo || !permission) return null;
     try {
-      return await permission.call(deps.forge, deps.writersRepo, forgeId);
+      return (await permission.call(deps.forge, deps.writersRepo, forgeId)).permission;
     } catch {
       deps.warn?.('people.forge-unreadable');
       return null;

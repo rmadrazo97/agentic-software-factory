@@ -116,11 +116,23 @@ describe('FakeForge v0.8 reads', () => {
     forge = new FakeForge();
     const repo = fakeRepo();
     await forge.addRepo(repo, { 'README.md': 'x\n' });
-    expect(await forge.permission(repo, forge.owner.id)).toBe('admin');
-    expect(await forge.permission(repo, 4242)).toBe('none');
+    expect(await forge.permission(repo, forge.owner.id)).toEqual({ permission: 'admin', roleName: 'admin' });
+    expect(await forge.permission(repo, 4242)).toEqual({ permission: 'none', roleName: null });
     forge.setPermission(repo, 4242, 'write');
-    expect(await forge.permission(repo, 4242)).toBe('write');
+    expect(await forge.permission(repo, 4242)).toEqual({ permission: 'write', roleName: 'write' });
+    forge.setPermission(repo, 4242, 'none');
+    expect(await forge.permission(repo, 4242)).toEqual({ permission: 'none', roleName: null });
     forge.failReads(new Set(['permission']));
     await expect(forge.permission(repo, 4242)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('plan item 5: setAccess scripts roles the legacy field folds, and a public reader with no role', async () => {
+    forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'README.md': 'x\n' });
+    forge.setAccess(repo, 4243, { permission: 'read', roleName: 'triage' });
+    forge.setAccess(repo, 4244, { permission: 'read', roleName: null });
+    expect(await forge.permission(repo, 4243)).toEqual({ permission: 'read', roleName: 'triage' });
+    expect(await forge.permission(repo, 4244)).toEqual({ permission: 'read', roleName: null });
   });
 });

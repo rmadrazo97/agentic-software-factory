@@ -262,6 +262,11 @@ describe('advisories (security alerts read)', () => {
   });
 });
 
+/** The legacy field only, as decision 60's callers read it. */
+async function perm(e: TestEnv, userId: number): Promise<string> {
+  return (await e.forge.permission(e.repo, userId)).permission;
+}
+
 describe('permission (decision 60: repository writers)', () => {
   it("reads a user's permission by ID with the repo's read token; an unknown user is none", async () => {
     const e = await setup();
@@ -270,12 +275,12 @@ describe('permission (decision 60: repository writers)', () => {
     e.emu.addUser('ghu_nobody000000000000000001', { login: 'n-nobody', id: 3203 });
     e.emu.setPermission(e.repo, 3201, 'write');
     e.emu.setPermission(e.repo, 3202, 'read');
-    expect(await e.forge.permission(e.repo, OWNER.id)).toBe('admin');
-    expect(await e.forge.permission(e.repo, 3201)).toBe('write');
-    expect(await e.forge.permission(e.repo, 3202)).toBe('read');
-    expect(await e.forge.permission(e.repo, 3203)).toBe('none');
+    expect(await perm(e, OWNER.id)).toBe('admin');
+    expect(await perm(e, 3201)).toBe('write');
+    expect(await perm(e, 3202)).toBe('read');
+    expect(await perm(e, 3203)).toBe('none');
     // No such GitHub user at all: nobody, never an error that reads as a level.
-    expect(await e.forge.permission(e.repo, 999_999)).toBe('none');
+    expect(await e.forge.permission(e.repo, 999_999)).toEqual({ permission: 'none', roleName: null });
     // Read by the App's installation token (metadata read), never a user's token.
     expect(e.emu.calls.filter((c) => c.path.includes('/permission')).every((c) => c.auth === 'installation')).toBe(
       true,
@@ -292,8 +297,54 @@ describe('permission (decision 60: repository writers)', () => {
     expect(await codeOf(e.forge.permission(e.repo, 3201))).toBe('unavailable');
     e.emu.fail({ method: 'GET', path: /^\/user\/\d+$/, status: 502 });
     expect(await codeOf(e.forge.permission(e.repo, 3201))).toBe('unavailable');
-    expect(await e.forge.permission(e.repo, 3201)).toBe('write');
+    expect(await perm(e, 3201)).toBe('write');
     expect(await codeOf(e.forge.permission(e.repo, 0))).toBe('not-found');
+  });
+});
+
+describe('roleName (GitHub sign-in, plan item 5)', () => {
+  const users = (e: TestEnv) => {
+    e.emu.addUser('ghu_reader000000000000000001', { login: 'r-reader', id: 3202 });
+    e.emu.addUser('ghu_triage000000000000000001', { login: 't-triage', id: 3204 });
+    e.emu.addUser('ghu_writer000000000000000001', { login: 'w-writer', id: 3201 });
+    e.emu.addUser('ghu_maint0000000000000000001', { login: 'm-maint', id: 3205 });
+    e.emu.addUser('ghu_nobody000000000000000001', { login: 'n-nobody', id: 3203 });
+  };
+
+  it('is the base role from the booleans, beside the legacy field that folds two roles away', async () => {
+    const e = await setup();
+    users(e);
+    e.emu.setPermission(e.repo, 3202, 'read');
+    e.emu.setPermission(e.repo, 3204, 'triage');
+    e.emu.setPermission(e.repo, 3201, 'write');
+    e.emu.setPermission(e.repo, 3205, 'maintain');
+    expect(await e.forge.permission(e.repo, OWNER.id)).toEqual({ permission: 'admin', roleName: 'admin' });
+    expect(await e.forge.permission(e.repo, 3205)).toEqual({ permission: 'write', roleName: 'maintain' });
+    expect(await e.forge.permission(e.repo, 3201)).toEqual({ permission: 'write', roleName: 'write' });
+    expect(await e.forge.permission(e.repo, 3204)).toEqual({ permission: 'read', roleName: 'triage' });
+    expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: 'read' });
+    expect(await e.forge.permission(e.repo, 3203)).toEqual({ permission: 'none', roleName: null });
+    // The collaborator check is asked only for a bare read, with the installation token.
+    const checks = e.emu.calls.filter((c) => /\/collaborators\/[^/]+$/.test(c.path));
+    expect(checks.map((c) => c.path.split('/').pop())).toEqual(['r-reader']);
+    expect(checks.every((c) => c.auth === 'installation')).toBe(true);
+  });
+
+  it('on a public repo an account with no role reads, but holds no role (spike §1)', async () => {
+    const e = await setup();
+    users(e);
+    e.emu.setPermission(e.repo, 3202, 'read');
+    e.emu.setPrivate(e.repo, false);
+    expect(await e.forge.permission(e.repo, 3203)).toEqual({ permission: 'read', roleName: null });
+    expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: 'read' });
+  });
+
+  it('a failed collaborator check is no role, never a throw: the permission reads as before', async () => {
+    const e = await setup();
+    users(e);
+    e.emu.setPermission(e.repo, 3202, 'read');
+    e.emu.fail({ method: 'GET', path: /\/collaborators\/[^/]+$/, status: 500 });
+    expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: null });
   });
 });
 

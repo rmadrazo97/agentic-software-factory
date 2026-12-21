@@ -37,6 +37,7 @@ import type {
   OrgRoster,
   Pr,
   Repo,
+  RepoAccess,
   RepoPermission,
   Review,
   ReviewState,
@@ -893,16 +894,25 @@ export class FakeForge implements Forge {
   private readonly advisoriesByRepo = new Map<string, ForgeAdvisory[]>();
   /** Reads that throw `ForgeError('unavailable')` until cleared (`failReads(new Set())`). */
   private failing = new Set<FakeForgeRead>();
-  /** Decision 60: scripted repository permissions by `<repo>#<user id>`. */
-  private readonly permissions = new Map<string, RepoPermission>();
+  /** Decision 60: scripted repository access by `<repo>#<user id>`. */
+  private readonly permissions = new Map<string, RepoAccess>();
 
   /**
-   * Scripts `permission(repo, userId)`. Unscripted: the repo's account owner (its installation's
-   * owner ID) is `admin`, anyone else `none`.
+   * Scripts `permission(repo, userId)`: the role of the same name (`none`: no role). Unscripted:
+   * the repo's account owner (its installation's owner ID) is `admin`, anyone else `none`.
    */
   setPermission(repo: Repo, userId: number, p: RepoPermission): void {
+    this.setAccess(repo, userId, { permission: p, roleName: p === 'none' ? null : p });
+  }
+
+  /**
+   * GitHub sign-in, plan item 5: scripts both fields, for the roles `setPermission` cannot say
+   * (`triage`, `maintain`) and for an account that reads a public repo with no role
+   * (`{ permission: 'read', roleName: null }`).
+   */
+  setAccess(repo: Repo, userId: number, access: RepoAccess): void {
     this.state(repo);
-    this.permissions.set(`${key(repo)}#${userId}`, p);
+    this.permissions.set(`${key(repo)}#${userId}`, { ...access });
   }
 
   /** Scripts `teams(org, only)`. An org never set throws `not-found` (no roster, nobody a member). */
@@ -1011,12 +1021,14 @@ export class FakeForge implements Forge {
     return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
 
-  async permission(r: Repo, userId: number): Promise<RepoPermission> {
+  async permission(r: Repo, userId: number): Promise<RepoAccess> {
     this.down('permission');
     const s = this.state(r);
     const set = this.permissions.get(`${key(r)}#${userId}`);
-    if (set) return set;
-    return userId === s.installation.ownerId ? 'admin' : 'none';
+    if (set) return { ...set };
+    return userId === s.installation.ownerId
+      ? { permission: 'admin', roleName: 'admin' }
+      : { permission: 'none', roleName: null };
   }
 
   // ---- v1.x ASK (V1x contracts design §3): read access ----

@@ -38,7 +38,8 @@ forgeContract('FakeForge', async () => {
       forge.addForeignComment(repo, n, body);
     },
     arrangePermission: async (userId, p) => {
-      forge.setPermission(repo, userId, p);
+      const permission = p === 'triage' ? 'read' : p === 'maintain' ? 'write' : p;
+      forge.setAccess(repo, userId, { permission, roleName: p });
     },
     arrangeReadAccess: {
       grant: async (u) => forge.allowRead(repo, u),

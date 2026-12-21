@@ -10,6 +10,7 @@ import type {
   ForgeTeam,
   OrgRoster,
   Repo,
+  RepoAccess,
   RepoPermission,
 } from '@asf/seams';
 import { ForgeError, PULL_FILES_MAX, REPO_PERMISSIONS } from '@asf/seams';
@@ -41,6 +42,28 @@ export function malformed(what: string): ForgeError {
 export function permissionOf(v: unknown): RepoPermission {
   if (typeof v === 'string' && (REPO_PERMISSIONS as readonly string[]).includes(v)) return v as RepoPermission;
   throw malformed('permission');
+}
+
+/**
+ * GitHub sign-in, plan item 5 (spike §1): the base role from the permission answer's
+ * `user.permissions` booleans, strongest first (`admin`, `maintain`, `push` is write, `triage`,
+ * `pull` is read). Never from `role_name` (a custom role's own name) or `permission` (it folds
+ * maintain and triage away). Booleans missing or off their shape: no role (`null`, fail closed),
+ * never a throw: the `permission` field beside it is read as before.
+ */
+export function roleOfBooleans(v: unknown): RepoAccess['roleName'] {
+  const p = obj(v);
+  if (!p) return null;
+  for (const [flag, role] of [
+    ['admin', 'admin'],
+    ['maintain', 'maintain'],
+    ['push', 'write'],
+    ['triage', 'triage'],
+    ['pull', 'read'],
+  ] as const) {
+    if (p[flag] === true) return role;
+  }
+  return null;
 }
 
 function obj(v: unknown): Record<string, unknown> | null {

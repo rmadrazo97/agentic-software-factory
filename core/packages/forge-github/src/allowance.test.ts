@@ -231,7 +231,7 @@ describe('the forge and its allowance', () => {
     const read = async () => ({
       private: (await e.forge.installation(e.repo)).private,
       rules: await e.forge.branchRules(e.repo, 'main'),
-      owner: await e.forge.permission(e.repo, OWNER.id),
+      owner: (await e.forge.permission(e.repo, OWNER.id)).permission,
     });
     const first = await read();
     const mark = e.emu.calls.length;

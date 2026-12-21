@@ -7,6 +7,7 @@ import type {
   ForgeAdvisory,
   ForgeEvent,
   ForgeReviewEvent,
+  GitHubRole,
   ItemComment,
   KeyRouteName,
   MeterMode,
@@ -41,6 +42,25 @@ export type {
   StartClass,
   StepKind,
 } from '@asf/api';
+
+// ---- forge: a person's access to one repository ----
+
+/**
+ * What `Forge.permission` answers for one person on one repository.
+ * - `permission`: decision 60's field, unchanged (GitHub's legacy `permission`: `maintain` folds
+ *   into `write`, `triage` into `read`). What today's level paths read.
+ * - `roleName`: GitHub sign-in (plan item 5, decision github-signin §5.5): the person's base role
+ *   among GitHub's five, or `null` for no role. A custom role counts as its base role. GitHub: from
+ *   the answer's `user.permissions` booleans, never from `role_name` (a custom role's own name) or
+ *   `permission` (it folds two roles away). On a public repository GitHub answers `read` for any
+ *   account (spike §1), so `read` is given only when the collaborator check answers 204; any other
+ *   answer, or a failed check, is `null` (fail closed). Nothing reads it until `access.fromGitHub`
+ *   is on (plan item 6 onward).
+ */
+export interface RepoAccess {
+  readonly permission: RepoPermission;
+  readonly roleName: GitHubRole | null;
+}
 
 // ---- sandbox (C4) ----
 
@@ -646,8 +666,9 @@ export interface Forge {
    * v0.8 (decision 60): user `userId`'s permission on `r` (organisation base permission, teams and
    * outside collaborators included, as the forge resolves it). An unknown user is `none`; any other
    * failure throws (a caller reads a throw as no level). GitHub: repository metadata (read).
+   * GitHub sign-in, plan item 5: `roleName` beside it (see `RepoAccess`).
    */
-  permission(r: Repo, userId: number): Promise<RepoPermission>;
+  permission(r: Repo, userId: number): Promise<RepoAccess>;
   /**
    * v1.x ASK (V1x contracts design §3; spike ASK-S1): whether the forge user may read repo `r`.
    * True only when the forge names a read role or higher for `user.login` *and* the user it
