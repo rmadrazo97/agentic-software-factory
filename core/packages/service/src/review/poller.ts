@@ -6,6 +6,9 @@
 // service or by hand, runs the merge hook (`merge.ts`).
 // Decision 68: with the auto-merge switch on, a low-risk run with no owner approval of its head
 // goes to `auto-merge.ts`, which merges it only when every fact read again allows it.
+// GitHub sign-in, plan item 11: with `access.fromGitHub` on, the reviews that count are those of
+// persons with write or above on the app's repository, as GitHub's ruleset counts them
+// (`approvals.ts`); off (the default), only the configured owner's, as before.
 import {
   type EffectiveConfig,
   type LogEntryInput,
@@ -19,10 +22,11 @@ import type { Publisher, ServiceContext } from '../context.js';
 // AU-17: lessons from the owner's change requests and declined pull requests.
 import { recordChangeRequests, recordDeclined } from '../learn/record.js';
 import { reviewAgentPhase } from './agent.js';
+import { type PersonAction, personAction } from './approvals.js';
 import { tryAutoMerge } from './auto-merge.js';
 import { conflictFixOn, conflictPhase } from './conflict.js'; // AU-12
 import { startFix } from './fix.js';
-import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
+import { finishMerged, type MergeBasis, neverMerged, reportAtMerge, tryMerge } from './merge.js';
 import { noteMergeWait } from './merge-wait.js';
 import { pollOnboarding } from './onboarding.js';
 import { ciChecks, ciState, NO_CHECKS_GRACE_MS, reviewAction } from './rules.js';
@@ -222,7 +226,10 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
     const withdrawn = handled.get(r.id) === 'approved' && r.state !== 'approved';
     if (!handled.has(r.id) || withdrawn) fresh.push(await receivedRow(ctx, f.run, r, f.pr.headSha));
   }
-  const action = reviewAction({ reviews, ownerId, headSha: f.pr.headSha, handled });
+  // Plan item 11: with `access.fromGitHub` on, any person whose GitHub role and the ruleset count.
+  const action = rolesOnIn(f.config)
+    ? await personAction(ctx, { item: f.item, pr: f.pr, repo: f.repo, reviews, handled })
+    : reviewAction({ reviews, ownerId, headSha: f.pr.headSha, handled });
   // AU-17: the owner's new change-request reviews are lessons (codes only, never the body; off: nothing).
   await recordChangeRequests(ctx, {
     run: f.run,
@@ -232,6 +239,9 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
     ownerId,
   });
 
+  // Plan item 11: a request for changes whose author's role could not be read is not recorded yet,
+  // so a later tick still starts its fix.
+  if (action.kind === 'none' && action.why === 'role-unreadable') return;
   if (action.kind === 'fix') {
     if (await ctx.control.paused()) return;
     const review = { review: action.review, extraLog: fresh };
@@ -255,18 +265,30 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   // Only a check that still runs holds the merge: none failed already, and GitHub does not say that it conflicts.
   const running = ciState(f.checks).kind === 'pending' && !f.checks.some((c) => c.status === 'failure');
   const checking = running && f.pr.mergeable !== false;
-  const outcome = await tryMerge(ctx, f, (check) => {
-    const k = `${f.run.id}:${f.pr.headSha}:${check}`;
-    if (mem.mergeLogged.has(k)) return false;
-    mem.mergeLogged.add(k);
-    return true;
-  });
+  const approver = 'approver' in action ? (action as Extract<PersonAction, { kind: 'merge' }>).approver : undefined;
+  const basis: MergeBasis = approver ? { by: 'approval', approver } : { by: 'owner' };
+  const outcome = await tryMerge(
+    ctx,
+    f,
+    (check) => {
+      const k = `${f.run.id}:${f.pr.headSha}:${check}`;
+      if (mem.mergeLogged.has(k)) return false;
+      mem.mergeLogged.add(k);
+      return true;
+    },
+    basis,
+  );
   const seen: Parameters<typeof noteMergeWait>[3] = { checking };
   // A conflict does not go away while a check runs. Any other merge that only waits is not refused any more.
   if (f.pr.mergeable === false) seen.refusal = 'conflict';
   else if (outcome === 'not-mergeable') seen.refusal = 'rules';
   else if (outcome === 'waiting') seen.refusal = null;
   noteMergeWait(ctx, f.run, f.pr.headSha, seen);
+}
+
+/** Plan item 11: `access.fromGitHub` of the applied configuration the tick read. */
+function rolesOnIn(config: EffectiveConfig): boolean {
+  return config.policy.access?.fromGitHub === true;
 }
 
 type HeadFacts = Pick<Facts, 'run' | 'pr' | 'repo'>;

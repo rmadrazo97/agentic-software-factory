@@ -41,6 +41,7 @@ import { prUrl } from '../intake/common.js';
 import { mayComment } from '../items/updates.js';
 import { trackerUpdatesOf } from '../items/updates-port.js';
 import { agentHoldsMerge, latestAgentRow } from './agent.js';
+import { fixByNonAdmin } from './approvals.js';
 import { conflictFixOn } from './conflict.js';
 import { readDiff } from './diff.js';
 import { reviewKitNoticeNow } from './kit-notice.js';
@@ -123,6 +124,12 @@ export async function tryAutoMerge(
     }
     await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce, mode);
     await cannotAct(needsPerson === 'undo' ? 'manual' : 'builds-on-other-work');
+    return 'refused';
+  }
+  // GitHub sign-in, plan item 11 (§5.5, guard 2): with `access.fromGitHub` on, a fix round started
+  // by a non-admin's request for changes ends auto-merge for the item; a person's approval merges it.
+  if (config.policy.access?.fromGitHub === true && (await fixByNonAdmin(ctx, item.id, repo))) {
+    await logRefused(ctx, run, pr.headSha, ['fix-by-non-admin'], notBuiltAutoMergeReport(), logOnce, mode);
     return 'refused';
   }
   // Autonomy review fixes (C-M2): with the review agent on, its request for changes on this head

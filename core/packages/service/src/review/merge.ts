@@ -40,6 +40,7 @@ import { type AutoMergeReport, notBuiltAutoMergeReport, type ServiceContext, typ
 import { joinReports } from '../gates/automerge.js';
 import { ProgramRefused } from '../program/index.js';
 import { takeBackMergeMessage } from '../publish/message.js';
+import type { Approver } from './approvals.js';
 import { readDiff } from './diff.js';
 import { type Check, ciState } from './rules.js';
 import { errorName, runRow, SERVICE } from './steps.js';
@@ -47,6 +48,8 @@ import { markMerged } from './tracker-merged.js';
 import { judgeHead, launchFacts, originOf, storeAutoMergeReport } from './verify.js';
 
 type MergeCheck = LogEventData<'merge.decision'>['check'];
+/** Sign-in plan item 10: the fields of `merge.decision` that name the basis and the approving person. */
+type BasisFields = Pick<LogEventData<'merge.decision'>, 'basis' | 'approverId' | 'reviewId' | 'approverRole'>;
 
 export interface MergeRequest {
   run: Run;
@@ -79,9 +82,14 @@ export function mergeTitle(title: string, key: string): string {
  * facts `review/auto-merge.ts` just read again; `stillClear` is asked once more under the run lock,
  * right before the forge's merge (a pause or an app kill that landed meanwhile refuses it), and
  * the merge row is the service's, with its `merge.auto` row in the same transaction.
+ * `approval` (GitHub sign-in, plan item 11; only with `access.fromGitHub` on): one approval of the
+ * head that the poller counted against the person's GitHub role and the base branch's ruleset
+ * (`approvals.ts`); the merge row is the approver's act and names them (plan item 10's fields).
+ * With the switch off nothing builds it, and the owner basis writes the row as before.
  */
 export type MergeBasis =
   | { by: 'owner' }
+  | { by: 'approval'; approver: Approver }
   | {
       by: 'auto';
       stillClear: () => Promise<boolean>;
@@ -98,18 +106,25 @@ export async function tryMerge(
   basis: MergeBasis = { by: 'owner' },
 ): Promise<MergeCheck | 'waiting'> {
   const { run, pr } = m;
+  // Plan item 11: the approving person, by the opaque ID made when their review was received. One
+  // that cannot be made merges nothing (the row must name them).
+  let named: { actor: Actor; fields: BasisFields } | undefined;
+  if (basis.by === 'approval') {
+    named = await approvalNamed(ctx, basis.approver);
+    if (named === undefined) return 'waiting';
+  }
   const log = async (check: MergeCheck, mergeSha: string | null = null) => {
     // Decision 68: an auto attempt's refusals are its `merge.auto` rows (the caller's), not these.
     if (check !== 'merged' && (basis.by === 'auto' || !logOnce(check))) return;
     await ctx.store.appendLog({
       ...runRow(run),
       event: 'merge.decision',
-      data: { tier: run.tier ?? 'full-review', merged: check === 'merged', check, mergeSha },
+      data: { tier: run.tier ?? 'full-review', merged: check === 'merged', check, mergeSha, ...named?.fields },
       decision: check === 'merged' ? 'ok' : 'refused',
     });
   };
   // The approval stands and the next polls merge once the checks end: nothing is refused yet.
-  if (basis.by === 'owner' && ciState(m.checks).kind === 'pending') return 'waiting';
+  if (basis.by !== 'auto' && ciState(m.checks).kind === 'pending') return 'waiting';
   if (!checksAllowMerge(m.checks)) {
     await log('checks-not-green');
     return 'checks-not-green';
@@ -135,7 +150,7 @@ export async function tryMerge(
   // v0.8 (3.4, inv-75): on the owner basis the service merges on the configured owner's approval of
   // the head, so the merge row is that person's act (by the opaque ID made at start), which the
   // no-owner rule counts. Decision 68: an auto merge is nobody's act (actor `service`).
-  const approver = basis.by === 'owner' ? await ownerPersonActor(ctx) : undefined;
+  const approver = basis.by === 'owner' ? await ownerPersonActor(ctx) : named?.actor;
   type Outcome = { kind: 'merged'; sha: string } | { kind: 'ended' | 'killed' | 'head-mismatch' | 'not-mergeable' };
   const outcome = await ctx.store.tx(async (q): Promise<Outcome> => {
     // m1: a kill or expiry that landed while the facts were read is seen here; one that lands
@@ -154,7 +169,7 @@ export async function tryMerge(
       throw err;
     }
     // A run with a merge hook is recorded after the hook, outside this lock (below).
-    if (!hooked) await recordMerged(q, run, m.item, sha, approver);
+    if (!hooked) await recordMerged(q, run, m.item, sha, approver, named?.fields);
     if (basis.by === 'auto') {
       await q.appendLog({
         ...runRow(run),
@@ -182,7 +197,7 @@ export async function tryMerge(
     return outcome.kind;
   }
   // A hooked run whose hook failed is finished (and reported) by a later tick.
-  if (hooked && !(await finishMerged(ctx, run, m.item, outcome.sha))) return 'waiting';
+  if (hooked && !(await finishMerged(ctx, run, m.item, outcome.sha, named))) return 'waiting';
   await reportAtMerge(ctx, m);
   // v0.8 (3.2): the tracker item reads "Merged", never completed (inv-73).
   await markMerged(ctx, m.item, m.repo, pr.number);
@@ -390,12 +405,14 @@ export async function recordMerged(
   mergeSha: string | null,
   /** v0.8: the person whose approval the service merged on; absent (a merge seen afterwards): `service`. */
   approver?: Actor,
+  /** Plan item 11: the `approval` basis and its person (absent: the row as before item 10). */
+  basis?: BasisFields,
 ): Promise<void> {
   await q.appendLog({
     ...runRow(run),
     ...(approver ? { actor: approver } : {}),
     event: 'merge.decision',
-    data: { tier: run.tier ?? 'full-review', merged: true, check: 'merged', mergeSha },
+    data: { tier: run.tier ?? 'full-review', merged: true, check: 'merged', mergeSha, ...basis },
     decision: 'ok',
   });
   // A PR merged by hand while the run still waited on CI: the item passes through review.
@@ -406,6 +423,23 @@ export async function recordMerged(
     actor: SERVICE,
     item: { from: 'in_review', to: 'merged' },
   });
+}
+
+/** Plan item 11: the approving person's actor and the row's basis fields; undefined when no opaque ID can be made. */
+async function approvalNamed(
+  ctx: ServiceContext,
+  a: Approver,
+): Promise<{ actor: Actor; fields: BasisFields } | undefined> {
+  try {
+    const { id } = await ctx.store.personId(a.forgeId);
+    return {
+      actor: personActor(id),
+      fields: { basis: 'approval', approverId: id, reviewId: a.reviewId, approverRole: a.role },
+    };
+  } catch (err) {
+    ctx.log.warn('merge.approver_unreadable', { error: errorName(err) });
+    return undefined;
+  }
 }
 
 /** The configured owner's stored actor (`person:<uuid>`); `service` when no link can be read. */
@@ -427,10 +461,12 @@ export async function finishMerged(
   run: Run,
   item: WorkItem,
   mergeSha: string | null,
+  /** Plan item 11: a hooked run the service merged on the `approval` basis (absent: as before). */
+  named?: { actor: Actor; fields: BasisFields },
 ): Promise<boolean> {
   if (!(await runMergeHook(ctx, run, item, mergeSha))) return false;
   try {
-    await ctx.store.tx((q) => recordMerged(q, run, item, mergeSha));
+    await ctx.store.tx((q) => recordMerged(q, run, item, mergeSha, named?.actor, named?.fields));
   } catch (err) {
     if (!(err instanceof StoreConflictError)) throw err;
     // The run ended (a kill) before the forge's merge was recorded: say so, never silently.
