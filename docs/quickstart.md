@@ -31,12 +31,14 @@ flowchart TD
 | A GitHub account, admin on your repos | | The factory works only on repos in your own account |
 | GitHub Pro | if your repos are private | Rulesets on private personal repos need it |
 
+On macOS: `brew install lima postgresql@16 gh node@24`. Homebrew keeps `node@24` off your `PATH`: add `$(brew --prefix node@24)/bin`. Setup finds PostgreSQL 16 in Homebrew's folder, or set `PG_BIN`.
+
 > [!WARNING]
 > **Local mode is for your own repos only.** It runs with three protections off: no microVM per run (every run shares one VM), open internet egress (no run proxy), and your `claude` login in the same VM as the agent's commands. A prompt-injected agent could read that login. The service refuses to start local mode for client work or for repos outside your account. Read the [security model](security-model.md) before you point it at anything you care about.
 
 ## 1. Build
 
-Fork the repository on GitHub, then clone your fork. The service reads the core pack (the agents' instructions and stages) from your fork, through the factory App you create in step 2.
+Fork the repository on GitHub, then clone your fork's default branch. The service reads the core pack (the agents' instructions and stages) from your fork, through the factory App you create in step 2. Setup pins the core pack to the commit you run, so that commit must be on your fork.
 
 ```sh
 git clone https://github.com/<you>/agentic-software-factory.git
@@ -53,7 +55,7 @@ pnpm run validate:examples       # ends with: validate-examples: startup: valid,
 node packages/cli/dist/bin.js --help   # Usage: factory [options] [command]
 ```
 
-The `multi-app` example prints refusals on purpose; the script still exits 0.
+The `multi-app` example prints refusals on purpose; the script still exits 0. `pnpm install` warns `Failed to create bin ... factory` until the first build. That is expected.
 
 ## 2. Setup
 
@@ -68,7 +70,7 @@ Run setup **in your own terminal, not through an agent**. It asks for secrets an
 | 1 Tools | Nothing. It links `factory` into `~/.local/bin`; add that folder to your `PATH` if it asks |
 | 2 VM | Wait. It creates the VM `asf` and pins Claude Code |
 | 3 Postgres | Nothing. Unix socket only, no TCP port |
-| 4 GitHub Apps | Create two Apps in your browser. Install the factory App on your fork and on the repos the factory works on |
+| 4 GitHub Apps | Create two Apps in your browser. Install the factory App on your fork and on your app repo (step 3). You can add repos to the installation later |
 | 5 MCP door sign-in | Nothing, if the identity App kept its callback URLs. A door is one way in to the factory; this one is its MCP server |
 | 6 `claude` login | Sign in inside the VM with your own account |
 | 7 Extra usage | Check claude.ai settings, type `off` |
@@ -81,20 +83,20 @@ A finished step prints `ok` and is skipped on the next run. The [install guide](
 
 ## 3. Control repo
 
-Pick a small repo of your own with CI, and clone it to `~/src/my-app`. It becomes the control repo, which holds the factory's configuration. It is also your first app: a repo the factory works on.
+Pick a small repo of your own with CI (the service merges only on green CI), and clone it to `~/src/my-app`. It becomes the control repo, which holds the factory's configuration. It is also your first app: a repo the factory works on.
 
 ```sh
 ./scripts/poc-setup.sh --init-repo ~/src/my-app --push     # from core/
 ```
 
-It asks for a session lane number, a model ID and whether to turn on autopilot (press Enter for the defaults), then asks before it applies three rulesets and before it pushes. It pushes a branch `asf-init` with `.factory/`, `CODEOWNERS` and an `AGENTS.md` stub. Your working tree is not touched. **Do not merge it yet.**
+It asks for a session lane number, a model ID and whether to turn on autopilot (press Enter for the defaults), then asks before it applies three rulesets and before it pushes. It pushes a branch `asf-init` with `.factory/`, `CODEOWNERS`, an `AGENTS.md` stub and a read-only `permissions` block in each workflow that lacks one. It then checks the CI credentials. Your working tree is not touched. **Do not merge it yet.**
 
 ## 4. The deploy block
 
 Setup does not write this. Without it, the service refuses to start.
 
 1. Create the tracker repo: `gh repo create <you>/factory-tracker --private`.
-2. In GitHub, add **Issues: Read and write** to the factory App's permissions. Install the App on `factory-tracker` and accept the new permission.
+2. In GitHub, add **Issues: Read and write** to the factory App's permissions. Setup's App page leaves it out. Install the App on `factory-tracker` and accept the new permission.
 3. Add this to the end of `~/.config/asf/service.yaml`:
 
    ```yaml
@@ -167,10 +169,13 @@ factory request --wait "Fix a typo in the README"
 1. The service creates an item (one unit of work) such as `GH-1`, and an issue in the tracker. Triage drafts a plan.
 2. `--wait` prints the whole plan and signs you in to GitHub with a device code. You type the key to accept. An agent cannot accept for you.
 3. One agent step builds the change in the VM. The service, not the agent, pushes a `factory/` branch and opens the pull request.
-4. CI runs. A read-only verify step posts a review comment. Without CI, verify starts after 10 minutes.
+4. CI runs. A read-only verify step posts a review comment.
 5. You approve the pull request on GitHub. The service merges it.
 
 Follow it with `factory status GH-1 --watch` until it says `merged`.
+
+> [!NOTE]
+> **The service merges only on green CI.** In a repo without CI, verify starts after 10 minutes and always fails, and the service never merges. You review and merge by hand.
 
 ## If it fails
 
@@ -180,9 +185,9 @@ Follow it with `factory status GH-1 --watch` until it says `merged`.
 | Service log: `start refused (deploy)`, naming `deploy.sandbox` | No `deploy` block | Step 4 |
 | `no API token at …: run scripts/poc-setup.sh first` | Setup has not finished | Rerun setup |
 
-Everything else: [troubleshooting](getting-started/troubleshooting.md).
+`factory doctor` checks the sign-in App's files on this host, read-only. Everything else: [troubleshooting](getting-started/troubleshooting.md).
 
-**A second trial install.** `./scripts/poc-setup.sh --instance trial` gives a separate VM, folders, services and ports. It needs its own control repo and tracker repo. Use `factory --instance trial` with it.
+**A second trial install.** `./scripts/poc-setup.sh --instance trial` gives a separate VM, folders, services and ports. It needs its own control repo and tracker repo. Then use `factory --instance trial ...` and `./scripts/poc.sh --instance trial restart`. Its host file is `~/.config/asf/instances/trial/service.yaml`, its log `~/.local/share/asf/instances/trial/logs/service.log`.
 
 ## Read next
 

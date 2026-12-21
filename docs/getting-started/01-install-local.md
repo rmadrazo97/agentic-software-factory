@@ -109,9 +109,10 @@ Setup opens GitHub's "new App" page with the permissions filled in. Check them:
 | Commit statuses | Read and write |
 | Checks | Read |
 | Metadata | Read |
-| Issues | Read and write (the tracker repo only: install the App there too, step 6) |
 | Administration, Workflows, Secrets, Actions | **No access** |
 | Webhook | Inactive |
+
+The page leaves out **Issues: Read and write**. Local mode needs it for the tracker repo: you add it in [step 6](#6-turn-on-local-mode).
 
 On the page:
 1. Type a name (App names are global, for example `asf-<your login>`).
@@ -280,7 +281,7 @@ factory status
 ```
 mode LOCAL MODE (seat route; owner's own repos only; off: …)
 ok · no open items
-runs today 0/10 · no live step
+runs today 0/1000 · no live step
 more: factory status --detail
 ```
 
