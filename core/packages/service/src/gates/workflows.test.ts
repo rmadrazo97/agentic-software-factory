@@ -332,15 +332,24 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
     const { jobs, defaults, env } = parse(text);
     const steps: { id?: string; if?: string; run?: string }[] = jobs.checks.steps;
     const lines = (id: string) => (steps.find((s) => s.id === id)?.run ?? '').split('\n');
+    const dbEnv = { DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/postgres' };
+    // The executor tests on a corePack from packFromVendored (plan-ofs WP4), one half of them.
+    const ofsPacks = (half: 1 | 2) =>
+      `pnpm run test:ofs-packs --shard=${half}/2 packages/service/src/run packages/service/src/skills packages/service/src/budget ` +
+      'packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes ' +
+      'packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals ' +
+      'packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts';
 
-    it('is one of two jobs and runs every step: lint as the normal user, then Envoy, then sshd', () => {
+    it('is one of two jobs and runs every step: lint and half the tests as the normal user, then Envoy, then sshd', () => {
       expect(Object.keys(jobs)).toEqual(['checks', 'test']);
       expect(text).not.toMatch(/^\s*(- )?continue-on-error:/m);
       // `bash` is `bash -eo pipefail`: a failed line fails its step.
       expect(defaults).toEqual({ run: { shell: 'bash', 'working-directory': 'core' } });
       expect(Object.keys(env)).toEqual(['NODE_VERSION']);
-      // No `if` or `env` on the job, nor on its checkout, pnpm and Node steps.
-      expect(Object.keys(jobs.checks)).toEqual(['name', 'runs-on', 'timeout-minutes', 'steps']);
+      // No `if` or `env` on the job, nor on its checkout, pnpm and Node steps. Its Postgres is the
+      // `test` job's, for its half of the tests.
+      expect(Object.keys(jobs.checks)).toEqual(['name', 'runs-on', 'timeout-minutes', 'services', 'steps']);
+      expect(jobs.checks.services).toEqual(jobs.test.services);
       expect(steps.filter((s) => !s.run).map((s) => Object.keys(s))).toEqual(Array(3).fill(['uses', 'with']));
 
       // A root group's first step needs Build only, so it also runs after an earlier group failed.
@@ -348,7 +357,13 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
         `\${{ !cancelled() && steps.${id}.outcome == 'success'${file ? ` && hashFiles('core/${file}') != ''` : ''} }}`;
       const asRoot = 'sudo -E env "PATH=$PATH"';
       const setup = `${asRoot} bash scripts/poc-setup.sh --no-github --no-slack\n`;
-      // Everything but the name, so also no `env` or `shell` on a step.
+      // Everything but the name, so also no `shell` on a step, and `env` on the two test steps only.
+      const tools = jobs.test.steps.find(
+        (s: { name?: string }) => s.name === 'actionlint and diff-cover for the pack templates',
+      );
+      const userns = jobs.test.steps.find(
+        (s: { name?: string }) => s.name === 'Unprivileged user namespaces for the fake E2B server',
+      );
       expect(steps.filter((s) => s.run).map((s) => ({ ...s, name: undefined }))).toEqual([
         { run: 'pnpm install --frozen-lockfile' },
         { id: 'build', run: 'pnpm run build' },
@@ -360,6 +375,11 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
         { run: 'pnpm run licence-gate' },
         { run: 'pnpm run validate:examples' },
         { if: "hashFiles('packs/core/src/lint.ts') != ''", run: 'pnpm --filter @asf/pack-core run lint:pack' },
+
+        { id: 'tools', if: after('build'), run: tools.run },
+        { if: after('tools'), run: userns.run },
+        { if: after('tools'), env: dbEnv, run: 'pnpm test --shard=1/2' },
+        { if: after('tools'), env: dbEnv, run: ofsPacks(1) },
 
         {
           id: 'envoy',
@@ -437,6 +457,16 @@ echo "ASF_ROOT_TESTS=1" >> "$GITHUB_ENV"
         },
         { if: after('sshd', 'scripts/poc-setup.sh'), run: setup + setup },
       ]);
+    });
+
+    it('splits the tests with the `test` job: half 1 here, half 2 there, the same paths', () => {
+      const runs = jobs.test.steps.map((s: { run?: string }) => s.run);
+      expect(runs).toContain('pnpm test --shard=2/2');
+      expect(runs).toContain(ofsPacks(2));
+      expect(runs).not.toContain('pnpm test');
+      // The kit's node:test files are not vitest's and run once, in the `test` job.
+      expect(runs).toContain("node --test '../packs/kit/test/*.test.mjs'");
+      expect(jobs.test.env).toEqual(dbEnv);
     });
 
     it('checks the Envoy download before it installs it, with what the proxy root cases need', () => {

@@ -31,15 +31,34 @@ env:
 # factory's CI credential check accepts it; a literal label, never an expression, which that check
 # refuses. To go back to GitHub's runners, set every job's runs-on to ubuntu-24.04.
 jobs:
-  # One install, then three groups that each ran on a clean machine of their own before: lint and
-  # licences as the normal user, Envoy, then sshd and setup. The root groups come last because they
-  # change the machine and leave root-owned files. A group runs when Build passed, also after an
-  # earlier group failed; a failed step still fails the job (never `continue-on-error`). The other
-  # steps of a root group need only that group's first step, by its `id`.
+  # One install, then four groups that each ran on a clean machine of their own before: lint and
+  # licences as the normal user, half of the tests as the normal user, Envoy, then sshd and setup.
+  # The root groups come last because they change the machine and leave root-owned files. A group
+  # runs when Build passed, also after an earlier group failed; a failed step still fails the job
+  # (never `continue-on-error`). The other steps of a group need only that group's first step, by
+  # its `id`.
+  #
+  # The tests are split in two halves by vitest's --shard (by file): this job runs half 1, the
+  # `test` job half 2. Only two runner slots exist (core/scripts/ci-local/runners.yaml), so a third
+  # job would wait for a slot and add a VM and a build; both jobs stay required checks, so every
+  # test still gates a merge. Both jobs have the throwaway Postgres; here DATABASE_URL is set on the
+  # two test steps only, so the root groups below see the same environment as before.
   checks:
     name: Lint, licences, Envoy and sshd (root)
     runs-on: asf-ci
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,6 +90,46 @@ jobs:
       - name: Pack lint
         if: hashFiles('packs/core/src/lint.ts') != ''
         run: pnpm --filter @asf/pack-core run lint:pack
+      # v0.5 (request V5-10): the pack's CI-template tests run these when set, and skip otherwise.
+      # actionlint (MIT) from its release, by checksum; diff-cover (Apache-2.0) and its
+      # dependencies (0BSD, BSD, MIT) from the template's own hash-pinned requirements.
+      - name: actionlint and diff-cover for the pack templates
+        id: tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          # Pinned per architecture: GitHub-hosted runners are x86_64; the owner's Mac runner (asf-ci) is arm64.
+          case "$(uname -m)" in
+            x86_64) al_arch=amd64; al_sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 ;;
+            aarch64) al_arch=arm64; al_sha=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 ;;
+            *) echo "no pinned actionlint for $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL -o "$RUNNER_TEMP/al.tgz" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_${al_arch}.tar.gz"
+          echo "$al_sha  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          echo "ACTIONLINT=$RUNNER_TEMP/actionlint" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/dc"
+          "$RUNNER_TEMP/dc/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r ../packs/core/templates/ci/diff-coverage/requirements.txt
+          echo "ASF_DIFF_COVER=$RUNNER_TEMP/dc/bin/diff-cover" >> "$GITHUB_ENV"
+      # v0.6 (notes/ahead-v06-e2b): the fake E2B server's VMs are unprivileged user namespaces, which
+      # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
+      - name: Unprivileged user namespaces for the fake E2B server
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Tests, half 1 of 2 (the test job runs half 2)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: pnpm test --shard=1/2
+      - name: Executor tests on a corePack from packFromVendored, half 1 of 2
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: >-
+          pnpm run test:ofs-packs --shard=1/2 packages/service/src/run packages/service/src/skills packages/service/src/budget
+          packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes
+          packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals
+          packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts
       # v0.6 (plan-v0.6 §3.3 "Validation", V6-5; request V6-5 3): the pinned Envoy, by checksum. As root
       # with nftables and util-linux, `@asf/proxy`'s tests run `envoy --mode validate` on the rendered
       # configs and `proxyContract` on EnvoyRunner with the real binary (Envoy as uid 65534 under the
@@ -156,6 +215,8 @@ jobs:
           sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
           sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
 
+  # Half 2 of the tests (half 1 runs in `checks`, above), and the kit's node:test files. Keep the two
+  # halves' steps in step: same setup, same paths, the same --shard count.
   test:
     name: Unit, contract, store and e2e
     runs-on: asf-ci
@@ -214,16 +275,14 @@ jobs:
       # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
       - name: Unprivileged user namespaces for the fake E2B server
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: CPU sampling (experiment)
-        run: nproc; cat /proc/loadavg; nohup vmstat -t 15 > "$RUNNER_TEMP/vmstat.txt" 2>&1 &
-      - name: Tests
-        run: pnpm test --maxWorkers=4
+      - name: Tests, half 2 of 2 (the checks job runs half 1)
+        run: pnpm test --shard=2/2
       # plan-ofs WP4 (§6.5, §8.6): the tests that take `@asf/pack-core`'s corePack (the executor
       # harness `run/testing/env.ts`, the replay world and the direct importers) again, unchanged, with
       # a corePack built by packFromVendored from the packs' committed OFS output.
-      - name: Executor tests on a corePack from packFromVendored
+      - name: Executor tests on a corePack from packFromVendored, half 2 of 2
         run: >-
-          pnpm run test:ofs-packs --maxWorkers=4 packages/service/src/run packages/service/src/skills packages/service/src/budget
+          pnpm run test:ofs-packs --shard=2/2 packages/service/src/run packages/service/src/skills packages/service/src/budget
           packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes
           packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals
           packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts
@@ -231,6 +290,3 @@ jobs:
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included
         run: node --test '../packs/kit/test/*.test.mjs'
-      - name: CPU samples (experiment)
-        if: always()
-        run: cat "$RUNNER_TEMP/vmstat.txt"

@@ -6,7 +6,8 @@
 # (workflow-trigger); this one runs only on schedule and workflow_dispatch, outside the check's scope.
 # Only the `test` job runs weekly, on purpose: the week-boundary tests are the point (#54); the
 # other core.yml jobs gain nothing from the date. Keep this job in step with core.yml's `test` job
-# by hand (steps, pins, services, env).
+# by hand (steps, pins, services, env). One difference on purpose: core.yml splits the tests in two
+# halves (vitest --shard) across its `checks` and `test` jobs; this job runs them all, unsplit.
 name: core-weekly
 
 on:
