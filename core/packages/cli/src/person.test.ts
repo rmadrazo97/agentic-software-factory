@@ -8,9 +8,9 @@ import { ApiError } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SecretStore } from './deps.js';
 import { GITHUB_AUTHORIZATIONS_URL, readAccessSwitch } from './person.js';
+import { main } from './program.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
 import { briefView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
-import { main } from './program.js';
 import { readCachedUserToken } from './user-token.js';
 
 const HOUR = 3600_000;
