@@ -250,12 +250,25 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
 /** A console `accept`: the CLI's input plus the decision nonce and the GitHub sign-in time, both required. */
 export type ConsoleAcceptInput = ActionInput<'accept'> & {
   nonce: NonNullable<ActionInput<'accept'>['nonce']>;
+  /**
+   * @deprecated GitHub sign-in plan item 14: the sign-in age is retiring. Still required here because
+   * the service refuses a console decision without it (`stale-proof`) until plan item 15, which drops
+   * the check and this requirement together.
+   */
   signedInAt: NonNullable<ActionInput<'accept'>['signedInAt']>;
 };
 
 /** The actions the console door holds (`CONSOLE_ACTIONS`), on the same catalogue as every door. */
 export interface ConsoleApiClient {
-  status(input: ActionInput<'status'>): Promise<ActionOutput<'status'>>;
+  /**
+   * `userToken`: the GitHub token of the person the console shows the item to (GitHub sign-in plan
+   * item 14). From plan item 15 the decision nonce in the answer (`decisionNonce`) is bound to that
+   * person, and only their decision may present it. Without one the call is the console's token
+   * alone, as before. With one, the service verifies the token with GitHub (`GET /user`) on this
+   * read, whatever `access.fromGitHub` says: GitHub being down refuses it `unavailable`, and an
+   * expired token `unauthorized`. So a console sends it only from plan item 15, and handles both.
+   */
+  status(input: ActionInput<'status'>, userToken?: string): Promise<ActionOutput<'status'>>;
   needsYou(input: ActionInput<'needsYou'>): Promise<ActionOutput<'needsYou'>>;
   accept(input: ConsoleAcceptInput): Promise<ActionOutput<'accept'>>;
   /** GH-115 part 3: the owner's other decisions, each with the nonce and the GitHub proof. */
@@ -311,8 +324,8 @@ export interface ConsoleApiClient {
   agents(input: OptionalActionInput<'agents'>, userToken?: string): Promise<OptionalActionOutput<'agents'>>;
   /**
    * Inbox reads. `whoami`: who the console's caller is and what would pass now; with `signedInAt`
-   * (when the GitHub sign-in finished) it also says when the 8-hour proof ends. `history`: finished
-   * requests, a page at a time.
+   * (when the GitHub sign-in finished) it also says when the 8-hour proof ends (both retiring, plan
+   * item 14). `history`: finished requests, a page at a time.
    */
   whoami(input: ConsoleWhoamiInput, userToken?: string): Promise<ActionOutput<'whoami'>>;
   history(input: ActionInput<'history'>, userToken?: string): Promise<ActionOutput<'history'>>;
@@ -336,6 +349,10 @@ export type ConsoleWhoamiInput = z.infer<(typeof ACTIONS)['whoami']['consoleInpu
 export type ConsoleProofed<I extends { nonce?: unknown; userToken?: unknown; signedInAt?: unknown }> = I & {
   nonce: NonNullable<I['nonce']>;
   userToken: NonNullable<I['userToken']>;
+  /**
+   * @deprecated GitHub sign-in plan item 14: the sign-in age is retiring. Still required until plan
+   * item 15 drops the service's `stale-proof` check, and this requirement with it.
+   */
   signedInAt: NonNullable<I['signedInAt']>;
 };
 /** GH-115 part 3: a console `adjust`, in either mode, with its proof. */
@@ -364,7 +381,7 @@ export function createConsoleApiClient(
     return f;
   };
   return {
-    status: (input) => c.status(input),
+    status: (input, userToken) => as(userToken).status(input),
     needsYou: (input) => c.needsYou(input),
     accept: (input) => c.accept(input),
     adjust: (input) => c.adjust(input),
