@@ -174,6 +174,8 @@ export function realDeps(): CliDeps {
     openFile: (path) => openInBrowser(path), // AU-20
     // Sign-in [12]: the device flow with refresh, the OS keychain, the clipboard and the browser.
     deviceSignIn: githubDeviceSignIn,
+    // No `instance` here: the entry's key already names the instance (`local.<name>`), so a named
+    // instance's fallback file is `signin-local.<name>.json` in the default folder, one per instance.
     secretStore: osSecretStore({ platform: process.platform, env, homeDir: homedir(), run: tools }),
     copyText: osCopyText(process.platform, env, tools),
     openUrl: (url) => openInBrowser(url),

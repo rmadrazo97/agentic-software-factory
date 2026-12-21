@@ -191,6 +191,9 @@ export function osSecretStore(o: {
           return;
         } catch {
           useFile = true;
+          // An older keychain copy would be read first by the next process and shadow the file's
+          // newer one (a refreshed pair): remove it, best effort.
+          await os.delete(key).catch(() => false);
         }
       }
       await file.set(key, value);

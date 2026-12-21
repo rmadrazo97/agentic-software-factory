@@ -7,9 +7,12 @@
 //
 // Nothing here is wired into a command yet: today's `factory login` and `accept` keep the 8-hour
 // file of `user-token.ts` unchanged. Item 13 calls this behind `access.fromGitHub`.
+import { mkdir, open, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { z } from 'zod';
 import type { CliDeps, DeviceVerification, SecretStore } from './deps.js';
 import { CliError } from './errors.js';
+import { localPath } from './local-files.js';
 import { identityClient } from './service-config.js';
 
 /** An access token this close to its expiry is refreshed first: a call must not fail half-way. */
@@ -53,12 +56,18 @@ async function readRecord(store: SecretStore, key: string): Promise<SignInRecord
     throw new CliError(`could not read the GitHub sign-in (${store.kind}): ${(e as Error).message}`);
   }
   if (text === null) return null;
+  let parsed: unknown;
   try {
-    const r = RecordSchema.safeParse(JSON.parse(text));
-    if (r.success) return r.data;
+    parsed = JSON.parse(text);
   } catch {
-    // not JSON
+    parsed = undefined;
   }
+  const r = RecordSchema.safeParse(parsed);
+  if (r.success) return r.data;
+  // A record of a later CLI (another `v`) is left alone: that CLI may still use it. Only a broken
+  // record of this version is removed; a new sign-in overwrites the rest.
+  const v = (parsed as { v?: unknown } | null | undefined)?.v;
+  if (typeof v === 'number' && v !== 1) return null;
   await store.delete(key).catch(() => false);
   return null;
 }
@@ -231,11 +240,29 @@ export async function signedInToken(deps: CliDeps): Promise<string | null> {
   const rec = await readRecord(store, key);
   if (!rec) return null;
   const client = await identityClient(deps.homeDir, deps.env, deps.instance);
-  if (rec.clientId !== client.clientId) {
-    // Made for another sign-in client (the factory's was replaced): it proves nothing here.
-    await store.delete(key).catch(() => false);
-    return null;
+  // Made for another sign-in client: it proves nothing here. Left in place (the client may be set
+  // for one run only); a new sign-in overwrites it.
+  if (rec.clientId !== client.clientId) return null;
+  if (goodAt(rec.expiresAt, deps.now())) return rec.token;
+  // Several factory commands may run at once: one refreshes at a time, and the others then use
+  // the pair it kept. Without this, a loser could delete the winner's freshly rotated pair.
+  const release = await refreshLock(deps);
+  try {
+    return await refreshUnderLock(deps, store, key, client.clientId);
+  } finally {
+    await release();
   }
+}
+
+/** Read again under the lock: another process may have refreshed while this one waited. */
+async function refreshUnderLock(
+  deps: CliDeps,
+  store: SecretStore,
+  key: string,
+  clientId: string,
+): Promise<string | null> {
+  const rec = await readRecord(store, key);
+  if (!rec || rec.clientId !== clientId) return null;
   const now = deps.now();
   if (goodAt(rec.expiresAt, now)) return rec.token;
   if (!rec.refreshToken || !goodAt(rec.refreshExpiresAt, now)) {
@@ -248,12 +275,52 @@ export async function signedInToken(deps: CliDeps): Promise<string | null> {
     await writeRecord(store, key, r.rec);
     return r.rec.token;
   }
-  // Another CLI process on this computer may have rotated it first: read once more.
+  // A process that did not take the lock (an older CLI) may have rotated it: read once more, and
+  // delete only the record that was refused, never a newer one.
   const again = await readRecord(store, key);
-  if (again && again.refreshToken !== rec.refreshToken && goodAt(again.expiresAt, deps.now())) return again.token;
-  await store.delete(key).catch(() => false);
+  if (again && again.refreshToken !== rec.refreshToken) {
+    return goodAt(again.expiresAt, deps.now()) ? again.token : null;
+  }
+  if (again) await store.delete(key).catch(() => false);
   deps.io.err(`The GitHub sign-in ended${r.code ? ` (${r.code})` : ''}: sign in again.`);
   return null;
+}
+
+/** How long a refresh may hold the lock: GitHub's 15 s timeout plus the keychain's write. */
+export const REFRESH_LOCK_STALE_MS = 60_000;
+const LOCK_WAIT_MS = 30_000;
+const LOCK_POLL_MS = 100;
+
+/**
+ * An exclusive lock file next to the CLI's other local files (`open` with `wx`). A lock older than
+ * REFRESH_LOCK_STALE_MS was left by a process that died and is taken over.
+ */
+async function refreshLock(deps: CliDeps): Promise<() => Promise<void>> {
+  const dir = localPath(deps.homeDir, 'dir', deps.instance);
+  const path = join(dir, `signin-${signInKey(deps.instance)}.lock`);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const start = Date.now();
+  for (;;) {
+    try {
+      const fh = await open(path, 'wx', 0o600);
+      await fh.close();
+      return () => rm(path, { force: true }).catch(() => undefined);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+    const age = await stat(path).then(
+      (s) => Date.now() - s.mtimeMs,
+      () => 0,
+    );
+    if (age > REFRESH_LOCK_STALE_MS) {
+      await rm(path, { force: true }).catch(() => undefined);
+      continue;
+    }
+    if (Date.now() - start > LOCK_WAIT_MS) {
+      throw new CliError('another factory command is refreshing the GitHub sign-in; try again');
+    }
+    await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
+  }
 }
 
 /** Forgets this computer's sign-in. True when there was one. */

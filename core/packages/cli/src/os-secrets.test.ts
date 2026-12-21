@@ -140,6 +140,17 @@ describe('choosing the store', () => {
     expect(await s.get('local.default')).toBeNull();
   });
 
+  it('a failed keychain store removes the older keychain copy, so the next process reads the file', async () => {
+    const f = fakeTools({ failStore: true });
+    f.m.set('asf-factory-signin/local.default', Buffer.from('old', 'utf8').toString('base64'));
+    const s = osSecretStore({ platform: 'darwin', env: {}, homeDir: home, run: f.run });
+    await s.set('local.default', SECRET);
+    expect(s.kind).toBe('file');
+    expect(f.m.size).toBe(0);
+    const next = osSecretStore({ platform: 'darwin', env: {}, homeDir: home, run: f.run });
+    expect(await next.get('local.default')).toBe(SECRET);
+  });
+
   it('a keychain store removes an older file copy', async () => {
     await fileStore(home).set('local.default', 'old');
     const s = osSecretStore({ platform: 'darwin', env: {}, homeDir: home, run: fakeTools().run });

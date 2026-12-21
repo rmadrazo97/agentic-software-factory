@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DeviceSignIn, SecretStore } from './deps.js';
 import { canOpenBrowser, deviceSignIn, forgetSignIn, GITHUB_TOKEN_URL, isGitHubPage, signedInToken } from './signin.js';
 import { CLIENT_ID, makeTestEnv, type TestEnv } from './testing/env.js';
+import { briefView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
 
 const HOUR = 3600_000;
 
@@ -37,6 +38,7 @@ let opened: string[];
 let flows: { clientId: string; kind: string }[];
 let fetches: { url: string; body: string }[];
 let answers: { status: number; body: unknown }[];
+let serviceFetch: TestEnv['deps']['fetch'];
 
 function signInFlow(o: { refresh?: boolean; uri?: string } = {}): DeviceSignIn {
   return async ({ clientId, kind, onVerification }) => {
@@ -64,6 +66,7 @@ async function setUp(o: { interactive?: boolean; env?: Record<string, string>; r
   flows = [];
   fetches = [];
   answers = [];
+  serviceFetch = t.deps.fetch;
   t.deps.secretStore = mem.store;
   t.deps.deviceSignIn = signInFlow(o);
   t.deps.copyText = async (s) => {
@@ -243,10 +246,34 @@ describe('silent refresh', () => {
     expect(mem.m.size).toBe(0);
   });
 
-  it('drops a sign-in made for another identity client', async () => {
+  it('ignores, without deleting, a sign-in made for another identity client', async () => {
     t.deps.env = { ...t.deps.env, ASF_IDENTITY_CLIENT_ID: 'Iv1.anotherclient0000' };
     expect(await signedInToken(t.deps)).toBeNull();
-    expect(mem.m.size).toBe(0);
+    expect(record().token).toBe('ghu_first');
+  });
+
+  it('leaves a record of a later CLI version alone', async () => {
+    mem.m.set('local.default', JSON.stringify({ ...record(), v: 2, extra: true }));
+    expect(await signedInToken(t.deps)).toBeNull();
+    expect(record().v).toBe(2);
+  });
+
+  it('two commands refreshing at once: one refresh at GitHub, both get the new token, nothing deleted', async () => {
+    t.clock.advance(8 * HOUR);
+    let calls = 0;
+    t.deps.fetch = (async () => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 50));
+      if (calls > 1) return new Response(JSON.stringify({ error: 'bad_refresh_token' }), { status: 200 });
+      return new Response(
+        JSON.stringify({ access_token: 'ghu_second', expires_in: 28800, refresh_token: 'ghr_second' }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const [a, b] = await Promise.all([signedInToken(t.deps), signedInToken(t.deps)]);
+    expect([a, b]).toEqual(['ghu_second', 'ghu_second']);
+    expect(calls).toBe(1);
+    expect(record().refreshToken).toBe('ghr_second');
   });
 
   it('forgets the sign-in', async () => {
@@ -268,7 +295,7 @@ describe('an access token with no refresh (OAuth App or expiry off)', () => {
 });
 
 describe('with the switch off, today is unchanged', () => {
-  it('`factory login` and `accept` use the 8-hour file and never the keychain, clipboard or browser', async () => {
+  it('`factory login` and `logout` use the 8-hour file and never the keychain, clipboard or browser', async () => {
     await setUp();
     expect(await t.run('login')).toBe(0);
     expect(mem.calls).toEqual([]);
@@ -284,5 +311,22 @@ describe('with the switch off, today is unchanged', () => {
     expect(JSON.stringify(cached)).not.toContain('ghr_');
     expect(await t.run('logout')).toBe(0);
     expect(mem.calls).toEqual([]);
+  });
+
+  it('`factory accept` and `adjust` never touch the keychain, clipboard or browser', async () => {
+    await setUp();
+    t.deps.fetch = serviceFetch; // the test service, not the fake GitHub
+    t.server.on('status', () => itemStatus({ state: 'triaged', brief: briefView({}, DRAFT) }));
+    t.server.on('accept', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.server.on('adjust', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1', 'ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    expect(await t.run('adjust', 'ASF-1', '--note', 'keep the header')).toBe(0);
+    expect(t.server.callsOf('accept')).toHaveLength(1);
+    expect(t.server.callsOf('adjust')).toHaveLength(1);
+    expect(mem.calls).toEqual([]);
+    expect(copied).toEqual([]);
+    expect(opened).toEqual([]);
+    expect(flows).toEqual([]);
   });
 });
