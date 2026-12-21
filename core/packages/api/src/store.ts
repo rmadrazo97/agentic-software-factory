@@ -682,7 +682,10 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       via?: 'page' | 'rule' | 'tracker';
       /** AU-1: the standing rule that accepted (`via: 'rule'` only): its index and the control commit. */
       rule?: { index: number; commit: string };
-      /** GH-115 part 2: a console accept's GitHub sign-in time (`brief.accepted.signedInAt`). */
+      /**
+       * GH-115 part 2: a console accept's GitHub sign-in time (`brief.accepted.signedInAt`). Retiring
+       * (GitHub sign-in plan item 14).
+       */
       signedInAt?: Date;
       /**
        * GH-115 part 3: an `adjust { mode: 'accept' }`: the draft's questions and the owner's answers,
@@ -995,7 +998,7 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     acceptedBy: number;
     at: Date;
     actor: Actor;
-    /** GH-115 part 2: a console accept's GitHub sign-in time (`brief.accepted.signedInAt`). */
+    /** GH-115 part 2: a console accept's GitHub sign-in time (`brief.accepted.signedInAt`). Retiring (plan item 14). */
     signedInAt?: Date;
   }): Promise<{ brief: Brief; run: Run }>;
   /**

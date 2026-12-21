@@ -593,6 +593,7 @@ export const WhoamiViewSchema = z
     owner: z.boolean(),
     canDecide: z.boolean(),
     canAct: z.boolean(),
+    /** Retiring (plan item 14): the end of the 8-hour console proof window. Dropped in plan item 15. */
     signInFreshUntil: TimestampSchema.optional(),
     decisionDoors: z.array(DecisionDoorSchema),
   })
@@ -1233,25 +1234,45 @@ const ALL_DOORS_AND_CONSOLE = ['cli', 'slack', 'mcp', 'console'] as const satisf
 
 /**
  * GH-115 part 2 (specs/GH-115/2-console-accept-door.md): how long a decision nonce from
- * `status { key }` on the console door is valid, and the longest a console accept's GitHub sign-in
- * (`signedInAt`) may be old.
+ * `status { key }` on the console door is valid.
+ *
+ * GitHub sign-in §5.1 (plan item 14): the nonce names the person. The console may ask `status { key }`
+ * with the signed-in person's GitHub token (`ConsoleApiClient.status`). From plan item 15 the service
+ * binds the nonce it issues to that person as well as to the plan (key, version, sha256, door), and a
+ * decision presenting it must come from the same person (another person's nonce is `bad-nonce`).
+ * Today the service binds it to the plan only. A nonce asked for without a person's token is bound
+ * to no person, as before.
  */
 export const DECISION_NONCE_TTL_MS = 10 * 60 * 1000;
+/**
+ * GH-115 part 2: the longest a console decision's GitHub sign-in (`signedInAt`) may be old.
+ *
+ * @deprecated GitHub sign-in §5.1 (plan item 14): the sign-in age is retiring. The console's session
+ * is bound to the browser, and the decision proof becomes that live session plus a nonce bound to the
+ * person and the plan. The service stops checking it in plan item 15; until then it still refuses
+ * an old or missing one (`stale-proof`), so a console keeps sending `signedInAt` until then.
+ */
 export const CONSOLE_PROOF_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 /** A decision nonce: 32 random bytes, base64url. */
 export const DecisionNonceSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 /**
  * GH-115 part 3: the console door's proof on `adjust` (triage), `cancel` and `answer`: the decision
- * nonce from `status { key }`, the owner's GitHub user token (one `GET /user` through the
- * identity-only client) and when the console's sign-in finished. Required on the console (each
- * missing one refuses with its rule); no other door carries them (`consoleInput`).
+ * nonce from `status { key }` (bound to the person who asked for it from plan item 15), the person's
+ * GitHub user token (one `GET /user` through the identity-only client) and when the console's sign-in
+ * finished (retiring in plan item 15). Each is required on the console until then (each missing one
+ * refuses with its rule); no other door carries them (`consoleInput`).
  */
 // Console only: an action lists these in its `consoleInput`, never in `input` (the other doors'
 // and the MCP tool's), so no other door's call can carry them.
 const ConsoleDecisionProof = {
   nonce: DecisionNonceSchema.optional(),
   userToken: z.string().min(1).max(512).optional(),
+  /**
+   * Retiring (GitHub sign-in §5.1, plan item 14): when the console's GitHub sign-in finished. The
+   * service checks it until plan item 15, then stops reading it; it stays accepted so an older
+   * console's call parses.
+   */
   signedInAt: TimestampSchema.optional(),
 };
 /** GH-115 part 3: the doors that hold `adjust` and `cancel` (MCP and chat come in parts 4 and 5). */
@@ -1343,6 +1364,11 @@ export const ACTIONS = {
    * needs `nonce` (from `status { key }` on the console, single use, bound to the key, version,
    * sha256 and door) and `signedInAt` (when the console's browser session finished the GitHub
    * sign-in, at most 8 hours ago). The CLI ignores both: its order and rules are unchanged.
+   *
+   * GitHub sign-in §5.1 (plan item 14): from plan item 15 the nonce is also bound to the person whose
+   * token asked `status { key }`, and only that person's accept may present it. `signedInAt` is
+   * retiring: checked until plan item 15, then no longer; it stays accepted so an older console's
+   * call parses.
    */
   accept: action({
     name: 'accept',
@@ -1357,7 +1383,10 @@ export const ACTIONS = {
         userToken: z.string().min(1).max(512),
         /** GH-115 part 2, console door only: the decision nonce `status { key }` returned. */
         nonce: DecisionNonceSchema.optional(),
-        /** GH-115 part 2, console door only: when the console's GitHub sign-in finished. */
+        /**
+         * GH-115 part 2, console door only: when the console's GitHub sign-in finished. Retiring
+         * (plan item 14): checked until plan item 15, then no longer; still accepted after that.
+         */
         signedInAt: TimestampSchema.optional(),
       })
       .strict(),
@@ -1624,6 +1653,9 @@ export const ACTIONS = {
            * (key, version, sha256, door) of the latest draft, valid for `DECISION_NONCE_TTL_MS`. A
            * console `accept` must present it. Part 3: an item with no draft gets one bound to
            * (key, null, null, door), for `cancel` and `answer`. Absent on every other door.
+           * GitHub sign-in §5.1 (plan item 14): it names the person. The console may ask with the
+           * signed-in person's token; from plan item 15 the nonce is then bound to that person too,
+           * and only their decision may present it.
            */
           decisionNonce: DecisionNonceSchema.optional(),
           /**
@@ -1758,6 +1790,8 @@ export const ACTIONS = {
    * door holds it too, while `decisionDoorOn(config, 'console')` (else `door-off`), with a decision
    * nonce from `status { key }` (`bad-nonce`) and the owner's GitHub proof (`userToken`,
    * `signedInAt` at most 8 hours old), in `consoleInput`: any other door's call carrying them is refused.
+   * Plan item 14: from plan item 15 the nonce is bound to the person who asked for it, and
+   * `signedInAt` is no longer checked.
    */
   answer: action({
     name: 'answer',
@@ -1883,7 +1917,8 @@ export const ACTIONS = {
    *   before it is used) goes to triage as one settled round; triage drafts a new version, accepted
    *   as usual. The output's `created` says triage is running.
    * Owner only (`not-owner`). On the console: `door-off`, `bad-nonce`, `stale-proof`, `bad-token`
-   * as for accept. Refusals log `decision.refused { action: 'adjust', check }`.
+   * as for accept (`stale-proof` retires with `signedInAt` in plan item 15). Refusals log
+   * `decision.refused { action: 'adjust', check }`.
    */
   adjust: action({
     name: 'adjust',
@@ -1959,7 +1994,9 @@ export const ACTIONS = {
    * and Slack's chat decisions (`chat` in `decisionDoors`) are their own route; `canDecide` covers
    * neither. `canAct`: the run control actions (retry, close, pause, resume, kill, onboard).
    * The console may send when its GitHub sign-in finished (`signedInAt`); `signInFreshUntil` is
-   * then the end of the 8-hour proof window a console decision needs.
+   * then the end of the 8-hour proof window a console decision needs. Both are retiring (GitHub
+   * sign-in §5.1, plan item 14): the service drops them in plan item 15, and the input stays accepted
+   * for an older console.
    */
   whoami: action({
     name: 'whoami',

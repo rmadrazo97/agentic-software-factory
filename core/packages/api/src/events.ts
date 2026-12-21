@@ -226,8 +226,10 @@ export const BRIEF_REFUSAL_CHECKS = [
   // v1.x MAP: the brief's `crossApp` plan fails `checkCrossAppPlan` at accept.
   'cross-app-plan',
   // GH-115 part 2 (the console door): the owner turned `console` off in `decisionDoors`; the
-  // decision nonce is missing, expired, used or bound to another brief; the console's GitHub
-  // sign-in (`signedInAt`) is over 8 hours old or in the future.
+  // decision nonce is missing, expired, used or bound to another brief (GitHub sign-in: or, from plan
+  // item 15, to another person); the console's GitHub sign-in (`signedInAt`) is over 8 hours old or in
+  // the future. `stale-proof` is retiring with `signedInAt` (plan item 14): the service stops writing
+  // it in plan item 15, and it stays here so stored rows parse.
   'door-off',
   'bad-nonce',
   'stale-proof',
@@ -542,7 +544,8 @@ export const LOG_EVENTS = {
       /**
        * GH-115 part 2: on a console accept, when the console's browser session finished the GitHub
        * sign-in (the console server's claim; the service refused it over 8 hours old). Absent
-       * on every other door.
+       * on every other door. Retiring (GitHub sign-in plan item 14): not written from plan item 15,
+       * kept so stored rows parse.
        */
       signedInAt: TimestampSchema.optional(),
       /**
@@ -603,7 +606,8 @@ export const LOG_EVENTS = {
   // ---- GH-115 part 3: the owner's adjust, cancel and answer ----
   /**
    * `adjust { mode: 'triage' }`: the owner sent draft `version` (hash `sha256`) back to triage with
-   * a note (never in this row). `signedInAt` on the console only. The actor names door and identity.
+   * a note (never in this row). `signedInAt` on the console only (retiring, plan item 14: not written
+   * from plan item 15, kept so stored rows parse). The actor names door and identity.
    */
   'brief.adjusted': z
     .object({
@@ -616,7 +620,8 @@ export const LOG_EVENTS = {
     .strict(),
   /**
    * `cancel`: the item's active run was cancelled as `kill` does it (`run`), or the undecided item
-   * was closed (`close`, with its reason). `signedInAt` on the console only.
+   * was closed (`close`, with its reason). `signedInAt` on the console only (retiring, plan item 14:
+   * not written from plan item 15, kept so stored rows parse).
    */
   'item.cancelled': z
     .object({
