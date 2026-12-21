@@ -86,8 +86,9 @@ runner tab to a list under the CI runners group; the card shows "created X ago" 
       plain: boolean | null        // config.plain
       hostMounts: number | null    // absent or [] → 0; non-array → null; count only, never paths
       hostLoopback: boolean | null // config.networkOpts.hostLoopback (the Lima setting only)
-      portForwardsBlocked: boolean | null  // true when plain === true, or a rule with ignore:true,
-                                           // guestIP 0.0.0.0, guestIPMustBeZero:false, guestPortRange [1,65535], proto any
+      portForwardsBlocked: boolean | null  // true when plain === true, or the FIRST rule (Lima applies the first
+                                           // match) is ignore:true, guestIP 0.0.0.0, guestIPMustBeZero:false,
+                                           // guestPortRange [1,65535], proto any
     }
   }>
 }
@@ -114,7 +115,9 @@ runner tab to a list under the CI runners group; the card shows "created X ago" 
   lines only; exits **before `take_lock`**, kills nothing; safe beside a live step. Adapter method
   `stats(slot)` in `core/packages/sandbox-poc` (PocVmSandbox and SlotSandbox, like `toolchains(slot)`).
   An older runner answers `unknown verb` → nulls. Never `limactl shell`. Stats probes run in parallel,
-  timeout 3 s each, cached 60 s; the whole answer stays well under the console proxy's 10 s.
+  timeout 3 s each, cached 60 s; the whole answer stays well under the console proxy's 10 s. A VM
+  the list says is not running shows no usage (its probe is not waited for) and its cached numbers are
+  dropped.
 - Masking: every string field length-capped and masked like `pipeline`; unknown/malformed → null,
   never a throw.
 - CLI `factory machines`: one line per machine, the reason when empty.
