@@ -47,11 +47,13 @@ export async function handleRequest(
   await requestRepo(ctx, input.app, caller);
   // NP-D2: the design is checked before anything is written; a refusal creates nothing.
   const design = input.design ? checkedDesign(ctx, input.design) : undefined;
+  // Masking can change a valid design (a digit run read as a phone or card); say so in the log.
+  const designMasked = input.design !== undefined && design !== designLines(input.design.body);
   const masked = ctx.mask(input.text);
   const body = design === undefined ? masked : `${masked}\n\n${DESIGN_TRACKER_LINE}`;
   const { key } = await requestInTracker(
     ctx,
-    { app: input.app, title: requestTitle(masked), body, ...(design === undefined ? {} : { design }) },
+    { app: input.app, title: requestTitle(masked), body, ...(design === undefined ? {} : { design, designMasked }) },
     caller,
   );
   ctx.log.info('intake.request.created', { key, door: caller.door, tracker: true });
@@ -69,8 +71,13 @@ export async function handleRequest(
 /** The one line the tracker item gets for a design (fixed; the body never goes to the tracker). */
 export const DESIGN_TRACKER_LINE = 'A design is attached; see the console.';
 
+/** The design with CRLF line ends made LF, so a file saved on Windows is not refused for `\r`. */
+export function designLines(body: string): string {
+  return body.replace(/\r\n/g, '\n');
+}
+
 /**
- * The design's masked body, or the refusal thrown: `design-unavailable` while the `visual` pack is
+ * The design's masked body (CRLF made LF first), or the refusal thrown: `design-unavailable` while the `visual` pack is
  * not pinned or no visual store is wired (fail closed, never a silent drop); else the first rule
  * `designProblem` finds before or after masking. Throws a plain `ApiError`: no `request.refused`
  * row, no event. The body is never logged, only the rule.
@@ -83,9 +90,10 @@ export function checkedDesign(ctx: Pick<ServiceContext, 'factory' | 'visuals' | 
   if (!ctx.factory.current()?.addOnPacks?.visual || !ctx.visuals) {
     refuse(DESIGN_UNAVAILABLE_RULE, 'a design needs the visual pack pinned; nothing was created');
   }
-  const before = designProblem(d.body);
+  const raw = designLines(d.body);
+  const before = designProblem(raw);
   if (before) refuse(before, `the design breaks rule ${before}; nothing was created`);
-  const masked = ctx.mask(d.body);
+  const masked = ctx.mask(raw);
   const after = designProblem(masked);
   if (after) refuse(after, `the design breaks rule ${after} once masked; nothing was created`);
   return masked;
@@ -100,6 +108,7 @@ async function putDesign(
   ctx: Pick<ServiceContext, 'visuals' | 'clock' | 'log'>,
   item: { workItemId: string; key: string },
   body: string,
+  masked: boolean,
 ): Promise<void> {
   const expiresAt = new Date(ctx.clock.now().getTime() + TEXT_TTL_DAYS * DAY_MS);
   try {
@@ -111,7 +120,11 @@ async function putDesign(
       visual: { kind: 'html', name: DESIGN_VISUAL_NAME, body },
       expiresAt,
     });
-    ctx.log.info('intake.request.design_stored', { key: item.key, bytes: Buffer.byteLength(body, 'utf8') });
+    ctx.log.info('intake.request.design_stored', {
+      key: item.key,
+      bytes: Buffer.byteLength(body, 'utf8'),
+      masked,
+    });
   } catch (e) {
     ctx.log.error('intake.request.design_store_failed', {
       key: item.key,
@@ -217,7 +230,7 @@ export async function requestOriginFor(
  */
 export async function requestInTracker(
   ctx: ServiceContext,
-  i: { app: string; title: string; body: string; draft?: ClassifiedDraft; design?: string },
+  i: { app: string; title: string; body: string; draft?: ClassifiedDraft; design?: string; designMasked?: boolean },
   caller: Caller,
 ): Promise<{ key: string; version: number }> {
   // The requester's opaque ID first: a store failure leaves no orphan issue behind.
@@ -262,7 +275,7 @@ export async function requestInTracker(
     if (!body) {
       const { ref } = await put(ctx.store);
       // NP-D2: stored straight after the item row, before the answer; triage reads it later (D3).
-      if (i.design !== undefined) await putDesign(ctx, ref, i.design);
+      if (i.design !== undefined) await putDesign(ctx, ref, i.design, i.designMasked === true);
       return { key: ref.key, version: 0 };
     }
     return ctx.store.tx(async (q) => {
