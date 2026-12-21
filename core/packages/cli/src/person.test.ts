@@ -10,6 +10,7 @@ import type { SecretStore } from './deps.js';
 import { GITHUB_AUTHORIZATIONS_URL, readAccessSwitch } from './person.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
 import { briefView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
+import { main } from './program.js';
 import { readCachedUserToken } from './user-token.js';
 
 const HOUR = 3600_000;
@@ -361,6 +362,18 @@ describe('with access.fromGitHub off (the default), today is unchanged', () => {
     expect(t.server.callsOf('kill')).toHaveLength(1);
     expect(flows).toBe(0);
     expect(t.deviceFlows).toHaveLength(0);
+  });
+
+  it('a sign-in kept from when the switch was on is not carried or refreshed once it is off', async () => {
+    await setUp({ on: true });
+    expect(await t.run('login')).toBe(0);
+    storeCalls = [];
+    // A new command (one process each): the switch now reads off.
+    const off = { ...t.deps, readAccessSwitch: async () => false };
+    t.server.on('kill', () => ({ cancelled: [], paused: false, killedLiveStep: false }));
+    expect(await main(['kill', 'ASF-9'], off)).toBe(0);
+    expect(t.server.callsOf('kill').map((c) => c.userToken)).not.toContain('ghu_person1');
+    expect(storeCalls).toEqual([]);
   });
 
   it('logout prints the two lines of today and touches no keychain', async () => {

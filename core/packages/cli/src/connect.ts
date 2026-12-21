@@ -52,9 +52,11 @@ export async function connect(deps: CliDeps, o: { userToken?: string; anonymous?
   // body only, as before). signin 0.2: a decision passes its signed-in person's token (`o.userToken`).
   // Sign-in [13]: after a GitHub sign-in made with `access.fromGitHub` on (its marker), every call
   // carries that person's token, refreshed silently; without the marker the keychain is not read.
+  // The marker counts only while the switch is on: turned off, calls go back to the 8-hour file,
+  // the same person decisions use, and the keychain is neither read nor refreshed.
   let userToken = o.userToken;
   if (userToken === undefined && !o.anonymous) {
-    const kept = await carriedToken(deps);
+    const kept = (await signedInHere(deps)) && (await accessSwitch(deps)) ? await carriedToken(deps) : null;
     if (kept) carried.set(deps, kept);
     userToken = kept ?? (await personToken(deps.homeDir, deps.now(), deps.instance)) ?? undefined;
   }

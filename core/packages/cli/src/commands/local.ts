@@ -135,12 +135,20 @@ export async function loginCommand(deps: CliDeps): Promise<ExitCode> {
   return EXIT.ok;
 }
 
-/** The login the service verifies for `token`, or null when it refuses it (a new sign-in follows). */
+/**
+ * The login the service verifies for `token`, or null when it refuses the sign-in itself (a new
+ * sign-in follows). Any other failure (service down, unavailable) stops: it says nothing about the
+ * sign-in, so no new device flow is started for it.
+ */
 async function signedInAs(deps: CliDeps, token: string): Promise<string | null> {
   try {
     return (await (await connect(deps, { userToken: token })).client.whoami({})).login;
-  } catch {
-    return null;
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'unauthorized') return null;
+    throw new CliError(
+      `the service could not check your GitHub sign-in (${e instanceof Error ? e.message : String(e)}); try \`factory login\` again`,
+      EXIT.error,
+    );
   }
 }
 
