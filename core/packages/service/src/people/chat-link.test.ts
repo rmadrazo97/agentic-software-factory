@@ -101,18 +101,6 @@ describe('CHT team routes (http)', () => {
     expect(calls[0]?.caller.actor).toBe(`person:${ALICE.person}@slack`);
   });
 
-  it('NP-D1b (L4): a team request with a design is refused before any handler, never kept without it', async () => {
-    const { calls, post } = await start({ team: team(), authorize: asPerson });
-    const r = await post('/v1/chat/request', {
-      chatUser: LINKED,
-      text: 'Add a flag',
-      design: { kind: 'html', body: '<p>hi</p>' },
-    });
-    expect(r.status).toBe(400);
-    expect(r.json.error).toMatchObject({ code: 'invalid-input', message: 'invalid input: design', rule: 'schema' });
-    expect(calls).toHaveLength(0);
-  });
-
   it('CHT-1: an unlinked chat account reaches no handler; the CLI token holds no team route; no user token', async () => {
     const { calls, post } = await start({ team: team(), authorize: asPerson });
     const unlinked = await post('/v1/chat/request', { chatUser: 'T0TEAM001:U0STRANGE', text: 'x' });

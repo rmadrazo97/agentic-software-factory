@@ -725,11 +725,16 @@ function hiddenEndTag(body: string): boolean {
 
 /** `<meta charset>`'s one value a design may carry. */
 const DESIGN_CHARSET = /^utf-?8$/i;
-/** The viewport keys and values a design's `<meta name="viewport" content>` may list: no free text. */
+/** One `key=value` of a design's `<meta name="viewport" content>`: listed keys and values only, no free text. */
 const VIEWPORT_PAIR =
-  '(?:width|height|initial-scale|minimum-scale|maximum-scale|user-scalable|viewport-fit|shrink-to-fit|interactive-widget)' +
-  '\\s*=\\s*(?:device-width|device-height|\\d{1,4}(?:\\.\\d{1,3})?|yes|no|auto|contain|cover|resizes-visual|resizes-content|overlays-content)';
-const VIEWPORT_CONTENT = new RegExp(`^\\s*${VIEWPORT_PAIR}(?:\\s*[,;]\\s*${VIEWPORT_PAIR}){0,8}\\s*[,;]?\\s*$`, 'i');
+  /^(?:width|height|initial-scale|minimum-scale|maximum-scale|user-scalable|viewport-fit|shrink-to-fit|interactive-widget)\s*=\s*(?:device-width|device-height|\d{1,4}(?:\.\d{1,3})?|yes|no|auto|contain|cover|resizes-visual|resizes-content|overlays-content)$/i;
+/** A viewport `content`: at most 256 characters, 1 to 9 pairs split by `,` or `;` (one trailing). */
+function viewportContent(v: string): boolean {
+  if (v.length > 256) return false;
+  const parts = v.split(/[,;]/).map((p) => p.trim());
+  if (parts.length > 1 && parts.at(-1) === '') parts.pop();
+  return parts.length <= 9 && parts.every((p) => VIEWPORT_PAIR.test(p));
+}
 /** An `<a href>` a design may carry: this page's own fragment, spelled with no reference. */
 const DESIGN_HREF = /^#[A-Za-z0-9_.:-]{0,64}$/;
 /** An `<img src>` a design may carry: a base64 raster image, spelled with no reference or whitespace. */
@@ -742,7 +747,7 @@ function designMeta(attrs: readonly RawAttr[]): boolean {
   const value = (name: string) => attrs.find((a) => a.name === name)?.value ?? '';
   if (names.length === 1 && names[0] === 'charset') return DESIGN_CHARSET.test(value('charset'));
   if (names.length === 2 && names.includes('name') && names.includes('content')) {
-    return /^viewport$/i.test(value('name')) && VIEWPORT_CONTENT.test(value('content'));
+    return /^viewport$/i.test(value('name')) && viewportContent(value('content'));
   }
   return false;
 }

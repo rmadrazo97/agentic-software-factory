@@ -269,6 +269,16 @@ describe('designProblem and request.input.design', () => {
     expect(designProblem(designBody(body))).toBe(rule);
   });
 
+  it('NP-D1b: a long viewport content is refused at once, not backtracked', () => {
+    const t0 = performance.now();
+    const long = `<meta name="viewport" content="width=1${' '.repeat(30_000)}x">`;
+    expect(designProblem(long)).toBe('design-html-meta');
+    expect(designProblem('<meta name="viewport" content=" width = 1 ; ">')).toBeNull();
+    expect(designProblem('<meta name="viewport" content="">')).toBe('design-html-meta');
+    expect(designProblem('<meta name="viewport" content="width=1,,">')).toBe('design-html-meta');
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
   it('NP-D1b: an agent’s HTML visual still refuses all five', () => {
     expect(visualProblem(html('<meta charset="utf-8"><p>x</p>'))).toBe('html-meta');
     expect(visualProblem(html('<meta name="viewport" content="width=device-width"><p>x</p>'))).toBe('html-meta');
