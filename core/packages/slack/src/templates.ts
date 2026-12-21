@@ -762,7 +762,7 @@ export function needsYouRow(r: NeedsYouRow): string {
         r.title === undefined ? AGENT_TITLE : title(r.title),
         `expires ${r.expiresAt}`,
       ]);
-    // Context pull request split: a merged run's notes that wait for a person.
+    // Context pull request split: a split run's notes that wait for a person.
     case 'context-pr':
       return join([
         r.state === 'lost' ? `${r.key} notes not held` : `${r.key} notes PR #${r.prNumber} waiting`,

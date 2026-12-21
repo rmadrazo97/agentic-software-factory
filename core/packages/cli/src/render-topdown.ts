@@ -478,7 +478,7 @@ function needsYouRowLine(r: NeedsYouRow): string {
       return itemLine(r.key ?? '-', r.app, r.title, line(r.prUrl));
     case 'session-branch':
       return itemLine(r.key ?? '-', r.app, `branch ${r.branch}`, `open a pull request: ${line(r.branchUrl)}`);
-    // Context pull request split: a merged run's notes that wait for a person.
+    // Context pull request split: a split run's notes that wait for a person.
     case 'context-pr':
       return itemLine(
         r.key,

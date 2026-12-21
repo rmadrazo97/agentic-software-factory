@@ -353,7 +353,7 @@ export type HandOver = z.infer<typeof HandOverSchema>;
  * can diff two answers (Slack notifications): `brief:<key>:<version>`, `run-pr:<runId>:<tier>`,
  * `failed-run:<runId>`, `failed-triage:<key>`, `session-pr:<app>:<number>`,
  * `session-branch:<app>:<branch>`, `session-review:<app>:<number>`, (v0.3)
- * `question:<runId>:<count>`, `blocked:<runId>`, `level-wait:<runId>`.
+ * `question:<runId>:<count>`, `blocked:<runId>`, `level-wait:<runId>`, `context-pr:<runId>:<state>`.
  *
  * v0.2: the Slack notifier posts nothing for `session-review` rows nor for a `session-pr` row
  * entering or leaving `waiting_slot` (attended lane, "pull, not push").
@@ -583,9 +583,9 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
     .strict(),
   /**
    * Context pull request split (docs/context/context-pr-split.md 3.7; `context-pr:<runId>:<state>`):
-   * a merged run's own notes wait for a person. `open`: its context pull request `prNumber` has been
-   * open longer than `CONTEXT_SPLIT_NEEDS_YOU_DAYS`; `lost`: its notes could not be held (a
-   * `context.held_lost` row), so no pull request may exist. `codePrNumber`: the run's code pull
+   * a split run's own notes wait for a person. `open`: its code merged and its context pull request
+   * `prNumber` has been open longer than `CONTEXT_SPLIT_NEEDS_YOU_DAYS`; `lost`: its notes could not
+   * be held (a `context.held_lost` row, at any publish), so no pull request may exist. `codePrNumber`: the run's code pull
    * request. `since`: when it opened, or when the notes were lost. `title` as on a `blocked` row.
    * Never a note's text or path.
    */

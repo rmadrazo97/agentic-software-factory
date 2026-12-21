@@ -636,7 +636,7 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}blocked (${r.blocker.kind})${r.blocker.reason ? `: ${line(r.blocker.reason)}` : ''}  until ${r.expiresAt}  factory kill ${r.key}`;
     case 'level-wait':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}waiting: its person no longer holds ${r.levelNeeded}  until ${r.expiresAt}`;
-    // Context pull request split: a merged run's notes that wait for a person.
+    // Context pull request split: a split run's notes that wait for a person.
     case 'context-pr':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}${contextPrWhat(r)}`;
   }
