@@ -22,7 +22,7 @@ flowchart TD
 |---|---|---|
 | macOS | with 4 CPUs, 6 GiB memory and 40 GiB disk free for the VM | The only tested host. Linux is untested |
 | Lima | 1.0+ | Runs the VM where every agent step runs |
-| Node.js | 24.11+ | Runs the service and the CLI. Setup refuses older versions |
+| Node.js | 24, from 24.11 | Runs the service and the CLI. Setup refuses older versions |
 | pnpm, through corepack | 10.28+ | Installs the workspace |
 | PostgreSQL 16 binaries | 16 | The factory's private database. No server needs to run |
 | GitHub CLI (`gh`), signed in | any | Setup applies rulesets with your own `gh` |
@@ -31,7 +31,9 @@ flowchart TD
 | A GitHub account, admin on your repos | | The factory works only on repos in your own account |
 | GitHub Pro | if your repos are private | Rulesets on private personal repos need it |
 
-On macOS: `brew install lima postgresql@16 gh node@24`. Homebrew keeps `node@24` off your `PATH`: add `$(brew --prefix node@24)/bin`. Setup finds PostgreSQL 16 in Homebrew's folder, or set `PG_BIN`.
+On macOS: `brew install lima postgresql@16 gh node@24`. Homebrew keeps `node@24` off your `PATH`: add `$(brew --prefix node@24)/bin`. Use Node 24: Node 25 and later do not ship corepack, which step 1 needs. Setup finds PostgreSQL 16 in Homebrew's folder, or set `PG_BIN`.
+
+**Already run a factory on this Mac?** Give the trial its own instance from the first setup command: `./scripts/poc-setup.sh --instance trial`. It gets its own VM, folders, services and ports (the first free block from 7471), and needs its own control repo and tracker repo. Its VM is `asf-trial`. Setup links `factory-trial` into `~/.local/bin` and leaves your `factory` alone. Pass `--instance trial` to every `poc-setup.sh`, `poc.sh` and `factory` command below. Its host file is `~/.config/asf/instances/trial/service.yaml`, its log `~/.local/share/asf/instances/trial/logs/service.log`.
 
 > [!WARNING]
 > **Local mode is for your own repos only.** It runs with three protections off: no microVM per run (every run shares one VM), open internet egress (no run proxy), and your `claude` login in the same VM as the agent's commands. A prompt-injected agent could read that login. The service refuses to start local mode for client work or for repos outside your account. Read the [security model](security-model.md) before you point it at anything you care about.
@@ -65,18 +67,20 @@ Run setup **in your own terminal, not through an agent**. It asks for secrets an
 ./scripts/poc-setup.sh            # from core/
 ```
 
+Pick your app repo (step 3) first: the factory App must be installed on it.
+
 | Setup step | What you do |
 |---|---|
 | 1 Tools | Nothing. It links `factory` into `~/.local/bin`; add that folder to your `PATH` if it asks |
 | 2 VM | Wait. It creates the VM `asf` and pins Claude Code |
 | 3 Postgres | Nothing. Unix socket only, no TCP port |
-| 4 GitHub Apps | Create two Apps in your browser. Install the factory App on your fork and on your app repo (step 3). You can add repos to the installation later |
+| 4 GitHub Apps | Create two Apps in the pages setup opens. Factory App: paste its App ID, Client ID and the path of its downloaded `.pem`, and install it on your fork and your app repo. Sign-in App: paste only its Client ID; install it nowhere |
 | 5 MCP door sign-in | Nothing, if the identity App kept its callback URLs. A door is one way in to the factory; this one is its MCP server |
-| 6 `claude` login | Sign in inside the VM with your own account |
+| 6 `claude` login | Sign in with your own account: `limactl shell asf sudo -iu asf-run claude`, check `/status`, exit |
 | 7 Extra usage | Check claude.ai settings, type `off` |
 | 8 Slack, 9 Langfuse | Optional. `--no-slack`, `--no-telemetry` skip them |
 | 10 Service config | Nothing. Writes `service.yaml`. Warns `no deploy block` until step 4 |
-| 11 User service | Optional: start the factory at login |
+| 11 User service | Answer `n` on a first run. A `y` starts the service now, and it refuses and retries every 30 seconds until step 4. Add it later: `./scripts/poc.sh install-service` |
 | 12 Status | Read it. The service is not running yet |
 
 A finished step prints `ok` and is skipped on the next run. The [install guide](getting-started/01-install-local.md#3-run-setup) shows each App's permissions.
@@ -110,7 +114,7 @@ Setup does not write this. Without it, the service refuses to start.
        keyPrefix: GH
    ```
 
-4. Add the same values to `.factory/factory.yaml` on the `asf-init` branch. They go under the existing top-level `x-asf:` key, named `deployment`, not `deploy`:
+4. Add the same values to `.factory/factory.yaml` on the `asf-init` branch, named `deployment`, not `deploy`. The file already ends with the top-level `x-asf:` key: paste this at the end, as a new key under it. Do not add a second `x-asf:` line.
 
    ```sh
    cd ~/src/my-app
@@ -118,8 +122,7 @@ Setup does not write this. Without it, the service refuses to start.
    ```
 
    ```yaml
-   x-asf:
-     deployment:
+     deployment:                    # a new key under x-asf:, which is already there
        mode: local
        clientWork: false
        tracker:
@@ -129,7 +132,7 @@ Setup does not write this. Without it, the service refuses to start.
          keyPrefix: GH
    ```
 
-   Commit and `git push origin asf-init`.
+   Check the file with `factory validate .`. It must print `valid`; a refusal names the line and the fix. Then commit and `git push origin asf-init`.
 5. Open the pull request from `asf-init` (setup printed the link), read it, and merge it. The rulesets let a repo admin merge without a second reviewer.
 
 ## 5. Start and check
@@ -184,10 +187,9 @@ Follow it with `factory status GH-1 --watch` until it says `merged`.
 | `Node.js >= 24.11 is required` | Node too old | Install Node 24, check `node -v` |
 | Service log: `start refused (deploy)`, naming `deploy.sandbox` | No `deploy` block | Step 4 |
 | `no API token at …: run scripts/poc-setup.sh first` | Setup has not finished | Rerun setup |
+| `factory validate`: `duplicate-key` | A second `x-asf:` line in `factory.yaml` | Step 4.4: one `x-asf:` key, `deployment:` under it |
 
 `factory doctor` checks the sign-in App's files on this host, read-only. Everything else: [troubleshooting](getting-started/troubleshooting.md).
-
-**A second trial install.** `./scripts/poc-setup.sh --instance trial` gives a separate VM, folders, services and ports. It needs its own control repo and tracker repo. Then use `factory --instance trial ...` and `./scripts/poc.sh --instance trial restart`. Its host file is `~/.config/asf/instances/trial/service.yaml`, its log `~/.local/share/asf/instances/trial/logs/service.log`.
 
 ## Read next
 

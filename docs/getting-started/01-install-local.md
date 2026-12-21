@@ -249,11 +249,10 @@ Fill the `AGENTS.md` stub in an ordinary pull request: install, build and test c
 
    Do not add `sandbox`, `proxy`, `seatBox`, `modelKey` or `organisation`: local mode refuses each and says which. [README](README.md#which-code-you-run-locally) lists every refusal.
 
-3. The same block in the control repo, `.factory/factory.yaml`, by a pull request you merge (or on the `asf-init` branch before you merge it):
+3. The same block in the control repo, `.factory/factory.yaml`, by a pull request you merge (or on the `asf-init` branch before you merge it). Paste it at the end, under the file's existing top-level `x-asf:` key: a second `x-asf:` line is refused as `duplicate-key`. Check with `factory validate .`.
 
    ```yaml
-   x-asf:
-     deployment:
+     deployment:                    # a new key under x-asf:, which is already there
        mode: local
        clientWork: false
        tracker:
