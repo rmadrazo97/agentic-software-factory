@@ -659,6 +659,20 @@ export class World {
     return svc;
   }
 
+  /**
+   * signin 0.2: the owner's CLI with their GitHub sign-in (`USER_TOKEN`, the fake forge's owner): the
+   * service refuses a decision (adjust, cancel, answer, takeover) on the CLI's API token alone.
+   */
+  personClient() {
+    if (!this.svc) throw new Error('no service');
+    return createApiClient({
+      baseUrl: this.svc.apiUrl,
+      apiToken: API_TOKEN,
+      door: { kind: 'cli' },
+      userToken: USER_TOKEN,
+    });
+  }
+
   /** The deployment block: v0.6's seat deployment, or a key route's (v0.7). */
   async deploy() {
     const tracker = { ...TRACKER_DEPLOY, repo: this.trackerRepo };

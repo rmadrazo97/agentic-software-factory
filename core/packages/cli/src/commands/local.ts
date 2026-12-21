@@ -1,7 +1,7 @@
 // Local commands (plan §10): `start` (the launcher), `up` (start-up script), `logout` (drop the
 // cached user token). `validate` is in validate.ts.
 import { DEFAULT_INSTANCE } from '@asf/api';
-import { connect } from '../connect.js';
+import { connect, withPersonDecisions } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderFactoryStatus } from '../render.js';
@@ -40,7 +40,9 @@ export async function startCommand(
   key: string,
   o: { agent: string; reviewed?: string },
 ): Promise<ExitCode> {
-  const { client } = await connect(deps);
+  // signin 0.2: the takeover marker is a decision: it names the signed-in person (or is refused, and
+  // the session simply gets no brief).
+  const client = withPersonDecisions(deps, (await connect(deps)).client);
   const { session } = await client.config({});
   const start = await deps.loadLauncher();
   const outcome = await start(

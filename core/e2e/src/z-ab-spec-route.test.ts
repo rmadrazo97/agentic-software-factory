@@ -62,13 +62,13 @@ describe.skipIf(!hasDatabase)('(z), (aa), (ab) route Spec', () => {
     // The question text is in no log row (invariant 21).
     expect(JSON.stringify(await w.events()) + w.log.lines.join('\n')).not.toContain('Question 1?');
     // Partial answers are refused; nothing moves.
-    await expect(w.client.answer({ key, answers: [{ n: 1, text: 'CSV and JSON' }] })).rejects.toMatchObject({
+    await expect(w.personClient().answer({ key, answers: [{ n: 1, text: 'CSV and JSON' }] })).rejects.toMatchObject({
       code: 'invalid-input',
       rule: 'answers-incomplete',
     });
 
     // Every question at once; the same run is queued again on the same branch.
-    const answered = await w.client.answer({
+    const answered = await w.personClient().answer({
       key,
       answers: [
         { n: 1, text: 'CSV and JSON only' },

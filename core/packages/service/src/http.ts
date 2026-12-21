@@ -280,6 +280,20 @@ export type DoorAuthorization =
  */
 export const STOP_ACTIONS: readonly HttpActionName[] = ['kill', 'pause'];
 
+/**
+ * signin 0.2 (decision "sign in with GitHub" §5.5, gap 4): the decisions only a person takes. The CLI
+ * door's token names the door, never a person: on the `cli` door each of these needs the signed-in
+ * person's GitHub user token (`USER_TOKEN_HEADER`), verified with the forge, or the service refuses it
+ * (`refused`, rule `sign-in-again`) before any handler runs. `accept` and accept-mode `adjust` bind
+ * their own person from the `userToken` in their body. The stop actions (`STOP_ACTIONS`) stay the token's local break-glass.
+ */
+export const CLI_PERSON_DECISIONS: readonly HttpActionName[] = ['adjust', 'cancel', 'answer', 'takeover'];
+
+/** The fixed text of a CLI decision sent with the door token alone; it names the fix. */
+export function cliSignInLine(action: string): string {
+  return `${action} needs a signed-in person, and the CLI's API token names none: run \`factory login\` in your terminal, then ${action} again`;
+}
+
 /** The fixed text of a person rule at a door (no name, no level list). */
 export const DOOR_PEOPLE_LINES: Readonly<Record<Extract<DoorAuthorization, { ok: false }>['rule'], string>> = {
   'not-a-member': 'you hold no level in this factory',
@@ -449,11 +463,18 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     name: HttpActionName,
     user: VerifiedUser | null,
     extra: Pick<Caller, 'sessionUserId'> = {},
+    bodyPerson = false,
   ): Promise<Caller> {
     // The console door (2026-12-16): a console call that changes state names its signed-in person.
     if (door === 'console' && user === null && (CONSOLE_SIGNED_IN_ACTIONS as readonly string[]).includes(name)) {
       o.log.info('http.person_refused', { action: name, door, rule: 'sign-in-again' });
       throw new ApiError('refused', `sign in on the console to ${name}`, 'sign-in-again');
+    }
+    // signin 0.2: the CLI's token alone is no person; a decision names its signed-in person (in the
+    // header, or, for accept-mode `adjust`, in its body's `userToken`, which its handler verifies).
+    if (door === 'cli' && user === null && !bodyPerson && CLI_PERSON_DECISIONS.includes(name)) {
+      o.log.info('http.person_refused', { action: name, door, rule: 'sign-in-again' });
+      throw new ApiError('refused', cliSignInLine(name), 'sign-in-again');
     }
     const base: Caller = {
       door,
@@ -690,7 +711,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const called = await callerFor(door, name, await userOf(userToken, name, door));
+        // signin 0.2: an accept-mode `adjust` names its person in its body (verified by its handler).
+        const bodyPerson = name === 'adjust' && (input.data as { mode?: unknown }).mode === 'accept';
+        const called = await callerFor(door, name, await userOf(userToken, name, door), {}, bodyPerson);
         // AU-1: the CLI's agent-session marker, an honesty signal read on `request` only.
         const caller =
           name === 'request' && req.headers[AGENT_SHELL_HEADER] === '1' ? { ...called, agentShell: true } : called;

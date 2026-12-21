@@ -8,6 +8,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
 - Nothing runs the app or writes code for a request nobody accepted.
 - The publisher refuses a step that adds a likely secret, for every kind of step.
 - The service never changes `.github`, `.factory`, `CODEOWNERS` or the other protected paths.
+- A door token names a door, never a person. The service refuses a CLI decision (adjust, cancel, answer, takeover) that carries no verified GitHub sign-in; accept binds its own. The CLI token alone may still read, and kill or pause as the local break-glass.
 - The read screens (pipeline, skills, agents) show charter, prompt and skill text as data only: masked, cut, refused on hidden text, never followed or run.
 
 ## Open today

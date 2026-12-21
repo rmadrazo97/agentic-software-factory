@@ -2,8 +2,9 @@
 // `accept` share (`adjust`, `cancel`, `answer`) on the CLI and the console, and their refusal rows.
 //
 // - Door on: a decision door not in `decisionDoors` refuses `door-off` (the CLI is always on).
-// - Owner only. CLI: the owner of the CLI API token, as `kill` (a person's own user token through the
-//   CLI door is refused `not-owner`). Console: change 2's order after the action's own pre-checks:
+// - Owner only. CLI: the owner, by their verified GitHub sign-in (signin 0.2: the HTTP API refuses a
+//   CLI decision that carries no user token, rule `sign-in-again`; another person's own user token
+//   through the CLI door is refused `not-owner`). Console: change 2's order after the action's own pre-checks:
 //   the decision nonce, the proof age (`signedInAt`), the user token (one `GET /user` through the
 //   identity-only client), and the verified forge ID is the configured owner's.
 // - Every refusal writes `decision.refused { action, check }`. A console refusal before the token
@@ -127,8 +128,9 @@ export function decisionDoorIsOn(ctx: ServiceContext, caller: Pick<Caller, 'door
 }
 
 /**
- * CLI: the caller must be the configured owner, by the CLI API token. A person's own user token
- * through the CLI door (a v0.8 level-holder) is not the owner: refused `not-owner`, nothing changes.
+ * CLI: the caller must be the configured owner, signed in (signin 0.2: the HTTP API has already
+ * refused the CLI's token alone). A person's own user token through the CLI door (a v0.8
+ * level-holder) is not the owner: refused `not-owner`, nothing changes.
  */
 export async function cliOwnerOnly(
   ctx: ServiceContext,

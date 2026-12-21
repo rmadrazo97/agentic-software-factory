@@ -13,10 +13,11 @@ import {
   HTTP_ACTION_NAMES,
   type HttpActionName,
   StoreConflictError,
+  USER_TOKEN_HEADER,
 } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from './context.js';
-import { createHttpApi, type HttpApi, HttpSetupError } from './http.js';
+import { CLI_PERSON_DECISIONS, cliSignInLine, createHttpApi, type HttpApi, HttpSetupError } from './http.js';
 import { SCHEMA_BEHIND_MESSAGE } from './schema-behind.js';
 
 const TOKEN = 'T'.repeat(48);
@@ -753,13 +754,12 @@ describe('the console door (GH-115 part 2)', () => {
       expect(r.json.error, field).toMatchObject({ code: 'invalid-input', rule: 'schema' });
     }
     expect(calls).toEqual([]);
-    // Without them, the CLI's answer reaches its handler; the console's with them does too.
-    expect((await post('/v1/answer', TOKEN, answer)).status).toBe(200);
+    // Without them, the CLI's answer passes the schema and meets the sign-in check (signin 0.2: the
+    // CLI's token alone names no person); the console's with them reaches its handler.
+    const bare = await post('/v1/answer', TOKEN, answer);
+    expect([bare.status, bare.json.error?.rule]).toEqual([422, 'sign-in-again']);
     expect((await post('/v1/answer', CONSOLE_TOKEN, { ...answer, ...proof })).status).toBe(200);
-    expect(calls.map((x) => [x.name, x.caller.door])).toEqual([
-      ['answer', 'cli'],
-      ['answer', 'console'],
-    ]);
+    expect(calls.map((x) => [x.name, x.caller.door])).toEqual([['answer', 'console']]);
   });
 
   it('GH-115 part 3: adjust and cancel are refused on the Slack door (MCP and chat come in parts 4 and 5)', async () => {
@@ -1051,5 +1051,142 @@ describe('the console door: reads, run control and onboard (2026-12-16)', () => 
       }
     }
     expect(calls).toEqual([]);
+  });
+});
+
+// signin 0.2 (decision "sign in with GitHub" §10 step 2, security map gap 4): the CLI door's token
+// names a door, never a person. A decision through it names its signed-in person or is refused by
+// the service; the stop actions stay the token's local break-glass, and reads are unchanged.
+describe('signin 0.2: the CLI token alone is no person for a decision', () => {
+  let forgeDown: boolean;
+  let asked: { forgeId: number; ownerToken: boolean; action: string }[];
+  let sApi: HttpApi;
+  let sUrl: string;
+  const RUN_ID = '00000000-0000-4000-8000-000000000001';
+  const DECISIONS: [HttpActionName, unknown][] = [
+    ['adjust', { key: 'ASF-1', mode: 'triage', version: 1, note: 'n' }],
+    ['cancel', { key: 'ASF-1' }],
+    ['answer', { key: 'ASF-1', answers: [{ n: 1, text: 'a' }] }],
+    ['takeover', { key: 'ASF-1', runId: RUN_ID }],
+  ];
+
+  const start = async (wired: { authorize: boolean }) => {
+    sApi = createHttpApi({
+      apiToken: TOKEN,
+      owner: OWNER,
+      log: quiet,
+      verifyUser: async (t) => {
+        if (forgeDown) throw Object.assign(new Error('down'), { code: 'unavailable' });
+        if (t === 'ghu_owner') return OWNER;
+        throw Object.assign(new Error('bad'), { code: 'bad-token' });
+      },
+      ...(wired.authorize
+        ? {
+            authorizeCall: async (who: { forgeId: number; ownerToken: boolean }, action: HttpActionName) => {
+              asked.push({ ...who, action });
+              return { ok: true as const, person: null };
+            },
+          }
+        : {}),
+    });
+    registerAll(sApi);
+    next.takeover = async () => ({ key: 'ASF-1', runId: RUN_ID, expiresAt: '2026-12-21T10:00:00.000Z' });
+    sUrl = await sApi.listen(0);
+  };
+  beforeEach(() => {
+    forgeDown = false;
+    asked = [];
+  });
+  afterEach(async () => {
+    await sApi.close();
+  });
+  const send = async (name: HttpActionName, body: unknown, userToken?: string) => {
+    const res = await fetch(`${sUrl}${ACTIONS[name].path}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${TOKEN}`,
+        ...(userToken ? { [USER_TOKEN_HEADER]: userToken } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    return {
+      status: res.status,
+      json: (await res.json()) as { error?: { code: string; message: string; rule?: string } },
+    };
+  };
+
+  for (const authorize of [true, false]) {
+    it(`each decision on the token alone is refused sign-in-again, naming \`factory login\`; nothing runs (authorizeCall ${authorize ? 'wired' : 'absent'})`, async () => {
+      await start({ authorize });
+      expect([...CLI_PERSON_DECISIONS].sort()).toEqual(['adjust', 'answer', 'cancel', 'takeover']);
+      for (const [name, body] of DECISIONS) {
+        const r = await send(name, body);
+        expect(r.status, name).toBe(422);
+        expect(r.json.error, name).toMatchObject({
+          code: 'refused',
+          rule: 'sign-in-again',
+          message: cliSignInLine(name),
+        });
+        expect(r.json.error?.message, name).toContain('factory login');
+      }
+      expect(calls).toEqual([]);
+      expect(asked).toEqual([]);
+    });
+
+    it(`the owner's own sign-in (the header) decides on the CLI, as the verified person (authorizeCall ${authorize ? 'wired' : 'absent'})`, async () => {
+      await start({ authorize });
+      for (const [name, body] of DECISIONS) {
+        expect((await send(name, body, 'ghu_owner')).status, name).toBe(200);
+      }
+      expect(calls.map((c) => [c.name, c.caller.door, c.caller.user])).toEqual(
+        DECISIONS.map(([n]) => [n, 'cli', { login: OWNER.login, id: OWNER.id }]),
+      );
+      if (authorize) {
+        expect(asked).toEqual(DECISIONS.map(([n]) => ({ forgeId: OWNER.id, ownerToken: false, action: n })));
+      }
+    });
+  }
+
+  it('a refused sign-in is refused (unauthorized); a forge outage refuses a decision (unavailable), never the owner', async () => {
+    await start({ authorize: true });
+    const bad = await send('cancel', { key: 'ASF-1' }, 'ghu_revoked');
+    expect([bad.status, bad.json.error?.code, bad.json.error?.rule]).toEqual([401, 'unauthorized', 'user-token']);
+    forgeDown = true;
+    const down = await send('cancel', { key: 'ASF-1' }, 'ghu_owner');
+    expect(down.json.error?.code).toBe('unavailable');
+    expect(calls).toEqual([]);
+  });
+
+  it("accept-mode adjust names its person in its body's userToken (its handler verifies it): no header needed", async () => {
+    await start({ authorize: true });
+    const body = {
+      key: 'ASF-1',
+      mode: 'accept',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      answers: [{ n: 1, text: 'a' }],
+      userToken: 'ghu_owner',
+    };
+    expect((await send('adjust', body)).status).toBe(200);
+    expect(calls.map((c) => c.name)).toEqual(['adjust']);
+  });
+
+  it('kept: kill and pause on the token alone (the local break-glass, also with the forge down), and reads', async () => {
+    await start({ authorize: true });
+    next.kill = async () => ({ cancelled: [], paused: false, killedLiveStep: false });
+    expect((await send('kill', { key: 'ASF-1' })).status).toBe(200);
+    expect((await send('pause', {})).status).toBe(200);
+    forgeDown = true;
+    expect((await send('kill', { key: 'ASF-1' }, 'ghu_owner')).status).toBe(200);
+    forgeDown = false;
+    expect((await send('needsYou', {})).status).toBe(200);
+    expect(calls.map((c) => [c.name, c.caller.actor])).toEqual([
+      ['kill', `owner:${OWNER.id}@cli`],
+      ['pause', `owner:${OWNER.id}@cli`],
+      ['kill', `owner:${OWNER.id}@cli`],
+      ['needsYou', `owner:${OWNER.id}@cli`],
+    ]);
   });
 });
