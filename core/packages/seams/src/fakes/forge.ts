@@ -903,7 +903,8 @@ export class FakeForge implements Forge {
 
   /**
    * Scripts `permission(repo, userId)`: the role of the same name (`none`: no role). Unscripted:
-   * the repo's account owner (its installation's owner ID) is `admin`, anyone else `none`.
+   * the repo's account owner (its installation's owner ID) is `admin`, anyone else `none`. Does
+   * not change `collaborators`: script anyone who must be listed there with `setCollaborator`.
    */
   setPermission(repo: Repo, userId: number, p: RepoPermission): void {
     this.setAccess(repo, userId, { permission: p, roleName: p === 'none' ? null : p });
@@ -912,7 +913,8 @@ export class FakeForge implements Forge {
   /**
    * GitHub sign-in, plan item 5: scripts both fields, for the roles `setPermission` cannot say
    * (`triage`, `maintain`) and for an account that reads a public repo with no role
-   * (`{ permission: 'read', roleName: null }`).
+   * (`{ permission: 'read', roleName: null }`). Does not change `collaborators`: script anyone
+   * who must be listed there, or an owner demoted there, with `setCollaborator`.
    */
   setAccess(repo: Repo, userId: number, access: RepoAccess): void {
     this.state(repo);
@@ -1044,7 +1046,8 @@ export class FakeForge implements Forge {
    * Scripts `collaborators(repo)`: gives `user` the role `roleName` on `repo` (`null`: removes them),
    * and scripts `permission` for them to agree, as GitHub's two answers do (`triage` reads `read`,
    * `maintain` reads `write`; removed reads `none`). The account owner stays listed as admin unless
-   * scripted otherwise.
+   * scripted otherwise. The first call on a repo copies the owner's row as it stands then: a later
+   * change of the installation's owner ID is not reflected in the list.
    */
   setCollaborator(repo: Repo, user: { login: string; id: number }, roleName: GitHubRole | null): void {
     const s = this.state(repo);

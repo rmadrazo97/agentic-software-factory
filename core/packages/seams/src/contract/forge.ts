@@ -576,6 +576,7 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         for (const p of want) await env.arrangeCollaborators.add(p, p.roleName);
         const got = await list();
         for (const p of want) expect(got?.people).toContainEqual(p);
+        expect(got?.more).toBe(false);
       });
 
       it('an outage throws unavailable, never an empty list', async (ctx) => {

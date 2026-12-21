@@ -687,7 +687,7 @@ export interface Forge {
   /**
    * Security & access screen (spec SA §4.2): the people who hold a role on `r`, each with GitHub's
    * base role (as `RepoAccess.roleName`: a custom role counts as its base role, never folded like
-   * `permission`), at most `COLLABORATORS_LIMIT` of them; `more` is true when the forge holds more
+   * `permission`), unordered, at most `COLLABORATORS_LIMIT` of them; `more` is true when the forge holds more
    * than it listed. Only real collaborators: on a public repository an account that can merely
    * read it is not listed. No e-mail, avatar, team or pending invitation. Throws `ForgeError` on
    * failure, never answers empty for "unknown". Optional: a forge without it lists nobody, and its

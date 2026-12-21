@@ -280,6 +280,21 @@ describe('FakeForge collaborators (spec SA §4.2)', () => {
     await forge.cleanup();
   });
 
+  it('setCollaborator on the owner demotes or removes the owner’s row, and permission agrees', async () => {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'a.txt': 'a\n' });
+    forge.setCollaborator(repo, forge.owner, 'write');
+    expect((await forge.collaborators(repo)).people).toEqual([
+      { id: forge.owner.id, login: forge.owner.login, roleName: 'write' },
+    ]);
+    expect(await forge.permission(repo, forge.owner.id)).toEqual({ permission: 'write', roleName: 'write' });
+    forge.setCollaborator(repo, forge.owner, null);
+    expect(await forge.collaborators(repo)).toEqual({ people: [], more: false });
+    expect(await forge.permission(repo, forge.owner.id)).toEqual({ permission: 'none', roleName: null });
+    await forge.cleanup();
+  });
+
   it('cuts the list at COLLABORATORS_LIMIT and says more; one repo’s people are not another’s', async () => {
     const forge = new FakeForge();
     const repo = fakeRepo();
