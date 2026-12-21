@@ -270,6 +270,38 @@ describe('switch-on sweep: request, retry, close and onboard read the role table
     expect(asked).toEqual([]);
   });
 
+  it('switch on: a control-repository writer with no role on the item’s app cannot retry or close it', async () => {
+    rolesOn = true;
+    roles = { control: 'write', web: null };
+    for (const [name, body] of [
+      ['retry', { key: 'WEB-1' }],
+      ['close', { key: 'WEB-1', reason: 'wrong' }],
+    ] as const) {
+      const r = await send(name, body, 'ghu_alice');
+      expect(r.status).toBe(422);
+      expect(r.json.error?.rule).toBe('role-none');
+    }
+    expect(roleReads).toEqual(['web', 'web']);
+    expect(calls).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it('switch on: a role GitHub cannot read refuses request, retry and close (fail closed)', async () => {
+    rolesOn = true;
+    roles = { control: 'admin', web: 'unreadable' };
+    for (const [name, body] of [
+      ['request', { app: 'web', text: 'Add a flag' }],
+      ['retry', { key: 'WEB-1' }],
+      ['close', { key: 'WEB-1', reason: 'wrong' }],
+    ] as const) {
+      const r = await send(name, body, 'ghu_alice');
+      expect(r.status).toBe(422);
+      expect(r.json.error?.rule).toBe('role-unreadable');
+    }
+    expect(calls).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
   it('switch on: onboard stays the owner’s, on the control repository’s write; the named repository is not read', async () => {
     rolesOn = true;
     roles = { control: 'admin', new: 'admin' };

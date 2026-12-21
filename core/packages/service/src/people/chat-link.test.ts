@@ -40,8 +40,9 @@ async function start(o: {
   team?: TeamChatRouteOptions;
   authorize?: (who: { forgeId: number; ownerToken: boolean }, action: HttpActionName) => Promise<DoorAuthorization>;
   link?: boolean;
-  /** The switch-on sweep: `access.fromGitHub` on, with this role gate. */
+  /** The switch-on sweep: this role gate, with `access.fromGitHub` on unless `rolesOn` is false. */
   roleGate?: RoleGate;
+  rolesOn?: boolean;
 }) {
   const calls: { name: string; caller: Caller; input: unknown }[] = [];
   api = createHttpApi({
@@ -61,7 +62,7 @@ async function start(o: {
         }
       : {}),
     ...(o.authorize ? { authorizeCall: o.authorize } : {}),
-    ...(o.roleGate ? { roleGate: o.roleGate, rolesOn: () => true } : {}),
+    ...(o.roleGate ? { roleGate: o.roleGate, rolesOn: () => o.rolesOn !== false } : {}),
   });
   for (const name of HTTP_ACTION_NAMES) {
     const handler: ActionHandler<HttpActionName> = async (input, caller) => {
@@ -206,6 +207,17 @@ describe('the switch-on sweep: a team request reads the GitHub role on the appâ€
     levelAsked.push(action);
     return { ok: true, person: { opaqueId: ALICE.person, level: 'propose' } };
   };
+
+  it('switch off with the gate wired: the level check decides and no role is read', async () => {
+    levelAsked.length = 0;
+    const { g, reads } = gate({ 'my-app': null });
+    const { calls, post } = await start({ team: team(), authorize: level, roleGate: g, rolesOn: false });
+    const r = await post('/v1/chat/request', { chatUser: LINKED, text: 'Add a flag' });
+    expect(r).toMatchObject({ status: 200, json: { key: 'GH-1' } });
+    expect(calls[0]?.input).toEqual({ app: 'my-app', text: 'Add a flag' });
+    expect(levelAsked).toEqual(['request']);
+    expect(reads).toEqual([]);
+  });
 
   it('triage on the appâ€™s repository: requests, read live, with no level check', async () => {
     levelAsked.length = 0;
