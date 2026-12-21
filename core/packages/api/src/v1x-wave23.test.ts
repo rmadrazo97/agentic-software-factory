@@ -126,6 +126,20 @@ describe('CHT: the team door', () => {
       expect(Object.keys((ACTIONS[n].input as unknown as { shape: object }).shape)).not.toContain('chatUser');
       expect(Object.keys(TEAM_CHAT_INPUTS[n].shape)).toContain('chatUser');
     }
+    // NP-D1b (L4): the chat door takes no design (its handler passes the text only); refused, not dropped.
+    const chatUser = 'T0TEAM001:U0ALICE01';
+    expect(TEAM_CHAT_INPUTS.request.safeParse({ app: 'web', text: 'x', chatUser }).success).toBe(true);
+    const withDesign = TEAM_CHAT_INPUTS.request.safeParse({
+      app: 'web',
+      text: 'x',
+      chatUser,
+      design: { kind: 'html', body: '<p>hi</p>' },
+    });
+    expect(withDesign.success).toBe(false);
+    expect(withDesign.error?.issues.map((i) => i.path.join('.'))).toEqual(['design']);
+    expect(
+      ACTIONS.request.input.safeParse({ app: 'web', text: 'x', design: { kind: 'html', body: '<p>hi</p>' } }).success,
+    ).toBe(true);
     expect(AskInputSchema.safeParse({ question: 'why?', chatUser: 'T0TEAM001:U0ALICE01' }).success).toBe(false);
     expect(TEAM_CHAT_INPUTS.ask.safeParse({ question: 'why?', chatUser: 'T0TEAM001:U0ALICE01' }).success).toBe(true);
     expect(TEAM_CHAT_INPUTS.ask.safeParse({ question: 'why?' }).success).toBe(false);

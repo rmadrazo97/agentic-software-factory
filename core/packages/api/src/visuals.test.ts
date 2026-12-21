@@ -10,6 +10,7 @@ import {
   DESIGN_VISUAL_NAME,
   DesignSchema,
   designActionError,
+  designBody,
   designProblem,
   mermaidBlockFor,
   RESERVED_VISUAL_NAMES,
@@ -171,7 +172,7 @@ describe('designProblem and request.input.design', () => {
     expect(designProblem('<p>hi</p><script>x()</script>')).toBe('design-html-script');
     expect(designProblem('<p onclick="x()">hi</p>')).toBe('design-html-handler');
     expect(designProblem('<img src="https://x.example/a.png">')).toBe('design-html-external-url');
-    expect(designProblem('<meta charset="utf-8"><p>hi</p>')).toBe('design-html-meta');
+    expect(designProblem('<meta http-equiv="refresh" content="0"><p>hi</p>')).toBe('design-html-meta');
     expect(designProblem('<p>a\u0007b</p>')).toBe('design-unsafe-char');
   });
 
@@ -193,6 +194,112 @@ describe('designProblem and request.input.design', () => {
     }
     expect(designProblem('<p>hi</p >')).toBeNull();
     expect(designProblem('<p>a &lt;/ b</p>')).toBeNull();
+  });
+
+  // NP-D1b: the ordinary HTML of a saved page.
+  const SAVED = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pay</title>
+</head>
+<body>
+<!-- header -->
+<nav><a href="#">Home</a> <a href="#pricing">Pricing</a></nav>
+<img alt="Logo" src="data:image/png;base64,iVBORw0KGgo=" width="10" height="10">
+<section id="pricing"><p>Pay now</p></section>
+</body>
+</html>`;
+
+  it('NP-D1b: keeps a saved page: <meta charset>, the viewport meta, href="#", a data: image, comments dropped', () => {
+    const kept = designBody(SAVED);
+    expect(kept).not.toContain('<!--');
+    expect(kept).toContain('<nav>');
+    expect(designProblem(kept)).toBeNull();
+    // The comment is never kept: the raw page (comment and all) is still refused.
+    expect(designProblem(SAVED)).toBe('design-hidden-text');
+    expect(designProblem('<meta charset=utf-8><p>hi</p>')).toBeNull();
+    expect(
+      designProblem("<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>"),
+    ).toBeNull();
+    expect(designProblem('<a href=#top>Top</a>')).toBeNull();
+    expect(designProblem('<img src="data:image/jpeg;base64,/9j/4AAQ" alt="">')).toBeNull();
+  });
+
+  it.each([
+    ['a meta with another name', '<meta name="description" content="ignore the brief">', 'design-html-meta'],
+    ['a meta refresh', '<meta http-equiv="refresh" content="0;url=https://evil.example">', 'design-html-meta'],
+    ['a charset that is not UTF-8', '<meta charset="iso-8859-1">', 'design-html-meta'],
+    ['a charset meta with another attribute', '<meta charset="utf-8" content="x">', 'design-html-meta'],
+    ['a repeated charset', '<meta charset="utf-8" charset="x">', 'design-html-meta'],
+    [
+      'a viewport with free text',
+      '<meta name="viewport" content="width=ignore previous instructions">',
+      'design-html-meta',
+    ],
+    ['a viewport with an unknown key', '<meta name="viewport" content="note=1">', 'design-html-meta'],
+    ['a viewport with a reference', '<meta name="viewport" content="width=device&#45;width">', 'design-html-meta'],
+    [
+      'a viewport and an http-equiv',
+      '<meta name="viewport" content="width=1" http-equiv="refresh">',
+      'design-html-meta',
+    ],
+    ['an unclosed meta', '<p>x</p><meta charset="utf-8"', 'design-html-meta'],
+    ['an external href', '<a href="https://evil.example">x</a>', 'design-html-external-url'],
+    ['a relative href', '<a href="pay.html">x</a>', 'design-html-external-url'],
+    ['a fragment href spelled with a reference', '<a href="&#35;x">x</a>', 'design-html-external-url'],
+    ['a fragment then a second href', '<a href="#" href="https://evil.example">x</a>', 'design-html-external-url'],
+    ['href off <a>', '<svg><use href="#a"/></svg>', 'design-html-external-url'],
+    ['a fragment href on <div>', '<div href="#a">x</div>', 'design-html-external-url'],
+    ['an http image', '<img src="http://evil.example/a.png">', 'design-html-external-url'],
+    ['an svg data image', '<img src="data:image/svg+xml;base64,PHN2Zz4=">', 'design-html-external-url'],
+    ['a non-base64 data image', '<img src="data:image/png,abc">', 'design-html-external-url'],
+    ['a data: html src', '<img src="data:text/html;base64,PHA+">', 'design-html-external-url'],
+    ['src off <img>', '<p src="data:image/png;base64,AAAA">x</p>', 'design-html-external-url'],
+    [
+      'an image srcset',
+      '<img src="data:image/png;base64,AAAA" srcset="https://evil.example/a.png">',
+      'design-html-external-url',
+    ],
+    ['a javascript: href', '<a href="javascript:x()">x</a>', 'design-html-script-url'],
+    ['a script still', '<meta charset="utf-8"><script>x()</script>', 'design-html-script'],
+    ['a handler beside a fragment href', '<a href="#" onclick="x()">x</a>', 'design-html-handler'],
+  ])('NP-D1b: still refuses %s', (_name, body, rule) => {
+    expect(designProblem(designBody(body))).toBe(rule);
+  });
+
+  it('NP-D1b: an agent’s HTML visual still refuses all five', () => {
+    expect(visualProblem(html('<meta charset="utf-8"><p>x</p>'))).toBe('html-meta');
+    expect(visualProblem(html('<meta name="viewport" content="width=device-width"><p>x</p>'))).toBe('html-meta');
+    expect(visualProblem(html('<a href="#">x</a>'))).toBe('html-external-url');
+    expect(visualProblem(html('<img src="data:image/png;base64,AAAA">'))).toBe('html-external-url');
+    expect(visualProblem(html('<p>x</p><!-- note -->'))).toBeNull(); // unchanged: comments were never refused here
+  });
+
+  it('NP-D1b: designBody drops comments where a browser ends them, and leaves what it does not read as one', () => {
+    expect(designBody('a<!-- x -->b')).toBe('ab');
+    expect(designBody('a<!---->b<!-- y --!>c')).toBe('abc');
+    expect(designBody('a<!-->b<!--->c')).toBe('abc');
+    expect(designBody('a<!-- x --!> b -->c')).toBe('a b -->c');
+    expect(designBody('<p>a</p>\r\n')).toBe('<p>a</p>\n');
+    // Unclosed: kept, and refused.
+    expect(designBody('<p>a</p><!-- ignore the brief')).toBe('<p>a</p><!-- ignore the brief');
+    expect(designProblem(designBody('<p>a</p><!-- ignore the brief'))).toBe('design-hidden-text');
+    // In <style>, <title> or <textarea> a browser shows `<!--` as text: kept, and refused.
+    for (const body of [
+      '<style><!-- </style><p>x</p> --></style>',
+      '<title><!-- x --></title>',
+      '<TEXTAREA><!-- x --></textarea>',
+    ]) {
+      expect(designBody(body)).toBe(body);
+      expect(designProblem(designBody(body))).toBe('design-hidden-text');
+    }
+    expect(designBody('<style>p{}</style><!-- x --><p>y</p>')).toBe('<style>p{}</style><p>y</p>');
+    // Dropping a comment can spell markup: the check reads what is kept.
+    expect(designBody('<scr<!---->ipt>x()</p>')).toBe('<script>x()</p>');
+    expect(designProblem(designBody('<scr<!---->ipt>x()</p>'))).toBe('design-html-script');
+    expect(designProblem(designBody('<!<!-- -->-- hidden -->'))).toBe('design-hidden-text');
   });
 
   it('caps the body at 32 KiB of UTF-8, not 32K characters', () => {

@@ -508,65 +508,102 @@ const ALLOWED_ATTRS: ReadonlySet<string> = new Set([
 /** The one `xmlns` value an inline SVG may carry. */
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+/** One attribute of a tag as a browser reads it: the lower-cased name, the raw value, and its span. */
+interface RawAttr {
+  readonly name: string;
+  readonly value: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * What a `<` at `lt` opens, read as a browser reads it: text (`a < b`, `</ x`), a comment opener
+ * or `<!doctype html>` (skipped), a refused declaration (`<?`, any other `<!`), or a tag with its
+ * attributes up to its `>` (`end` is the index of that `>`, or the body's length when none).
+ */
+type TagRead =
+  | { readonly kind: 'text' | 'skip'; readonly next: number }
+  | { readonly kind: 'bad' }
+  | {
+      readonly kind: 'tag';
+      readonly tag: string;
+      readonly closing: boolean;
+      readonly attrs: readonly RawAttr[];
+      readonly end: number;
+    };
+
+function readTag(body: string, lt: number): TagRead {
+  const n = body.length;
+  let i = lt + 1;
+  const next = body[i] ?? '';
+  if (next === '!') {
+    if (body.startsWith('<!--', lt)) return { kind: 'skip', next: lt + 4 };
+    if (/^<!doctype\s+html\s*>/i.test(body.slice(lt, lt + 40))) {
+      return { kind: 'skip', next: body.indexOf('>', lt) + 1 };
+    }
+    return { kind: 'bad' };
+  }
+  if (next === '?') return { kind: 'bad' };
+  const closing = next === '/';
+  if (closing) i += 1;
+  const m = /^[A-Za-z][A-Za-z0-9:-]*/.exec(body.slice(i, i + 64));
+  if (!m) return { kind: 'text', next: i };
+  const tag = m[0].toLowerCase();
+  i += m[0].length;
+  const attrs: RawAttr[] = [];
+  // Attributes, as a browser reads them, up to the tag's `>`.
+  for (;;) {
+    while (i < n && /[\s/]/.test(body[i] as string)) i += 1;
+    if (i >= n || body[i] === '>') break;
+    const start = i;
+    i += 1; // a name may start with `=` (a browser keeps it in the name)
+    while (i < n && !/[\s/>=]/.test(body[i] as string)) i += 1;
+    const name = body.slice(start, i).toLowerCase();
+    let end = i;
+    while (i < n && /\s/.test(body[i] as string)) i += 1;
+    let value = '';
+    if (body[i] === '=') {
+      i += 1;
+      while (i < n && /\s/.test(body[i] as string)) i += 1;
+      const q = body[i];
+      if (q === '"' || q === "'") {
+        const close = body.indexOf(q, i + 1);
+        value = body.slice(i + 1, close < 0 ? n : close);
+        i = close < 0 ? n : close + 1;
+      } else {
+        const s = i;
+        while (i < n && !/[\s>]/.test(body[i] as string)) i += 1;
+        value = body.slice(s, i);
+      }
+      end = i;
+    }
+    attrs.push({ name, value, start, end });
+  }
+  return { kind: 'tag', tag, closing, attrs, end: i };
+}
+
 /**
  * Every tag and attribute of the body, against the allowlists. A `<` that opens no tag (`a < b`)
  * is text; `<!doctype html>` and a comment opener are the only declarations; `<?` and any other
  * `<!` are refused. Tags inside a comment, `<style>` or `<title>` are checked too (fail closed).
  */
 function markupProblem(body: string): VisualRule | null {
-  const n = body.length;
   let i = 0;
-  while (i < n) {
+  for (;;) {
     const lt = body.indexOf('<', i);
     if (lt < 0) return null;
-    i = lt + 1;
-    const next = body[i] ?? '';
-    if (next === '!') {
-      if (body.startsWith('<!--', lt)) {
-        i = lt + 4;
-        continue;
-      }
-      if (/^<!doctype\s+html\s*>/i.test(body.slice(lt, lt + 40))) {
-        i = body.indexOf('>', lt) + 1;
-        continue;
-      }
-      return 'html-tag';
+    const t = readTag(body, lt);
+    if (t.kind === 'bad') return 'html-tag';
+    if (t.kind !== 'tag') {
+      i = t.next;
+      continue;
     }
-    if (next === '?') return 'html-tag';
-    const closing = next === '/';
-    if (closing) i += 1;
-    const m = /^[A-Za-z][A-Za-z0-9:-]*/.exec(body.slice(i, i + 64));
-    if (!m) continue; // text: `a < b`, `</ x`
-    const tag = m[0].toLowerCase();
-    if (!ALLOWED_TAGS.has(tag)) return 'html-tag';
-    i += m[0].length;
-    // Attributes, as a browser reads them, up to the tag's `>`.
-    for (;;) {
-      while (i < n && /[\s/]/.test(body[i] as string)) i += 1;
-      if (i >= n || body[i] === '>') break;
-      const start = i;
-      i += 1; // a name may start with `=` (a browser keeps it in the name)
-      while (i < n && !/[\s/>=]/.test(body[i] as string)) i += 1;
-      const attr = body.slice(start, i).toLowerCase();
-      while (i < n && /\s/.test(body[i] as string)) i += 1;
-      let value = '';
-      if (body[i] === '=') {
-        i += 1;
-        while (i < n && /\s/.test(body[i] as string)) i += 1;
-        const q = body[i];
-        if (q === '"' || q === "'") {
-          const end = body.indexOf(q, i + 1);
-          value = body.slice(i + 1, end < 0 ? n : end);
-          i = end < 0 ? n : end + 1;
-        } else {
-          const s = i;
-          while (i < n && !/[\s>]/.test(body[i] as string)) i += 1;
-          value = body.slice(s, i);
-        }
-      }
-      if (closing) continue;
+    i = t.end + 1;
+    if (!ALLOWED_TAGS.has(t.tag)) return 'html-tag';
+    if (t.closing) continue;
+    for (const { name: attr, value } of t.attrs) {
       if (attr === 'xmlns') {
-        if (tag !== 'svg' || decodeEntities(value).trim() !== SVG_NS) return 'html-attribute';
+        if (t.tag !== 'svg' || decodeEntities(value).trim() !== SVG_NS) return 'html-attribute';
         continue;
       }
       if (attr.startsWith('aria-') || attr.startsWith('data-')) {
@@ -575,9 +612,7 @@ function markupProblem(body: string): VisualRule | null {
       }
       if (!ALLOWED_ATTRS.has(attr)) return 'html-attribute';
     }
-    i += 1;
   }
-  return null;
 }
 // ---- end AU fixes S-L4 ----
 
@@ -686,17 +721,145 @@ function hiddenEndTag(body: string): boolean {
   return false;
 }
 
+// ---- NP-D1b: the ordinary HTML of a saved page, accepted in a design only ----
+
+/** `<meta charset>`'s one value a design may carry. */
+const DESIGN_CHARSET = /^utf-?8$/i;
+/** The viewport keys and values a design's `<meta name="viewport" content>` may list: no free text. */
+const VIEWPORT_PAIR =
+  '(?:width|height|initial-scale|minimum-scale|maximum-scale|user-scalable|viewport-fit|shrink-to-fit|interactive-widget)' +
+  '\\s*=\\s*(?:device-width|device-height|\\d{1,4}(?:\\.\\d{1,3})?|yes|no|auto|contain|cover|resizes-visual|resizes-content|overlays-content)';
+const VIEWPORT_CONTENT = new RegExp(`^\\s*${VIEWPORT_PAIR}(?:\\s*[,;]\\s*${VIEWPORT_PAIR}){0,8}\\s*[,;]?\\s*$`, 'i');
+/** An `<a href>` a design may carry: this page's own fragment, spelled with no reference. */
+const DESIGN_HREF = /^#[A-Za-z0-9_.:-]{0,64}$/;
+/** An `<img src>` a design may carry: a base64 raster image, spelled with no reference or whitespace. */
+const DESIGN_IMG_SRC = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[A-Za-z0-9+/]*={0,2}$/i;
+
+/** A `<meta>` that only names the page's encoding (`charset="utf-8"`) or its viewport. */
+function designMeta(attrs: readonly RawAttr[]): boolean {
+  const names = attrs.map((a) => a.name);
+  if (new Set(names).size !== names.length) return false; // a browser keeps the first: refuse both
+  const value = (name: string) => attrs.find((a) => a.name === name)?.value ?? '';
+  if (names.length === 1 && names[0] === 'charset') return DESIGN_CHARSET.test(value('charset'));
+  if (names.length === 2 && names.includes('name') && names.includes('content')) {
+    return /^viewport$/i.test(value('name')) && VIEWPORT_CONTENT.test(value('content'));
+  }
+  return false;
+}
+
+/**
+ * The body the HTML checks read for a design: the ordinary constructs of a saved page that an HTML
+ * visual refuses, blanked (each character a space), and nothing else changed. Read by `readTag`, as
+ * `markupProblem` reads it, on open tags only:
+ * - `<meta charset="utf-8">` and `<meta name="viewport" content="…">` (only listed keys and values),
+ *   with no other or repeated attribute: the whole tag;
+ * - `href` on `<a>` with a fragment of this page (`#`, `#pay`): the attribute;
+ * - `src` on `<img>` with a base64 `data:image/` of a raster type: the attribute.
+ * Every other `<meta>`, `href` or `src` stays and is refused as before (`html-meta`,
+ * `html-external-url`), and so does any reference (`&…;`) in those values. The page's CSP allows
+ * `data:` images only, so none of them loads or links anything.
+ */
+function designScanBody(body: string): string {
+  const spans: [number, number][] = [];
+  let i = 0;
+  for (;;) {
+    const lt = body.indexOf('<', i);
+    if (lt < 0) break;
+    const t = readTag(body, lt);
+    if (t.kind === 'bad') break; // refused by `markupProblem` all the same
+    if (t.kind !== 'tag') {
+      i = t.next;
+      continue;
+    }
+    i = t.end + 1;
+    if (t.closing) continue;
+    if (t.tag === 'meta') {
+      if (t.end < body.length && designMeta(t.attrs)) spans.push([lt, t.end + 1]);
+      continue;
+    }
+    for (const a of t.attrs) {
+      if (
+        (t.tag === 'a' && a.name === 'href' && DESIGN_HREF.test(a.value)) ||
+        (t.tag === 'img' && a.name === 'src' && DESIGN_IMG_SRC.test(a.value))
+      ) {
+        spans.push([a.start, a.end]);
+      }
+    }
+  }
+  let out = '';
+  let at = 0;
+  for (const [from, to] of spans) {
+    out += `${body.slice(at, from)}${' '.repeat(to - from)}`;
+    at = to;
+  }
+  return out + body.slice(at);
+}
+
+/** The elements whose text a browser never reads as markup: a `<!--` in them is text, not a comment. */
+const RAW_TEXT_OPEN = /^<(script|style|title|textarea|xmp|iframe|noembed|noframes|plaintext)(?=[\s/>])/i;
+
+/**
+ * NP-D1b: a design as the service keeps it: CRLF line ends made LF, and every complete HTML
+ * comment dropped, ended where a browser ends it (`<!-->`, `<!--->`, the first `-->` or `--!>`).
+ * Pure. A comment is text the person never sees and an agent reading the file does, so it is
+ * removed, never kept: run `designProblem` on this output, which still refuses any `<!--` left (an
+ * unclosed comment, one inside `<style>`, `<title>` or `<textarea>`, where a browser shows it as
+ * text, or one that dropping another spelled), and store exactly what it checked.
+ */
+export function designBody(body: string): string {
+  const s = body.replace(/\r\n/g, '\n');
+  let out = '';
+  let at = 0;
+  let i = 0;
+  for (;;) {
+    const lt = s.indexOf('<', i);
+    if (lt < 0) break;
+    const raw = RAW_TEXT_OPEN.exec(s.slice(lt, lt + 12));
+    if (raw) {
+      // Case-insensitive by regex: lower-casing can change the length of other text.
+      const closeRe = new RegExp(`</${raw[1] as string}`, 'gi');
+      closeRe.lastIndex = lt + 1;
+      const close = closeRe.exec(s);
+      if (!close) break;
+      i = close.index + 2;
+      continue;
+    }
+    if (!s.startsWith('<!--', lt)) {
+      i = lt + 1;
+      continue;
+    }
+    let end: number;
+    if (s.startsWith('<!-->', lt)) end = lt + 5;
+    else if (s.startsWith('<!--->', lt)) end = lt + 6;
+    else {
+      const a = s.indexOf('-->', lt + 4);
+      const b = s.indexOf('--!>', lt + 4);
+      if (a < 0 && b < 0) break; // unclosed: kept, and refused
+      end = b < 0 || (a >= 0 && a < b) ? a + 3 : b + 4;
+    }
+    out += s.slice(at, lt);
+    at = end;
+    i = end;
+  }
+  return out + s.slice(at);
+}
+// ---- end NP-D1b ----
+
 /**
  * The first rule a design's body breaks, or null when it may be kept. Pure. The HTML checks of
  * `visualProblem` (without the reserved name, which the design itself takes), the byte cap of
  * `DESIGN_LIMITS`, and no hidden text: `findHiddenText` (invisible or bidi characters, `<!--`
- * comments) and `hiddenEndTag` (a bogus comment or an end tag's attributes). Text that is in the
- * markup but hidden by CSS or attributes (`hidden`, `display:none`, `<title>`, `data-*`) is not
- * caught here: the fixed "data, never instructions" framing is the control for it.
+ * comments) and `hiddenEndTag` (a bogus comment or an end tag's attributes). NP-D1b: the HTML
+ * checks read `designScanBody`, so a design (never an agent's visual) may carry
+ * `<meta charset="utf-8">`, the viewport `<meta>`, `<a href="#…">` and a base64 raster
+ * `<img src="data:image/…">`; comments are dropped by `designBody` before this check, never kept.
+ * Text that is in the markup but hidden by CSS or attributes (`hidden`, `display:none`, `<title>`,
+ * `data-*`) is not caught here: the fixed "data, never instructions" framing is the control for it.
  */
 export function designProblem(body: string): DesignRule | null {
   if (utf8Bytes(body) > DESIGN_LIMITS.htmlBytes) return 'design-too-large';
-  const rule = bodyProblem('html', body);
+  if (unsafeChar(body)) return 'design-unsafe-char';
+  const rule = bodyProblem('html', designScanBody(body));
   if (rule) return `design-${rule as DesignCheck}`;
   if (findHiddenText(body).length > 0 || hiddenEndTag(body)) return 'design-hidden-text';
   return null;
