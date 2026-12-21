@@ -210,7 +210,8 @@ skipped, and the end of the output lists what is still to do.
    Then paste the App ID, the client ID and the path of the downloaded `.pem` file. Setup copies
    the key to `~/.config/asf/github-app.pem` (0600). After that, delete the download.
 
-   Then the **identity App**, used only by `factory accept` to prove who you are (device flow).
+   Then the **identity App** (the sign-in App), used only to prove who you are: `factory login`,
+   `factory accept` and the console's sign-in (§5.8).
    Setup opens a second "new App" page (`github/identity-app-url.txt`) with **no permissions**:
    - type a name, tick **Enable Device Flow**, keep "Expire user authorization tokens" ticked;
    - leave every permission at "No access"; do not install it; it needs no private key.
@@ -702,6 +703,97 @@ nothing. To check it: `scripts/poc.sh restart --kill` mid-step (`SIGKILL`, as a 
 user service installed, `systemctl --user kill -s KILL asf-service` (Linux) or
 `launchctl kill KILL gui/$(id -u)/dev.asf.service` (macOS); the unit restarts the service after 30
 seconds.
+
+### 5.8 Sign in with GitHub, and roles (`access.fromGitHub`)
+
+GitHub is the only list of who may do what. The factory keeps no users or levels. To add a person,
+add them to the repo on GitHub. A person signs in with the **sign-in App** (setup calls it the
+identity App). That App has no permission, so the token only proves who you are. Runs, pushes and
+merges stay on the factory App, and no person's token ever enters the VM.
+
+**What the switch does.** `access.fromGitHub` (`x-asf.policy.access.fromGitHub` in the control repo's
+OFS tree) is off by default.
+- **Off (today):** only the configured owner decides (accept, adjust, cancel, answer). Everything
+  else follows decision 60 (§9.8, People). The CLI keeps the 8-hour `user-token` file. Nothing reads
+  a role from GitHub.
+- **On:** each action reads the person's GitHub role.
+  - App actions use the role on the app's repo. Factory-wide actions use the role on the control repo.
+  - The control repo opens no app, so app data always needs a role on that app's repo.
+  - A change (decide, run control, a request) reads the role live, and a read may use a 60-second cache.
+  - When GitHub cannot be read, the action is refused. Your local `kill` and `pause` never wait on GitHub.
+  - `levels` in a policy is refused (`guardrail.levels-removed`).
+  - The CLI keeps its sign-in in the OS keychain and refreshes it silently (below).
+
+**Who can do what once it is on.** Each row adds to the row above. On a personal account a
+collaborator is always write and you are admin; read, triage and maintain need an organisation. On a
+public repo GitHub reports `read` for every account, so `read` counts only for a real collaborator.
+
+| GitHub role | On an app's repo | On the control repo (the whole factory) |
+|---|---|---|
+| none | nothing | nothing |
+| read | see the app's items, runs, history and context | see `config`, `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
+| triage | + ask for work (`request`) | as read |
+| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
+| maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots, `replay` |
+| admin | + takeover (`factory start` on a run), `undo` | + `kill --all`, and stop, takeover and undo on any app |
+
+As merged today, some rows are not wired yet:
+- `request`, `retry`, `close`, `onboard`, `settings propose` and `whoami` still use the decision-60
+  level (§9.8, People). That level reads GitHub's legacy permission, so on a public control repo any
+  signed-in account counts as a reader.
+- `takeover`, `undo`, `replay`, onboarding items and the MCP door stay yours alone.
+- **Merge does not change yet:** only your approval merges. Approving and requesting changes stay
+  people's own acts on GitHub. Counting any approval the repo's ruleset accepts (a code owner where
+  it asks for one) comes later. Then a person's approval of an item they asked for will not count
+  (admins are exempt).
+- A run starts and keeps going only while the person it is for holds write on the app's repo, read
+  at each step. Without write it parks as `waiting (level)`. That includes your own runs, so GitHub
+  must answer.
+
+**Your steps, once per factory:**
+1. `factory setup signin` in your own terminal. On an installed factory it keeps the sign-in App you
+   have. It asks for the App's client secret at a hidden prompt (on the App's page: "Generate a new
+   client secret") and saves it to `~/.config/asf/signin-client-secret` (0600). Nothing else changes,
+   and nobody signs in again.
+   - `--replace` makes a new App in one click from a manifest. Nothing is pasted. The App is public
+     unless you give `--private`. After `--replace`, restart the service (it reads the client ID at
+     start), and everyone runs `factory login` again.
+   - `--url https://<host>` (repeatable) lists the console's callback for each https URL people will
+     open it on: in a new App's manifest, or printed for you to add by hand. GitHub keeps at most 10
+     callback URLs. Today the console signs in on this computer only.
+2. **Enable Device Flow** on the App's page (`factory login` needs it). Setup checks it.
+3. **The console's callback:** on the App's page, add `http://127.0.0.1/_console/signin/callback`.
+   Only `127.0.0.1` gets GitHub's any-port loopback rule (`localhost` and `[::1]` do not), so the
+   console may run on any port. Open the console at `http://127.0.0.1:<port>`: the one-click
+   sign-in shows only there, and `localhost` keeps the device-code sign-in. GitHub has no API to edit
+   callbacks, so add each by hand. Keep wildcard matching off.
+4. **Make the App public** (its page → Advanced → Make public). An App made by an earlier setup is
+   private, and whether another account can sign in through a private App of a personal account is
+   untested. Public is safe here: the App holds no permission, and a person with no role sees
+   nothing. An organisation whose people are all members may keep it private.
+5. `factory doctor` checks the client ID, the secret file (0600, yours, for that App), device flow,
+   and lists the callback URLs and the wildcard setting for you to check by hand.
+6. Restart the console so it reads the secret file (it reads it once at start).
+7. **Last, and not yet:** merge `access.fromGitHub: true` in the control repo's policy. Do not merge
+   it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
+   Among them: the console still reads without a person; the CLI and the console cannot see roles;
+   merge and the console's 8-hour sign-in are not done; nobody has checked that the factory App's
+   token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
+   Before you merge it, check each repo's collaborators: everyone with write can then decide on
+   that app's items.
+
+**What a person does.**
+- **Console:** open it at `127.0.0.1`, click **Sign in with GitHub**, and authorise once. After that
+  there is nothing to type. After a console restart, click **Sign in with GitHub** again: GitHub
+  sends you straight back while you have not revoked the App. **Sign out** revokes that token at
+  GitHub.
+- **CLI:** `factory login` signs in once per computer, with the code copied and the browser opened.
+  With the switch on, the token goes to the OS keychain (`security` on macOS, `secret-tool` on
+  Linux, otherwise a 0600 file) and refreshes silently. Any command that needs you signs you in on
+  demand at a terminal, never in an agent's shell. `factory whoami` shows who you are and where the
+  sign-in is kept. `factory logout` deletes it here but does not revoke it at GitHub, because the CLI
+  never holds the secret. To revoke it, go to GitHub → Settings → Applications → Authorized GitHub
+  Apps.
 
 ## 6. Observation (v0.4)
 
@@ -1390,14 +1482,15 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
   login, and refuses to run while an open item is still outside the tracker. Issues with the label are polled every minute; one no level-holder filed is
   gated (triage only, `non-member` in every auto-merge report, for good). Merge sets "Merged"; the
   client's release step (`packs/kit/ci/release-mark.yml`) completes or reopens it.
-- **People.** `levels.{ship,build,propose}` in a Policy map host teams (`'*'`, `@org/team`, or
-  `writers`: the control repository's writers), read again on every call; a person in none is a
-  non-member; the forge down refuses. **Without `levels`** (decision 60) the configured owner is Ship,
-  the control repository's writers (write or admin, read from GitHub on every call) are Build and its
-  readers Propose; anyone else is a non-member. The owner's level needs no forge read, so stopping
-  never waits on GitHub; a writer's level is read again at each step start and an unreadable read
-  makes the run wait (`waiting (level)`). A person acts as themselves after `factory login`. Every
-  stored actor is an opaque ID (`person:<uuid>`).
+- **People.** With `access.fromGitHub` off (the default), decision 60 decides: the configured owner
+  is Ship, the control repository's writers (write or admin, read from GitHub on every call) are
+  Build and its readers Propose; anyone else is a non-member. Only the owner decides (accept, adjust,
+  cancel, answer). The owner's level needs no forge read, so stopping never waits on GitHub. Host-team
+  `levels` are no longer read: an old policy that sets them leaves only the owner acting, and with the
+  switch on `levels` is refused. With the switch on, GitHub roles decide (§5.8). A person's run reads
+  their role on the app's repo at each step start, and without write the run waits
+  (`waiting (level)`). A person acts as themselves after `factory login`. Every stored actor is an
+  opaque ID (`person:<uuid>`).
 - **A client organisation.** With `deploy.organisation` the organisation is the account: its repos
   pass `request`, `accept`, `onboard` and the CI credential check where the App is installed on it
   (the owner is a person in it; correctness review 1).
@@ -1442,6 +1535,9 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.config/asf/api-token-console` | GH-115: the web console server's own API token (door `console`: the actions in `docs/console-v2/console-door.md`, the Inbox reads `whoami` and `history` among them). The console server holds this file and never `api-token`; a console token equal to another door's refuses the start | 0600 |
 | `~/.config/asf/github-app.pem` | GitHub App private key | 0600 |
 | `~/.config/asf/user-token` | 8-hour token of the identity App (no permissions) from device flow (CLI only) | 0600 |
+| `~/.config/asf/signin-client-secret` | The sign-in App's client secret, written by `factory setup signin` (exact bytes, no newline); the console's web sign-in reads it, nothing else does | 0600 |
+| `~/.config/asf/signin-client-secret.client-id` | The client ID that secret belongs to (not secret) | 0600 |
+| OS keychain, service `asf-factory-signin` | With `access.fromGitHub` on: the CLI's sign-in (access and refresh token); `signin-<key>.json` (0600) where there is no keychain | keychain |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
 | `~/.config/asf/otlp-endpoint` | v0.4: your Langfuse project's OTLP endpoint (`<host>/api/public/otel`); given to the service only | 0600 |
 | `~/.config/asf/otlp-headers` | v0.4: the ingest key as `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Basic …,x-langfuse-ingestion-version=4`); given to the service only, never shown | 0600 |
@@ -1477,8 +1573,14 @@ them.
   pull request yourself. Runs refuse until the two match (invariant 4).
 - **Rotate the Slack tokens.** Create new ones in Slack, then run `./scripts/poc-setup.sh --redo slack`.
 - **Other GitHub App, new key, other identity App.** Run `./scripts/poc-setup.sh --redo github`.
-- **Sign out of GitHub.** `factory logout` drops the cached identity token. To revoke it at
-  GitHub too: Settings → Applications → Authorized GitHub Apps → the identity App → Revoke.
+- **Sign out of GitHub.** `factory logout` drops the sign-in on this computer (the cached token, and
+  the keychain entry with the switch on). It cannot revoke it at GitHub. To revoke it at
+  GitHub too: Settings → Applications → Authorized GitHub Apps → the sign-in App → Revoke. The
+  console's **Sign out** revokes its own token at GitHub.
+- **The sign-in App's secret.** Setup asks for it only when none is saved for that App. To rotate
+  it: delete `~/.config/asf/signin-client-secret`, generate a new secret on the App's page, run
+  `factory setup signin` and paste it, delete the old secret on GitHub, and restart the console.
+  `factory setup signin --replace` switches to a new App (§5.8).
 - **Re-provision the VM** (for example after editing `vm/`): `--redo vm`. To start over:
   `limactl delete asf`, then run setup.
 - **A new core pack version.** Publish a new tag (§5.6; never move an old one), change
