@@ -881,18 +881,22 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /**
    * The team call's `Caller`: the linked person at their level now, or (sign-in plan item 8) while
-   * `access.fromGitHub` is on, at their GitHub role for `status`, `needsYou` and `ask` (`request`
-   * keeps the level). The team views are not cut per app, so a partial view is refused (`whole`).
+   * `access.fromGitHub` is on, at their GitHub role for `status`, `needsYou` and `ask`, and (sign-in
+   * audit SA-1) for `request` on the repository of the app it asks of (`app`: the app already
+   * resolved, the one configured app when the chat named none). The team views are not cut per app,
+   * so a partial view is refused (`whole`).
    */
   async function teamCaller(
     name: TeamChatActionName,
     door: HttpDoor,
     p: { person: string; forgeId: number },
     input: TeamChatInput<TeamChatActionName>,
+    app?: string,
   ): Promise<Caller> {
-    if (name !== 'request' && o.roleGate && o.rolesOn?.() === true) {
+    if (o.roleGate && o.rolesOn?.() === true) {
       const key = (input as { key?: string }).key;
-      const g = await o.roleGate.check(p.forgeId, name, key !== undefined ? { key } : {}, { whole: true });
+      const gateInput = name === 'request' ? (app !== undefined ? { app } : {}) : key !== undefined ? { key } : {};
+      const g = await o.roleGate.check(p.forgeId, name, gateInput, { whole: true });
       if (!g.ok) {
         o.log.info('http.person_refused', { action: TEAM_CHAT_ACTIONS[name].name, door, rule: g.refusal.rule });
         throw new ApiError('refused', g.refusal.message, g.refusal.rule);
@@ -936,14 +940,16 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // CHT-1 at the service as well as the door: an unlinked chat account reaches no handler.
     const p = await team.resolve(input.chatUser);
     if (!p) throw new ApiError('forbidden', 'this chat account is not linked; type `/factory link`', 'unlinked');
-    const caller = await teamCaller(name, door, p, input);
+    // A request's app before the person check: with `access.fromGitHub` on, its repository's role
+    // decides (SA-1). None named and several configured: refused below, after the person check, as before.
+    const app = name === 'request' ? ((input as TeamChatInput<'request'>).app ?? team.soleApp()) : null;
+    const caller = await teamCaller(name, door, p, input, app ?? undefined);
     if (caller.person !== undefined && caller.person.opaqueId !== p.person) {
       throw new ApiError('forbidden', 'the link does not name this person', 'unlinked');
     }
     let out: unknown;
     if (name === 'request') {
       const i = input as TeamChatInput<'request'>;
-      const app = i.app ?? team.soleApp();
       if (app === null) throw new ApiError('invalid-input', 'name the app: `request --app <app> …`', 'app-needed');
       const handler = handlers.get('request');
       if (!handler) throw new ApiError('unavailable', 'action not available', 'no-handler');

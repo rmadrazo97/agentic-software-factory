@@ -20,8 +20,13 @@
 // fixed text and no opaque ID minted. With the switch off nothing here is called: the levels decide
 // and the forge is never asked for a role.
 //
-// The decisions (`accept`, `adjust`, `cancel`, `answer`) are item 7's (`intake/decision-role.ts`);
-// `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` keep the level check here.
+// The decisions (`accept`, `adjust`, `cancel`, `answer`) are item 7's (`intake/decision-role.ts`).
+// Sign-in audit SA-1: `request` (the app's `triage`), `retry` and `close` (the app's `write`) and `onboard`
+// (the control repository's `write` and `admin` on the repository it names) are judged here too: on
+// the level check they were the control repository's level, whatever the person held on the app (a
+// control-repository writer retried and closed any app's items, and on a public control repository
+// any GitHub account read as Propose and asked for work). `settingsPropose` and `whoami` keep the
+// level check.
 // Handlers still read `Caller.person.level`: the configured owner acts at `ship`, anyone else at
 // `build` (write and above) or `propose`, never `ship`. So `replay` (its handler needs Ship) stays
 // the owner's end to end; `takeover` and `undo` record against the configured owner, so this gate
@@ -33,6 +38,7 @@ import {
   type Repo,
   type RoleAction,
   type RoleNeed,
+  repoOfOnboardUrl,
   roleAtLeast,
   roleMeets,
   roleNeedFor,
@@ -49,6 +55,11 @@ export const RUN_READ_ROLE_ACTIONS: ReadonlySet<RoleAction> = new Set<RoleAction
   'replay',
   'takeover',
   'undo',
+  // Asking for work, deciding what runs again, onboarding (sign-in audit SA-1).
+  'request',
+  'retry',
+  'close',
+  'onboard',
   // Reads.
   'status',
   'needsYou',
@@ -139,7 +150,9 @@ export function roleReadIsLive(action: RoleAction, input: unknown): boolean {
   const i = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   if (action === 'config') return i.refresh === true;
   if (action === 'digest') return i.claimPost === true;
-  return ['kill', 'pause', 'resume', 'replay', 'takeover', 'undo'].includes(action);
+  return ['kill', 'pause', 'resume', 'replay', 'takeover', 'undo', 'request', 'retry', 'close', 'onboard'].includes(
+    action,
+  );
 }
 
 /** The level handlers still read off `Caller.person`: the owner `ship`, `write` and above `build`. */
@@ -260,7 +273,8 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
         return pass(null, v.visible);
       }
 
-      // `factory`: the control repository's role, and the named app's for `andApp`.
+      // `factory`: the control repository's role, the named app's for `andApp`, and for `target` the
+      // role on the repository the input names (`onboard`'s `repo` URL: "a repo they admin").
       const factoryRole = await roleOn(deps.controlRepo);
       if (factoryRole === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
       let appRole: GitHubRole | null = null;
@@ -270,11 +284,22 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
         if (r === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
         appRole = r;
       }
-      if (!roleMeets(need, { factoryRole, appRole })) {
+      let targetRole: GitHubRole | null = null;
+      if (need.target !== undefined) {
+        const url = typeof input === 'object' && input !== null ? (input as { repo?: unknown }).repo : undefined;
+        const target = typeof url === 'string' ? repoOfOnboardUrl(url) : null;
+        if (target === null) return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
+        const r = await roleOn(target);
+        if (r === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+        targetRole = r;
+      }
+      if (!roleMeets(need, { factoryRole, appRole, targetRole })) {
         return {
           ok: false,
           refusal:
-            factoryRole === null || (need.andApp !== undefined && appRole === null)
+            factoryRole === null ||
+            (need.andApp !== undefined && appRole === null) ||
+            (need.target !== undefined && targetRole === null)
               ? ROLE_GATE_REFUSALS.none
               : ROLE_GATE_REFUSALS.tooLow,
         };

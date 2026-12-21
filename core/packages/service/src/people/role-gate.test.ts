@@ -57,23 +57,23 @@ describe('the action list (plan items 7 and 8)', () => {
     const onLevels = (Object.keys(ACTION_ROLES) as RoleAction[]).filter(
       (a) => !RUN_READ_ROLE_ACTIONS.has(a) && !decisions.includes(a),
     );
-    expect(onLevels.sort()).toEqual(
-      [
-        'chatLinkCode',
-        'chatUnlink',
-        'chatWhoami',
-        'close',
-        'onboard',
-        'request',
-        'retry',
-        'settingsPropose',
-        'whoami',
-      ].sort(),
-    );
+    expect(onLevels.sort()).toEqual(['chatLinkCode', 'chatUnlink', 'chatWhoami', 'settingsPropose', 'whoami'].sort());
   });
 
   it('run control and the state-changing reads are live; other reads may use the 60 s cache', () => {
-    for (const a of ['kill', 'pause', 'resume', 'replay', 'takeover', 'undo'] as const) {
+    // Sign-in audit SA-1: asking for work, retry, close and onboard are changes too.
+    for (const a of [
+      'kill',
+      'pause',
+      'resume',
+      'replay',
+      'takeover',
+      'undo',
+      'request',
+      'retry',
+      'close',
+      'onboard',
+    ] as const) {
       expect(roleReadIsLive(a, {}), a).toBe(true);
     }
     expect(roleReadIsLive('config', { refresh: true })).toBe(true);
