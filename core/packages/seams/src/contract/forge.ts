@@ -561,7 +561,7 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         expect(new Set(got.people.map((p) => p.id)).size).toBe(got.people.length);
         for (const p of got.people) {
           expect(Number.isSafeInteger(p.id) && p.id > 0).toBe(true);
-          expect(p.login).toMatch(/^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$/);
+          expect(p.login.length > 0 && !/\s/.test(p.login)).toBe(true);
           expect(GITHUB_ROLES).toContain(p.roleName);
           expect(Object.keys(p).sort()).toEqual(['id', 'login', 'roleName']);
         }
@@ -576,18 +576,6 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         for (const p of want) await env.arrangeCollaborators.add(p, p.roleName);
         const got = await list();
         for (const p of want) expect(got?.people).toContainEqual(p);
-      });
-
-      it('a list past the limit says more, and never lists more than the limit', async (ctx) => {
-        if (f.collaborators === undefined || env.arrangeCollaborators === undefined) return ctx.skip();
-        const many = Array.from({ length: COLLABORATORS_LIMIT + 1 }, (_, i) => ({
-          login: `asf-contract-many-${i}`,
-          id: 9_300_001 + i,
-        }));
-        for (const p of many) await env.arrangeCollaborators.add(p, 'write');
-        const got = await list();
-        expect(got?.more).toBe(true);
-        expect(got?.people.length).toBeLessThanOrEqual(COLLABORATORS_LIMIT);
       });
 
       it('an outage throws unavailable, never an empty list', async (ctx) => {

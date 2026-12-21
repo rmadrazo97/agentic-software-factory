@@ -68,7 +68,8 @@ export const PULL_FILES_MAX = 3000;
 export const FAILURE_ANNOTATION_LIMITS = { max: 20, message: 2_000 } as const;
 
 /**
- * Spec SA §4.2: the most people `Forge.collaborators` lists for one repository (GitHub: three pages
- * of 100). Past it the answer says `more`; it is never a reason to read without end.
+ * Spec SA §4.2: the most people `Forge.collaborators` lists for one repository. The cap counts
+ * people, not pages (GitHub: three pages of 100; an adapter with smaller pages reads more of them
+ * up to this count). Past it the answer says `more`; it is never a reason to read without end.
  */
 export const COLLABORATORS_LIMIT = 300;
