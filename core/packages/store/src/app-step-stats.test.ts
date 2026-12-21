@@ -99,9 +99,10 @@ describe.skipIf(!baseUrl)('an app’s step stats', () => {
 
     expect(got.reviewWaits).toBe(0);
     await admin(
-      `UPDATE runs SET state = 'waiting', wait_kind = 'review', expires_at = now() + interval '1 day' WHERE id IN ($1, $2)`,
-      [a.run.id, other.run.id],
+      `UPDATE runs SET state = 'waiting', wait_kind = 'review', expires_at = now() + interval '1 day' WHERE id IN ($1, $2, $3)`,
+      [a.run.id, other.run.id, replay.run.id],
     );
+    // Only the app's own pipeline runs wait on review here: another app's and a replay run's are not counted.
     expect((await s.appStepStats('shop', { since: new Date(), recent: 1 })).reviewWaits).toBe(1);
 
     const capped = (await s.appStepStats('shop', { since: new Date(Date.now() - 30 * DAY), recent: 2 })).groups;
