@@ -71,7 +71,7 @@ import { validateCommand } from './commands/validate.js';
 import { validateOfsCommand } from './commands/validate-ofs.js';
 // AU-7: `factory vm toolchain sync`.
 import { vmToolchainSyncCommand } from './commands/vm.js';
-import { type Connection, connect } from './connect.js';
+import { type Connection, connect, withPersonDecisions } from './connect.js';
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT, type ExitCode } from './errors.js';
 import { line } from './render.js';
@@ -296,7 +296,11 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
   // end AU-14
   let conn: Connection | null = null;
   const api = async (): Promise<Connection> => {
-    conn ??= td.connection(await connect(deps)); // AU-14: a recording client
+    if (conn === null) {
+      const c = await connect(deps);
+      // signin 0.2: a decision (adjust, cancel, answer, takeover) names the signed-in person.
+      conn = td.connection({ ...c, client: withPersonDecisions(deps, c.client) }); // AU-14: a recording client
+    }
     return conn;
   };
   const run =

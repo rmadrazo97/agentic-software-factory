@@ -1,7 +1,7 @@
 // Local commands (plan §10): `start` (the launcher), `up` (start-up script), `logout` (drop the
 // cached user token). `validate` is in validate.ts.
-import { DEFAULT_INSTANCE } from '@asf/api';
-import { connect } from '../connect.js';
+import { type ApiClient, ApiError, DEFAULT_INSTANCE } from '@asf/api';
+import { connect, withPersonDecisions } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderFactoryStatus } from '../render.js';
@@ -40,7 +40,21 @@ export async function startCommand(
   key: string,
   o: { agent: string; reviewed?: string },
 ): Promise<ExitCode> {
-  const { client } = await connect(deps);
+  // signin 0.2: the takeover marker is a decision: it names the signed-in person. The launcher goes on
+  // without a marker when it is refused (the session gets no brief), so the refusal is printed here.
+  const signed = withPersonDecisions(deps, (await connect(deps)).client);
+  const client: ApiClient = {
+    ...signed,
+    takeover: async (input) => {
+      try {
+        return await signed.takeover(input);
+      } catch (e) {
+        const why = e instanceof CliError || e instanceof ApiError ? line(e.message) : 'it was refused';
+        deps.io.err(`factory: the takeover was not recorded: ${why}`);
+        throw e;
+      }
+    },
+  };
   const { session } = await client.config({});
   const start = await deps.loadLauncher();
   const outcome = await start(

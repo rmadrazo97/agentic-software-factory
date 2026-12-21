@@ -84,7 +84,8 @@ describe.skipIf(!hasDatabase)('(ap) text expiry', () => {
     expect((await w.store.listRuns({})).length).toBe(runsBefore);
 
     // The brief's reader: `factory start` takes the failed run over; its session reads `text-expired`.
-    await w.client.takeover({ key: failed.key, runId: failed.runId });
+    // signin 0.2: takeover is a decision: it names the owner's sign-in.
+    await w.personClient().takeover({ key: failed.key, runId: failed.runId });
     const bearer = await signIn(w, sessionUrl(w));
     const read = await tool(w, bearer, 'get_step_input', { key: failed.key }, sessionUrl(w));
     expect(read).toMatchObject({ ok: false, error: { error: { code: 'refused', rule: 'text-expired' } } });
