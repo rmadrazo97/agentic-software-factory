@@ -182,6 +182,24 @@ export interface Fault {
 }
 
 const ZERO = '0000000000000000000000000000000000000000';
+
+/** GitHub's legacy `permission` field for a role (`maintain` reads `write`, `triage` reads `read`). */
+const LEGACY_PERMISSION: Readonly<Record<string, string>> = { maintain: 'write', triage: 'read' };
+
+/** GitHub's `user.permissions` booleans for a role; a name it does not know grants nothing. */
+function rolePermissions(role: string): Record<string, boolean> {
+  const order = ['read', 'triage', 'write', 'maintain', 'admin'];
+  const at = order.indexOf(role);
+  const has = (r: string) => at >= 0 && at >= order.indexOf(r);
+  return {
+    admin: has('admin'),
+    maintain: has('maintain'),
+    push: has('write'),
+    triage: has('triage'),
+    pull: has('read'),
+  };
+}
+
 /** S-L6: GitHub Actions' App and bot user (who writes a workflow's statuses and check runs). */
 const GITHUB_ACTIONS_APP_ID = 15368;
 const ACTIONS_BOT = { id: 41898282, login: 'github-actions[bot]', type: 'Bot' } as const;
@@ -439,6 +457,13 @@ export class GitHubEmulator {
     else m.set(userId, role);
   }
 
+  /** A role set on `repo` for `userId` (the owner is `admin`), or null: not a collaborator. */
+  private roleOn(e: ERepo, userId: number): string | null {
+    const set = e.permissions.get(userId);
+    if (set !== undefined) return set === 'none' ? null : set;
+    return userId === e.ownerId ? 'admin' : null;
+  }
+
   setReadAccessDown(down: boolean): void {
     this.readAccessDown = down;
   }
@@ -552,7 +577,16 @@ export class GitHubEmulator {
     return (reply[1] as { token: string }).token;
   }
 
-  /** v0.8 (decision 60): user `userId`'s permission on `repo` (GitHub's `permission` field, raw). */
+  /** GitHub sign-in, plan item 5: makes `repo` public (false) or private: any account then reads it. */
+  setPrivate(repo: Repo, isPrivate: boolean): void {
+    this.repoOf(repo).private = isPrivate;
+  }
+
+  /**
+   * v0.8 (decision 60): user `userId`'s role on `repo` (`read`, `triage`, `write`, `maintain`,
+   * `admin`, `none`; any other string is sent raw). The answer carries the legacy `permission`
+   * field (folded), `role_name` and the `user.permissions` booleans, as GitHub does.
+   */
   setPermission(repo: Repo, userId: number, permission: string): void {
     this.repoOf(repo).permissions.set(userId, permission);
   }
@@ -932,8 +966,26 @@ export class GitHubEmulator {
       const login = decodeURIComponent(perm[1] as string).toLowerCase();
       const u = [...this.usersById.values()].find((x) => x.login.toLowerCase() === login);
       if (!u) return [404, { message: 'Not Found' }];
-      const p = e.permissions.get(u.id) ?? (u.id === e.ownerId ? 'admin' : 'none');
-      return [200, { permission: p, role_name: p, user: { id: u.id, login: u.login, type: 'User' } }];
+      const role = this.roleOn(e, u.id);
+      // A public repository answers `read` for any account (spike §1); only the check below tells.
+      const p = role ?? (e.private ? 'none' : 'read');
+      return [
+        200,
+        {
+          // GitHub's legacy field folds `maintain` into `write` and `triage` into `read`.
+          permission: LEGACY_PERMISSION[p] ?? p,
+          role_name: p,
+          user: { id: u.id, login: u.login, type: 'User', permissions: rolePermissions(p) },
+        },
+      ];
+    }
+    // GitHub sign-in, plan item 5: is a collaborator (204) or not (404), public or private.
+    const collab = /^\/collaborators\/([^/]+)$/.exec(rest);
+    if (collab && method === 'GET') {
+      if (this.readAccessDown) return [502, { message: 'Bad Gateway' }];
+      const login = decodeURIComponent(collab[1] as string).toLowerCase();
+      const u = [...this.usersById.values()].find((x) => x.login.toLowerCase() === login);
+      return u && this.roleOn(e, u.id) !== null ? [204] : [404, { message: 'Not Found' }];
     }
     if (rest === '' && method === 'GET') {
       return [

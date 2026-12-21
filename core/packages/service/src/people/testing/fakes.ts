@@ -2,6 +2,7 @@
 // decision 60, `Forge.permission`) and an in-memory `PersonStore`. Test code only.
 import { randomUUID } from 'node:crypto';
 import type { OrgRoster, Repo, RepoPermission } from '@asf/api';
+import type { RepoAccess } from '@asf/seams';
 import type { ForgePeople, PersonStore } from '../types.js';
 
 export class FakeTeams implements Required<ForgePeople> {
@@ -14,10 +15,11 @@ export class FakeTeams implements Required<ForgePeople> {
   permissionDown = false;
   readonly permissionCalls: { repo: Repo; userId: number }[] = [];
 
-  async permission(repo: Repo, userId: number): Promise<RepoPermission> {
+  async permission(repo: Repo, userId: number): Promise<RepoAccess> {
     this.permissionCalls.push({ repo, userId });
     if (this.permissionDown) throw new Error('forge unavailable');
-    return this.perms.get(userId) ?? 'none';
+    const permission = this.perms.get(userId) ?? 'none';
+    return { permission, roleName: permission === 'none' ? null : permission };
   }
 
   constructor(readonly org: string) {}

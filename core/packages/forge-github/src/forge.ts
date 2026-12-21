@@ -19,7 +19,7 @@ import type {
   Pr,
   ProtectedTree,
   Repo,
-  RepoPermission,
+  RepoAccess,
   Review,
 } from '@asf/seams';
 import { FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from '@asf/seams';
@@ -62,6 +62,7 @@ import {
   permissionOf,
   pullEventOf,
   reviewEventsOf,
+  roleOfBooleans,
   roster,
 } from './v08.js';
 
@@ -1197,10 +1198,17 @@ export class GitHubForge implements Forge {
    * the ID is resolved first (`GET /user/{id}`) and the answer's `user.id` must be that ID again (a
    * renamed login never answers for someone else). An unknown user is `none`; an answer off its
    * shape throws (fail closed). Both reads are conditional: a level is asked for on every poll.
+   *
+   * GitHub sign-in, plan item 5: `roleName` from the same answer's `user.permissions` booleans
+   * (`roleOfBooleans`). A public repository answers `pull` for any account (spike §1), so a bare
+   * `read` stands only when `GET /repos/{o}/{r}/collaborators/{login}` answers 204; a 404 or any
+   * failure of that check is `null` and never a throw, so `permission` reads exactly as before.
+   * A role above `read` needs no check: being public can only make an account look like a reader.
    */
-  async permission(r: Repo, userId: number): Promise<RepoPermission> {
+  async permission(r: Repo, userId: number): Promise<RepoAccess> {
     checkRepo(r);
     if (!Number.isSafeInteger(userId) || userId <= 0) throw new ForgeError('not-found', 'not a user ID');
+    const none: RepoAccess = { permission: 'none', roleName: null };
     const kit = this.kit(r);
     let login: unknown;
     try {
@@ -1214,11 +1222,11 @@ export class GitHubForge implements Forge {
       if (data.id !== userId) throw malformed('user');
       login = data.login;
     } catch (e) {
-      if (statusOf(e) === 404) return 'none';
+      if (statusOf(e) === 404) return none;
       throw toForgeError(e, 'GET user');
     }
     if (!isLogin(login)) throw malformed('user');
-    let data: { permission?: unknown; user?: { id?: unknown } | null };
+    let data: { permission?: unknown; user?: { id?: unknown; permissions?: unknown } | null };
     try {
       data = await this.conditional.one<typeof data>(
         kit,
@@ -1228,11 +1236,32 @@ export class GitHubForge implements Forge {
         { rawErrors: true },
       );
     } catch (e) {
-      if (statusOf(e) === 404) return 'none';
+      if (statusOf(e) === 404) return none;
       throw toForgeError(e, 'GET permission');
     }
     if (data.user?.id !== userId) throw malformed('permission');
-    return permissionOf(data.permission);
+    const permission = permissionOf(data.permission);
+    if (permission === 'none') return none;
+    let roleName = roleOfBooleans(data.user?.permissions);
+    if (roleName === 'read' && !(await this.isCollaborator(kit, r, login))) roleName = null;
+    return { permission, roleName };
+  }
+
+  /**
+   * `GET /repos/{o}/{r}/collaborators/{login}`: true only on 204. A 404 (not a collaborator: on a
+   * public repository, someone who reads only because it is public) and any failure are false.
+   */
+  private async isCollaborator(kit: Kit, r: Repo, login: string): Promise<boolean> {
+    try {
+      const { status } = await kit.request('GET /repos/{owner}/{repo}/collaborators/{username}', {
+        owner: r.owner,
+        repo: r.name,
+        username: login,
+      });
+      return status === 204;
+    } catch {
+      return false;
+    }
   }
 
   /**

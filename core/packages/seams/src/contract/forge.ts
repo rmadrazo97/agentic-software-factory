@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
+  GITHUB_ROLES,
   isRepoWriter,
   LOCKFILE_MAX_DEPTH,
   LOCKFILE_TABLE,
@@ -53,10 +54,11 @@ export interface ForgeContractEnv {
    */
   arrangeForeignComment?(n: number, body: string): Promise<void>;
   /**
-   * v0.8 (decision 60): gives user `userId` (created if the forge needs a user) permission `p` on
-   * `repo`. Optional: without it only the owner and the unknown user are checked.
+   * v0.8 (decision 60): gives user `userId` (created if the forge needs a user) role `p` on `repo`.
+   * GitHub sign-in, plan item 5: `triage` and `maintain` too (their legacy permission reads `read`
+   * and `write`). Optional: without it only the owner and the unknown user are checked.
    */
-  arrangePermission?(userId: number, p: 'write' | 'read'): Promise<void>;
+  arrangePermission?(userId: number, p: 'write' | 'read' | 'triage' | 'maintain'): Promise<void>;
   /**
    * v1.x ASK (spike ASK-S1): scripts `canRead` for `repo`: grant or revoke a user's read access, and
    * take the forge's answer down. Optional: without it the four read-access cases are skipped.
@@ -482,14 +484,28 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
     });
 
     it('v0.8 (decision 60): permission: the owner writes, an unknown user is none, scripted levels read back', async () => {
-      expect(REPO_PERMISSIONS).toContain(await f.permission(r, env.user.id));
-      expect(isRepoWriter(await f.permission(r, env.user.id))).toBe(true);
-      expect(await f.permission(r, 2_000_000_007)).toBe('none');
+      const own = await f.permission(r, env.user.id);
+      expect(REPO_PERMISSIONS).toContain(own.permission);
+      expect(isRepoWriter(own.permission)).toBe(true);
+      expect(await f.permission(r, 2_000_000_007)).toEqual({ permission: 'none', roleName: null });
       if (env.arrangePermission) {
         await env.arrangePermission(3301, 'write');
         await env.arrangePermission(3302, 'read');
-        expect(await f.permission(r, 3301)).toBe('write');
-        expect(await f.permission(r, 3302)).toBe('read');
+        expect(await f.permission(r, 3301)).toEqual({ permission: 'write', roleName: 'write' });
+        expect(await f.permission(r, 3302)).toEqual({ permission: 'read', roleName: 'read' });
+      }
+    });
+
+    it('GitHub sign-in (plan item 5): roleName is a GitHub role or null, never folded like permission', async () => {
+      const own = await f.permission(r, env.user.id);
+      expect(own.roleName === null || (GITHUB_ROLES as readonly string[]).includes(own.roleName)).toBe(true);
+      // The owner writes, so it holds a role at least `write`.
+      expect(['write', 'maintain', 'admin']).toContain(own.roleName);
+      if (env.arrangePermission) {
+        await env.arrangePermission(3303, 'triage');
+        await env.arrangePermission(3304, 'maintain');
+        expect(await f.permission(r, 3303)).toEqual({ permission: 'read', roleName: 'triage' });
+        expect(await f.permission(r, 3304)).toEqual({ permission: 'write', roleName: 'maintain' });
       }
     });
 
