@@ -268,7 +268,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "config": {
       "input": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
-      "output": "2ed2cfd99974a1acdc7baba83c51bf5bb6583987691a1890f95df19fe4a12f99",
+      "output": "7f3703c2d4d73a78ecbc299f6b23156cb0737ff400ae4040440cc5f8aab90c48",
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
@@ -325,7 +325,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     "whoami": {
       "consoleInput": "a82f1da07107646410e52bba03408a95028bf2b75c28a12d3a467673b112a8c7",
       "input": "32062bdb9024160d3b9816f12ba2f337808ee107449f8bf08d55b0026944f51e",
-      "output": "89bfbb0eec2d9228e4b3083bfabc61300146c5141b450e1be7d472152fd5235a",
+      "output": "2f0e12466c7e2635554821f4f7be9477f7bff9ed7b53395164b86ddbec913e3c",
     },
   },
   "mcpTools": {

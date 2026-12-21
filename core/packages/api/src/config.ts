@@ -882,6 +882,12 @@ export const ConfigViewSchema = z
      * service.
      */
     context: z.object({ autoMerge: z.boolean() }).strict().optional(),
+    /**
+     * GitHub sign-in F1: whether GitHub's roles decide who may do what (`policy.spec.access.fromGitHub`,
+     * decision github-signin §5.5). false: the owner is the only decider, as before. Read-only. Absent:
+     * no applied config, or an older service.
+     */
+    access: z.object({ fromGitHub: z.boolean() }).strict().optional(),
     sandbox: z
       .object({
         adapter: z.string().regex(/^[a-z0-9-]{1,40}$/),
