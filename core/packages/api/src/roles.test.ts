@@ -55,6 +55,25 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
     expect(roleNeedFor('kill')).toEqual({ scope: 'factory', role: 'admin' });
   });
 
+  it('an input holding two kill shapes gets the wider need', () => {
+    expect(roleNeedFor('kill', { key: 'ASF-1', all: true })).toEqual({ scope: 'factory', role: 'admin' });
+    expect(roleNeedFor('kill', { key: 'ASF-1', app: 'shop' })).toEqual({ scope: 'app', role: 'maintain' });
+    expect(roleNeedFor('resume', { app: 'shop', extra: 1 })).toEqual({ scope: 'factory', role: 'maintain' });
+  });
+
+  it("the factory's view of one app needs read on both repositories; machines need maintain", () => {
+    for (const a of ['pipeline', 'skills', 'agents'] as const) {
+      const need = roleNeedFor(a);
+      expect(roleMeets(need, { factoryRole: 'read', appRole: 'read' })).toBe(true);
+      expect(roleMeets(need, { factoryRole: 'admin', appRole: null })).toBe(false);
+      expect(roleMeets(need, { factoryRole: null, appRole: 'admin' })).toBe(false);
+    }
+    for (const a of ['machines', 'slots', 'vmToolchains'] as const) {
+      expect(roleMeets(roleNeedFor(a), { factoryRole: 'write' })).toBe(false);
+      expect(roleMeets(roleNeedFor(a), { factoryRole: 'maintain' })).toBe(true);
+    }
+  });
+
   it('a write collaborator decides on their app but cannot undo, take over, pause or stop everything', () => {
     const w = { appRole: 'write', factoryRole: null } as const;
     expect(roleMeets(roleNeedFor('accept'), w)).toBe(true);

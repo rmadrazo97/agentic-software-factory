@@ -11,6 +11,8 @@ import type { ActionName, OptionalActionName } from './actions.js';
  * GitHub's repository roles, weakest first. A custom role counts as its base role. On a personal
  * account a collaborator is always `write` and the owner `admin`; `read`, `triage` and `maintain`
  * need an organisation. Not a role: no access at all, which is `null` wherever a role is held.
+ * On a public repository GitHub answers `read` for any account (spike §1), so whoever reads a role
+ * counts `read` only when the collaborator check answers 204, and `null` otherwise.
  */
 export const GITHUB_ROLES = ['read', 'triage', 'write', 'maintain', 'admin'] as const;
 export type GitHubRole = (typeof GITHUB_ROLES)[number];
@@ -36,7 +38,8 @@ export type RoleScope = (typeof ROLE_SCOPES)[number];
  * What one action needs. `role` is on the `scope`'s repository (absent for `person`).
  * `orFactory`: a control-repository role that also suffices, whatever the app (admin's "undo and
  * takeover anywhere"). `target`: a role the person must also hold on the repository the input
- * names (`onboard`: "a repo they admin").
+ * names (`onboard`: "a repo they admin"). `andApp`: a role the person must also hold on the
+ * repository of the app the input names (a factory view of one app: the control repo opens no app).
  */
 export type RoleNeed =
   | { readonly scope: 'person' }
@@ -45,6 +48,7 @@ export type RoleNeed =
       readonly role: GitHubRole;
       readonly orFactory?: GitHubRole;
       readonly target?: GitHubRole;
+      readonly andApp?: GitHubRole;
     };
 
 /** An action whose need depends on which of its input shapes was sent (`kill`, `resume`). */
@@ -64,9 +68,14 @@ const factory = (role: GitHubRole) => ({ scope: 'factory', role }) as const;
  * The role each action needs (§5.5). Reads are `read`; asking for work is `triage`; deciding
  * (accept, adjust, cancel, answer, retry, close, stop one item) is `write`; pausing, resuming and
  * killing one app is `maintain`; undo, takeover and stopping everything are `admin`. Choices the
- * section leaves open, each the stricter reading:
+ * section leaves open:
  * - `close` closes an agent-raised item, never a person's own request, so it is a decision (`write`).
- * - `pipeline`, `skills` and `agents` name an app, so they need `read` on that app's repository.
+ * - Triage's "close own requests" has no row yet: `cancel` is `write` for everyone, the requester
+ *   included, until the decision gates (plan item 7) can see who asked.
+ * - `pipeline`, `skills` and `agents` are the control repository's `read` (§5.5) and, because they
+ *   name an app, also that app's `read`.
+ * - `machines`, `slots` and `vmToolchains` are the control repository's `maintain` (§5.5 lists
+ *   machines there), reads included.
  * - `replay` names a runner, not an app, so it is the control repository's `maintain`.
  * - `digest` and `operations` are factory-wide, so they are the control repository's `read`.
  * - The chat-link actions are `person`: they link an account, and every action after them is checked.
@@ -112,18 +121,19 @@ export const ACTION_ROLES = {
   onboard: { ...factory('write'), target: 'admin' },
   settingsPropose: factory('write'),
   operations: factory('read'),
-  machines: factory('read'),
-  vmToolchains: factory('read'),
-  slots: factory('read'),
+  machines: factory('maintain'),
+  vmToolchains: factory('maintain'),
+  slots: factory('maintain'),
+  // The factory's view of one app.
+  pipeline: { ...factory('read'), andApp: 'read' },
+  skills: { ...factory('read'), andApp: 'read' },
+  agents: { ...factory('read'), andApp: 'read' },
   // Optional reads of one app or across apps.
   ask: apps('read'),
   learnSuggestions: apps('read'),
   externalStatus: apps('read'),
   contextFiles: app('read'),
   contextFile: app('read'),
-  pipeline: app('read'),
-  skills: app('read'),
-  agents: app('read'),
   // Chat account linking.
   chatWhoami: person,
   chatLinkCode: person,
@@ -131,37 +141,40 @@ export const ACTION_ROLES = {
 } as const satisfies Record<RoleAction, RoleNeed | RoleNeedByInput>;
 
 /**
- * The need of one call. `kill`: `{key}`, `{app}` or `{all}`. `resume`: `{app}`, else everything.
- * Any other action ignores `input`. An input that matches no shape needs the control repository's
- * `admin` (fail closed): the action's own schema refuses it first anyway.
+ * The need of one call. `kill`: `{all}`, `{app}` or `{key}`, the widest key first, so an input
+ * holding two never gets the weaker need. `resume`: `{app}` alone is one app; anything else is
+ * everything. Any other action ignores `input`. A `kill` input with none of the three keys needs
+ * the control repository's `admin` (fail closed): the action's own schema refuses it first anyway.
  */
 export function roleNeedFor(action: RoleAction, input?: unknown): RoleNeed {
   const row: RoleNeed | RoleNeedByInput = ACTION_ROLES[action];
   if (!('byInput' in row)) return row;
-  const has = (k: string) => typeof input === 'object' && input !== null && k in input;
-  if (action === 'kill') {
-    if (has('key')) return ACTION_ROLES.kill.byInput.key;
-    if (has('app')) return ACTION_ROLES.kill.byInput.app;
-    if (has('all')) return ACTION_ROLES.kill.byInput.all;
+  const keys = typeof input === 'object' && input !== null ? Object.keys(input) : [];
+  if (action === 'resume') {
+    return keys.length === 1 && keys[0] === 'app' ? ACTION_ROLES.resume.byInput.app : ACTION_ROLES.resume.byInput.all;
   }
-  if (action === 'resume') return has('app') ? ACTION_ROLES.resume.byInput.app : ACTION_ROLES.resume.byInput.all;
+  if (keys.includes('all')) return ACTION_ROLES.kill.byInput.all;
+  if (keys.includes('app')) return ACTION_ROLES.kill.byInput.app;
+  if (keys.includes('key')) return ACTION_ROLES.kill.byInput.key;
   return factory('admin');
 }
 
 /**
- * Whether the roles held meet a need. `appRole` is the role on the app's repository (`app`, and
- * each app for `apps`), `factoryRole` on the control repository, `targetRole` on the repository an
- * `onboard` names. `null` or absent holds nothing.
+ * Whether the roles held meet a need. `appRole` is the role on the app's repository (`app`, each
+ * app for `apps`, and `andApp`), `factoryRole` on the control repository, `targetRole` on the
+ * repository an `onboard` names. `null` or absent holds nothing.
  */
 export function roleMeets(
   need: RoleNeed,
   held: { appRole?: GitHubRole | null; factoryRole?: GitHubRole | null; targetRole?: GitHubRole | null },
 ): boolean {
   if (need.scope === 'person') return true;
-  const own = need.scope === 'factory' ? (held.factoryRole ?? null) : (held.appRole ?? null);
+  const appRole = held.appRole ?? null;
+  const factoryRole = held.factoryRole ?? null;
+  const own = need.scope === 'factory' ? factoryRole : appRole;
   const base =
-    roleAtLeast(own, need.role) ||
-    (need.orFactory !== undefined && roleAtLeast(held.factoryRole ?? null, need.orFactory));
+    roleAtLeast(own, need.role) || (need.orFactory !== undefined && roleAtLeast(factoryRole, need.orFactory));
   if (!base) return false;
+  if (need.andApp !== undefined && !roleAtLeast(appRole, need.andApp)) return false;
   return need.target === undefined || roleAtLeast(held.targetRole ?? null, need.target);
 }
