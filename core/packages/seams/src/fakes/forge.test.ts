@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { forgeContract } from '../contract/forge.js';
 import { ForgeError } from '../errors.js';
@@ -18,6 +19,12 @@ forgeContract('FakeForge', async () => {
     repo,
     user,
     reviewUser,
+    arrangeReviewUserPr: async () => {
+      const branch = `review-user-${randomUUID()}`;
+      const headSha = await forge.pushAs(repo, branch, { authorId: reviewUser.id, files: { 'own.txt': 'own\n' } });
+      const pr = await forge.openPrAs(repo, { branch, title: 'own', authorId: reviewUser.id });
+      return { n: pr.number, headSha };
+    },
     expiredUserToken: 'gho_expired-user-token',
     arrangeTag: async (tag, files) => {
       const commit = await commitFiles(forge.originDir(repo), {
@@ -304,11 +311,41 @@ describe('FakeForge scripting', () => {
         expect(String((e as Error).message)).not.toContain('ghu_');
       }
       forge.refuseReviews(repo, null);
+      // A commit of the repo but not of the pull request: another branch's, or the default head.
+      const other = await forge.pushAs(repo, 'elsewhere', { authorId: 7, files: { 'c.txt': 'c\n' } });
+      await expect(send(undefined, other)).rejects.toMatchObject({ code: 'review-rejected' });
+      await expect(send(undefined, (await forge.defaultBranch(repo)).sha)).rejects.toMatchObject({
+        code: 'review-rejected',
+      });
+      // The person's own pull request.
+      forge.addReviewUser('ghu_author-review', { login: 'author', id: 4004 });
+      const own = await forge.pushAs(repo, 'own', { authorId: 4004, files: { 'o.txt': 'o\n' } });
+      const ownPr = await forge.openPrAs(repo, { branch: 'own', title: 'own', authorId: 4004 });
+      await expect(
+        forge.submitReview(repo, ownPr.number, { token: 'ghu_author-review', event: 'APPROVE', commitSha: own }),
+      ).rejects.toMatchObject({ code: 'review-rejected' });
       forge.revokeReviewUser('ghu_owner-review');
-      await expect(send()).rejects.toMatchObject({ code: 'bad-token' });
-      await expect(forge.verifyReviewSession('ghu_owner-review')).rejects.toMatchObject({ code: 'bad-token' });
+      for (const p of [send(), forge.verifyReviewSession('ghu_owner-review')]) {
+        const e = await p.then(
+          () => null,
+          (x: unknown) => x,
+        );
+        expect(e).toMatchObject({ code: 'bad-token' });
+        expect(String((e as Error).message)).not.toContain('ghu_');
+      }
+      expect(forge.reviewVerifyCalls).toBe(1);
+      expect(forge.reviewSubmitCalls).toBe(9);
       expect(forge.submittedReviews).toEqual([]);
       expect(await forge.reviews(repo, n)).toEqual([]);
+      await forge.cleanup();
+    });
+
+    it('a token is either a sign-in token or a review token, never both', async () => {
+      const forge = new FakeForge();
+      forge.addUser('gho_sign-in', forge.owner);
+      expect(() => forge.addReviewUser('gho_sign-in', forge.owner)).toThrow();
+      forge.addReviewUser('ghu_review', forge.owner);
+      expect(() => forge.addUser('ghu_review', forge.owner)).toThrow();
       await forge.cleanup();
     });
 

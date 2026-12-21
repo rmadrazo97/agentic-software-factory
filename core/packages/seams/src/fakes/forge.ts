@@ -237,6 +237,7 @@ export class FakeForge implements Forge {
    * IdP's tokens carry one).
    */
   addUser(token: string, user: { login: string; id: number }, opts: { expiresAt?: Date } = {}): void {
+    if (this.reviewUsers.has(token)) throw new Error('a review token cannot also be a sign-in token');
     this.users.set(token, { login: user.login, id: user.id, expiresAt: opts.expiresAt ?? null });
   }
 
@@ -874,8 +875,10 @@ export class FakeForge implements Forge {
 
   /** Review-client tokens: kept apart from `users`, so neither kind passes as the other. */
   private readonly reviewUsers = new Map<string, { login: string; id: number }>();
-  /** Every review token checked or used (counts only; never store real tokens here). */
+  /** Every `verifyReviewSession` call (counts only; never store real tokens here). */
   reviewVerifyCalls = 0;
+  /** Every `submitReview` call, accepted or not (counts only). */
+  reviewSubmitCalls = 0;
   /** Every review `submitReview` accepted, in order. No token is kept. */
   readonly submittedReviews: {
     repo: Repo;
@@ -891,6 +894,7 @@ export class FakeForge implements Forge {
 
   /** A review-client token `verifyReviewSession` and `submitReview` accept, for `user`. */
   addReviewUser(token: string, user: { login: string; id: number }): void {
+    if (this.users.has(token)) throw new Error('a sign-in token cannot also be a review token');
     this.reviewUsers.set(token, { login: user.login, id: user.id });
   }
 
@@ -917,12 +921,13 @@ export class FakeForge implements Forge {
   }
 
   /**
-   * As GitHub: the token must be a review token; the pull request must be open; `commitSha` must
-   * be a commit of the repo; a request for changes needs a body. The review is the person's: it is
+   * As GitHub: the token must be a review token; the pull request must be open and not the
+   * person's own; `commitSha` must be a commit of the pull request (reachable from its head, not
+   * from the default branch); a request for changes needs a body. The review is the person's: it is
    * listed by `reviews` and counts for the merge guard and the rules like any person's review.
    */
   async submitReview(r: Repo, n: number, i: ReviewSubmission): Promise<{ id: number; url: string }> {
-    this.reviewVerifyCalls += 1;
+    this.reviewSubmitCalls += 1;
     const u = typeof i.token === 'string' && i.token ? this.reviewUsers.get(i.token) : undefined;
     if (!u) throw new ForgeError('bad-token', 'the review session was not accepted');
     const s = this.state(r);
@@ -933,12 +938,18 @@ export class FakeForge implements Forge {
     const p = this.pr(r, n);
     const rejected = (): ForgeError => new ForgeError('review-rejected', 'the forge refused the review');
     if (refusal === 'review-rejected' || p.state !== 'open') throw rejected();
+    if (u.id === p.authorId) throw rejected();
     if (i.event !== 'APPROVE' && i.event !== 'REQUEST_CHANGES') throw rejected();
     const body = i.body ?? '';
     if (i.event === 'REQUEST_CHANGES' && body.trim() === '') throw rejected();
     if (typeof i.commitSha !== 'string' || !/^[0-9a-f]{40}$/.test(i.commitSha)) throw rejected();
     const known = await git(['cat-file', '-e', `${i.commitSha}^{commit}`], { gitDir: s.origin, check: false });
     if (known.code !== 0) throw rejected();
+    const head = await revParse(s.origin, `refs/heads/${p.headRef}`);
+    const main = await revParse(s.origin, `refs/heads/${s.defaultBranch}`);
+    const reaches = async (tip: string): Promise<boolean> =>
+      (await git(['merge-base', '--is-ancestor', i.commitSha, tip], { gitDir: s.origin, check: false })).code === 0;
+    if (!head || !(await reaches(head)) || (main && (await reaches(main)))) throw rejected();
     const id = this.nextReviewId++;
     const url = `https://forge.invalid/${r.owner}/${r.name}/pull/${n}#pullrequestreview-${id}`;
     const review: Review = {

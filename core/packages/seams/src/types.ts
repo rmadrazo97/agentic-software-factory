@@ -657,6 +657,9 @@ export interface Forge {
    * review token (GitHub: `POST /repos/{o}/{r}/pulls/{n}/reviews` with `commit_id`). Besides
    * `verifyReviewSession`'s `GET /user`, the only call made with a person's token. No retry. The
    * review then appears in `reviews` as the person's, with `id` and `url` as answered here.
+   * It makes no client check of its own: the caller runs `verifyReviewSession` on the same token
+   * first, in the same action, and refuses on any failure there. A token of another client may get
+   * `bad-token` or `not-accessible` here (GitHub cannot tell it from a missing installation).
    * Throws `ForgeError`: `bad-token` (token refused), `review-rejected` (the forge said no: a closed
    * pull request, a commit not in it, the person's own pull request), `not-accessible` (the review
    * client cannot reach the repo: on GitHub, the review App is not installed there), `not-found`,

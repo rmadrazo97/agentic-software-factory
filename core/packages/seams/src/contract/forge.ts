@@ -55,6 +55,12 @@ export interface ForgeContractEnv {
    */
   reviewUser?: { token: string; login: string; id: number };
   /**
+   * Console reviews (RV-3): opens an open pull request on `repo` authored by `reviewUser` (a branch
+   * and commit of its own), and returns its number and head. Optional: without it the self-review
+   * case is skipped.
+   */
+  arrangeReviewUserPr?(): Promise<{ n: number; headSha: string }>;
+  /**
    * v0.3 (§3.3, request V3-11): posts `body` on PR `n` as another author (a person). Optional:
    * without it the foreign-comment part of the `ownComments` case is skipped.
    */
@@ -98,6 +104,22 @@ async function isForgeError(p: Promise<unknown>, code: ForgeError['code']): Prom
   );
   expect(e, `expected ForgeError(${code})`).toBeInstanceOf(ForgeError);
   expect((e as ForgeError).code).toBe(code);
+}
+
+/**
+ * A `ForgeError` with one of `codes`, whose message carries none of `secrets` and no `ghu_`/`gho_`
+ * token at all.
+ */
+async function refused(p: Promise<unknown>, codes: readonly ForgeError['code'][], secrets: string[]): Promise<void> {
+  const e = await p.then(
+    () => null,
+    (x: unknown) => x,
+  );
+  expect(e, `expected ForgeError(${codes.join(' | ')})`).toBeInstanceOf(ForgeError);
+  expect(codes).toContain((e as ForgeError).code);
+  const text = `${(e as Error).message} ${String((e as Error).stack ?? '')}`;
+  for (const x of secrets) if (x) expect(text).not.toContain(x);
+  expect(text).not.toMatch(/gh[uo]_/);
 }
 
 export function forgeContract(name: string, make: () => Promise<ForgeContractEnv>): void {
@@ -421,10 +443,11 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       const ru = env.reviewUser;
       if (ru === undefined || f.verifyReviewSession === undefined) return t.skip();
       await expect(f.verifyReviewSession(ru.token)).resolves.toEqual({ login: ru.login, id: ru.id });
-      await isForgeError(f.verifyReviewSession(env.user.token), 'bad-token');
-      await isForgeError(f.verifyUserSession(ru.token), 'bad-token');
-      await isForgeError(f.verifyReviewSession('ghu_not-a-real-token'), 'bad-token');
-      await isForgeError(f.verifyReviewSession(''), 'bad-token');
+      const secrets = [ru.token, env.user.token, 'ghu_not-a-real-token'];
+      await refused(f.verifyReviewSession(env.user.token), ['bad-token'], secrets);
+      await refused(f.verifyUserSession(ru.token), ['bad-token'], secrets);
+      await refused(f.verifyReviewSession('ghu_not-a-real-token'), ['bad-token'], secrets);
+      await refused(f.verifyReviewSession(''), ['bad-token'], secrets);
     });
 
     it('RV-3: submitReview files the person’s review on the given commit; reviews lists it', async (t) => {
@@ -436,14 +459,18 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       await f.push(r, gitDir, c1, branch, null);
       const pr = await f.openOrUpdatePR(r, { branch, title: 'ASF-7: review me', body: '' });
 
-      // A sign-in token is no review token; a request for changes needs a note.
-      await isForgeError(
+      // A sign-in token is no review token (refused as either code: the caller has run
+      // `verifyReviewSession` first); a request for changes needs a note.
+      const secrets = [ru.token, env.user.token];
+      await refused(
         f.submitReview(r, pr.number, { token: env.user.token, event: 'APPROVE', commitSha: c1 }),
-        'bad-token',
+        ['bad-token', 'not-accessible'],
+        secrets,
       );
-      await isForgeError(
+      await refused(
         f.submitReview(r, pr.number, { token: ru.token, event: 'REQUEST_CHANGES', commitSha: c1, body: '' }),
-        'review-rejected',
+        ['review-rejected'],
+        secrets,
       );
 
       const asked = await f.submitReview(r, pr.number, {
@@ -471,6 +498,48 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         if (x.submittedAt !== undefined) expect(x.submittedAt).toBeInstanceOf(Date);
       }
       if (mine[0]?.url !== undefined) expect(mine[0].url).toBe(asked.url);
+    });
+
+    it('RV-3: submitReview refuses a commit not in the pull request, a closed one and a self-review', async (t) => {
+      const ru = env.reviewUser;
+      if (ru === undefined || f.submitReview === undefined) return t.skip();
+      const submit = f.submitReview.bind(f);
+      const secrets = [ru.token, env.user.token];
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-8-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      const pr = await f.openOrUpdatePR(r, { branch, title: 'ASF-8: not this one', body: '' });
+
+      // A commit of another branch, and the default branch's head, are not commits of this PR.
+      const other = await newCommit(gitDir);
+      await f.push(r, gitDir, other, `factory/ASF-8-${randomUUID()}`, null);
+      for (const commitSha of [other, (await f.defaultBranch(r)).sha]) {
+        await refused(
+          submit(r, pr.number, { token: ru.token, event: 'APPROVE', commitSha }),
+          ['review-rejected'],
+          secrets,
+        );
+      }
+
+      if (f.closePR !== undefined) {
+        await f.closePR(r, pr.number, branch);
+        await refused(
+          submit(r, pr.number, { token: ru.token, event: 'APPROVE', commitSha: c1 }),
+          ['review-rejected'],
+          secrets,
+        );
+      }
+
+      if (env.arrangeReviewUserPr !== undefined) {
+        const own = await env.arrangeReviewUserPr();
+        await refused(
+          submit(r, own.n, { token: ru.token, event: 'APPROVE', commitSha: own.headSha }),
+          ['review-rejected'],
+          secrets,
+        );
+      }
+      expect((await f.reviews(r, pr.number)).filter((x) => x.authorId === ru.id)).toEqual([]);
     });
 
     it('v0.3: verifyUserSession rejects an expired user token', async (t) => {
