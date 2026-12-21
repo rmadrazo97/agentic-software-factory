@@ -856,6 +856,8 @@ export async function buildConfigView(
     budget: await budgetView(ctx),
     // Context auto-merge: whether curator context pull requests merge with no person (read-only).
     ...(cfg ? { context: { autoMerge: cfg.policy?.context?.autoMerge === true } } : {}),
+    // GitHub sign-in F1: whether GitHub's roles decide (`access.fromGitHub`); false: the owner alone, as before.
+    ...(cfg ? { access: { fromGitHub: cfg.policy?.access?.fromGitHub === true } } : {}),
     // GH-115 part 1: the effective decision doors and where they come from (default or policy).
     decisionDoors: {
       doors: decisionDoorsOf(cfg),

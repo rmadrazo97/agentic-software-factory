@@ -549,6 +549,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // Sign-in plan item 7: with `access.fromGitHub` on, a CLI decision by a verified person is gated
     // by that person's GitHub role in its handler, not by a level on the control repository.
     if (door === 'cli' && user !== null && ROLE_GATED_DECISIONS.includes(name) && o.rolesOn?.() === true) return base;
+    // GitHub sign-in F1: with `access.fromGitHub` on, `whoami` is any verified person's (the role
+    // table's `person`): someone with a role on an app's repository only must learn what they may do.
+    // No level is read and no person row is made; the owner keeps the level path as before.
+    if (name === 'whoami' && user !== null && user.id !== o.owner.id && o.rolesOn?.() === true) return base;
     // Sign-in plan item 8: with `access.fromGitHub` on, run control and reads by a verified person
     // are judged by that person's GitHub role (the table), not by a level on the control repository.
     if (

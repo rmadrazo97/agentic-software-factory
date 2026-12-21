@@ -512,6 +512,14 @@ describe('GH-107: the config pack view carries packs.core git and path', () => {
     expect(ConfigViewSchema.parse(on).context).toEqual({ autoMerge: true });
   });
 
+  it('GitHub sign-in F1: access.fromGitHub served read-only, false unless the applied policy turns it on', async () => {
+    expect((await viewOf(null, {}, { decisionDoors: ['cli'] })).access).toEqual({ fromGitHub: false });
+    expect((await viewOf(null)).access).toEqual({ fromGitHub: false });
+    const on = await viewOf(null, {}, { decisionDoors: ['cli'], access: { fromGitHub: true } });
+    expect(on.access).toEqual({ fromGitHub: true });
+    expect(ConfigViewSchema.parse(on).access).toEqual({ fromGitHub: true });
+  });
+
   it('no applied pack: null, as before', async () => {
     expect((await viewOf(null)).pack).toBeNull();
   });

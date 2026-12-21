@@ -119,6 +119,7 @@ import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
 import { createRoleGate } from './people/role-gate.js';
 import { whoami } from './people/whoami.js';
+import { whoamiRoles, whoamiRolesDeps } from './people/whoami-roles.js';
 import { type PipelineCtx, readPipeline } from './pipeline/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
@@ -280,7 +281,11 @@ function coreModule(
     register(ctx, http) {
       http.handle('config', (input) => configAction(ctx, mcpUrl(), input, consoleToken));
       // Inbox: who the caller is on this door, and what would pass now.
-      http.handle('whoami', async (input, caller) => whoami(ctx.factory.current(), input, caller, ctx.clock.now()));
+      // GitHub sign-in F1: with `access.fromGitHub` on, the caller's GitHub roles (`roles`); off, nothing more.
+      http.handle('whoami', async (input, caller) => ({
+        ...whoami(ctx.factory.current(), input, caller, ctx.clock.now()),
+        ...(await whoamiRoles(whoamiRolesDeps(ctx), caller.user?.id ?? null)),
+      }));
     },
     async tick(ctx) {
       const t = now().getTime();

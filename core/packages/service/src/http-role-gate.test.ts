@@ -30,6 +30,7 @@ let calls: { name: string; caller: Caller }[];
 
 const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
   pause: { paused: true },
+  whoami: { login: null, level: null, owner: false, canDecide: false, canAct: false, decisionDoors: [] },
   kill: { cancelled: [], paused: false, killedLiveStep: false },
   history: {
     items: [
@@ -195,5 +196,35 @@ describe('sign-in plan item 8: run control and reads read the role table', () =>
     expect((await send('pause', {}, 'ghu_hang')).status).toBe(200);
     expect(calls.map((c) => c.name)).toEqual(['pause', 'kill', 'pause']);
     expect(calls[0]?.caller.person).toBeUndefined();
+  });
+});
+
+describe('GitHub sign-in F1: whoami is any verified person’s while the switch is on', () => {
+  it('switch off: a person’s whoami keeps the level check', async () => {
+    const r = await send('whoami', {}, 'ghu_alice');
+    expect(r.status).toBe(200);
+    expect(asked).toEqual([{ forgeId: ALICE.id, action: 'whoami' }]);
+    expect(roleReads).toEqual([]);
+  });
+
+  it('switch on: a person with no role on the control repository reaches whoami, with no level read and no person row', async () => {
+    rolesOn = true;
+    const r = await send('whoami', {}, 'ghu_alice');
+    expect(r.status).toBe(200);
+    expect(asked).toEqual([]);
+    expect(roleReads).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.caller.user).toEqual(ALICE);
+    expect(calls[0]?.caller.person).toBeUndefined();
+  });
+
+  it('switch on: the owner keeps the level path, and the door token alone keeps today’s path', async () => {
+    rolesOn = true;
+    expect((await send('whoami', {}, 'ghu_owner')).status).toBe(200);
+    expect((await send('whoami', {})).status).toBe(200);
+    expect(asked).toEqual([
+      { forgeId: OWNER.id, action: 'whoami' },
+      { forgeId: OWNER.id, action: 'whoami' },
+    ]);
   });
 });
