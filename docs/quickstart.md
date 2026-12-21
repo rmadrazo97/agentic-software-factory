@@ -12,7 +12,7 @@ flowchart TD
   E -.->|"something missing: rerun setup,<br/>finished steps print ok and are skipped"| B
 ```
 
-**What you get.** The factory service runs on your Mac. A Lima VM runs every agent step. A private repo of yours holds the factory's configuration, and one pull request in it has been merged by the factory after your approval.
+**What you get.** The factory service runs on your Mac. A Lima VM runs every agent step. A repo of yours holds the factory's configuration, and the factory has merged one pull request in it after your approval.
 
 **What it costs.** About 15 minutes of commands, plus the account steps: two GitHub Apps, a private tracker repo, and a `claude` login inside the VM. Budget an hour the first time.
 
@@ -36,7 +36,7 @@ flowchart TD
 
 ## 1. Build
 
-Fork the repository on GitHub, then clone your fork. The service reads the core pack from your fork through the factory App you create in step 2.
+Fork the repository on GitHub, then clone your fork. The service reads the core pack (the agents' instructions and stages) from your fork, through the factory App you create in step 2.
 
 ```sh
 git clone https://github.com/<you>/agentic-software-factory.git
@@ -69,25 +69,25 @@ Run setup **in your own terminal, not through an agent**. It asks for secrets an
 | 2 VM | Wait. It creates the VM `asf` and pins Claude Code |
 | 3 Postgres | Nothing. Unix socket only, no TCP port |
 | 4 GitHub Apps | Create two Apps in your browser. Install the factory App on your fork and on the repos the factory works on |
-| 5 MCP door sign-in | Nothing, if the identity App kept its callback URLs |
+| 5 MCP door sign-in | Nothing, if the identity App kept its callback URLs. A door is one way in to the factory; this one is its MCP server |
 | 6 `claude` login | Sign in inside the VM with your own account |
 | 7 Extra usage | Check claude.ai settings, type `off` |
 | 8 Slack, 9 Langfuse | Optional. `--no-slack`, `--no-telemetry` skip them |
-| 10 Service config | Nothing. Writes `service.yaml` |
+| 10 Service config | Nothing. Writes `service.yaml`. Warns `no deploy block` until step 4 |
 | 11 User service | Optional: start the factory at login |
-| 12 Status | Read it. It warns `no deploy block` until step 4 |
+| 12 Status | Read it. The service is not running yet |
 
 A finished step prints `ok` and is skipped on the next run. The [install guide](getting-started/01-install-local.md#3-run-setup) shows each App's permissions.
 
 ## 3. Control repo
 
-Pick a small repo of your own with CI. It becomes the control repo, which holds the factory's configuration, and your first app.
+Pick a small repo of your own with CI, and clone it to `~/src/my-app`. It becomes the control repo, which holds the factory's configuration. It is also your first app: a repo the factory works on.
 
 ```sh
-./scripts/poc-setup.sh --init-repo https://github.com/<you>/my-app --push
+./scripts/poc-setup.sh --init-repo ~/src/my-app --push     # from core/
 ```
 
-Setup applies three rulesets, then pushes a branch `asf-init` with `.factory/`, `CODEOWNERS` and an `AGENTS.md` stub. **Do not merge it yet.**
+It asks for a session lane number, a model ID and whether to turn on autopilot (press Enter for the defaults), then asks before it applies three rulesets and before it pushes. It pushes a branch `asf-init` with `.factory/`, `CODEOWNERS` and an `AGENTS.md` stub. Your working tree is not touched. **Do not merge it yet.**
 
 ## 4. The deploy block
 
@@ -128,7 +128,7 @@ Setup does not write this. Without it, the service refuses to start.
    ```
 
    Commit and `git push origin asf-init`.
-5. Open the pull request from `asf-init` (setup printed the link), read it, and merge it yourself.
+5. Open the pull request from `asf-init` (setup printed the link), read it, and merge it. The rulesets let a repo admin merge without a second reviewer.
 
 ## 5. Start and check
 
@@ -137,7 +137,7 @@ factory up
 factory status
 ```
 
-The first start applies the control repo, then needs one restart to read its new host file. The service log says `config.restart_needed`. Restart once, from `core/`:
+The first start applies the control repo, then needs one restart to read its new host file. The service log (`~/.local/share/asf/logs/service.log`) has a `config.restart_needed` line naming `host.yaml`. Restart once, from `core/`:
 
 ```sh
 ./scripts/poc.sh restart
@@ -164,7 +164,7 @@ cd ~/src/my-app
 factory request --wait "Fix a typo in the README"
 ```
 
-1. The service creates an item such as `GH-1` and an issue in the tracker. Triage drafts a plan.
+1. The service creates an item (one unit of work) such as `GH-1`, and an issue in the tracker. Triage drafts a plan.
 2. `--wait` prints the whole plan and signs you in to GitHub with a device code. You type the key to accept. An agent cannot accept for you.
 3. One agent step builds the change in the VM. The service, not the agent, pushes a `factory/` branch and opens the pull request.
 4. CI runs. A read-only verify step posts a review comment. Without CI, verify starts after 10 minutes.

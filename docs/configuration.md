@@ -24,16 +24,16 @@ flowchart LR
 ## The rule
 
 - **Behaviour is code.** It lives in the control repo's `.factory/`. A person merges every change. The service reads the folder at the protected head of the default branch.
-- **The host holds only what belongs to this machine:** bindings, trust anchors and secrets. The service refuses a behaviour key in `host.yaml` (`moved-to-code`), and the message names the key's home in code.
-- **Every door edits the same files.** The CLI and the MCP door can open a settings pull request. The console shows each value with its file and a prompt to copy. None of them merges.
+- **The host holds only what belongs to this machine:** bindings, trust anchors and secrets. The service refuses a behaviour key in `host.yaml` (`moved-to-code`), and the message names the key's home in code. One exception: until the control repo has applied once, the service starts from `service.yaml` alone, so a new install also writes its `deploy` block there.
+- **Every door edits the same files.** A door is one way in to the factory: the CLI, the MCP server or the web console. The CLI and the MCP door can open a settings pull request. The console shows each value with its file and a prompt to copy. None of them merges.
 
 ## The `.factory/` tree
 
 | Path | You edit? | Written by | Checked by |
 |---|---|---|---|
-| `factory.yaml` | yes | `factory init`, then you | apply: schemas, guardrails |
+| `factory.yaml` | yes | `factory init`, then you. Lists the apps: the repos the factory works on | apply: schemas, guardrails |
 | `factory.lock` | no | `factory install` | apply: lock and hashes |
-| `stages/`, `workers/` | no | `factory install` (from the pinned packs) | apply: each file's hash |
+| `stages/`, `workers/` | no | `factory install`, from the pinned packs (versioned bundles of agent instructions and skills) | apply: each file's hash |
 | `skills/<name>/SKILL.md` | local skills only | you, or `factory install` for pack skills | apply: layout; hash for pack skills |
 | `automations/<name>/automation.md` | yes | `factory init`, then you | apply: schemas |
 | `runners/<name>.yaml` | yes (exactly one) | `factory init`, then you | apply: schemas |
@@ -48,7 +48,7 @@ Apply refuses a hand edit to a vendored file (`vendored-file-changed`). To chang
 
 | File | Holds |
 |---|---|
-| `host.yaml` | Bindings: paths, ports, the VM and slot VMs, the GitHub App IDs, Postgres. Trust anchors: `controlRepo`, `owner`, `organisation`, `oauth`, `trust.*`. Secret bindings: `{file, use, hosts}` |
+| `host.yaml` | Bindings: paths, ports, the VMs, the GitHub App IDs, Postgres. Trust anchors: `controlRepo`, `owner`, `organisation`, `oauth`, `trust.*`. Secret bindings: `{file, use, hosts}` |
 | `service.yaml` | Read first, for the Postgres URL and the applied format. Holds the whole config for a control repo in the older format |
 | Secret files | The App key and the door tokens. Each is 0600 and owned by you |
 
@@ -88,7 +88,7 @@ The checks run in this order:
 3. `CODEOWNERS` says exactly `* @<owner>`.
 4. The tree loads as profile 1: schemas, layout, the lock, every vendored file's hash, the fixed blueprint and the guardrails.
 5. Each pinned pack, fetched again upstream, equals what is vendored.
-6. `host.yaml` and the code make a valid service config, with enough slot VMs.
+6. `host.yaml` and the code make a valid service config, with one VM bound per live step.
 
 On a new commit the service also checks that the control repo's live rulesets are not weaker than the committed ones.
 
@@ -111,7 +111,7 @@ Every other setting, including all switches below, takes a pull request you edit
 | Setting | Where | Default | Status |
 |---|---|---|---|
 | Deployment mode | `x-asf.deployment.mode` | Absent means cloud mode, which refuses to start without its cloud parts | `local`: works today. Cloud: built, not proven |
-| Steps at once | `x-asf.operations.liveSteps` | 1. Up to 4 in local mode, one slot VM each | 1: works today. Above 1: built, not proven |
+| Steps at once | `x-asf.operations.liveSteps` | 1. Up to 4 in local mode, with one extra VM per extra step | 1: works today. Above 1: off by default |
 | Daily run cap | `x-asf.operations.dailyRunCap` | 1000 in local mode, 10 otherwise | works today |
 | Decision doors | `x-asf.policy.decisionDoors` | `cli`, `console`. `cli` cannot be removed | works today |
 | GitHub roles | `x-asf.policy.access.fromGitHub` | Off: the owner is the only decider | off by default |
