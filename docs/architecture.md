@@ -48,7 +48,7 @@ The factory is one Node service and one Postgres database. Every [door](how-it-w
 
 The start is refused when the host config is invalid, when the deploy block is missing or cannot be wired, when Postgres is down, when a module is missing, or when an action has no handler. A bad `.factory/` or a silent VM does not refuse it: `factory status` shows the problem, and runs fail their own start checks.
 
-**The loop.** Each tick runs one module at a time in a fixed order: core, recovery, intake, run, session, publish, review. Other modules only register actions. A failing tick is logged and the loop goes on. With more than one live step, the run module also ticks on its own timer.
+**The loop.** Each tick runs one module at a time in a fixed order: core, recovery, intake, run, session, publish, review. The other modules do not tick in the loop. A failing tick is logged and the loop goes on. With more than one live step, the run module also ticks on its own timer.
 
 ## Package map
 
