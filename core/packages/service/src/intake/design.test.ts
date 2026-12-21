@@ -21,7 +21,7 @@ import { ACTION_OWNERS, type ActionHandler, type ServiceLogger } from '../contex
 import { createHttpApi, type HttpApi } from '../http.js';
 import { itemVisuals, recordVisuals } from '../visuals/index.js';
 import { intakeModule } from './index.js';
-import { checkedDesign, DESIGN_TRACKER_LINE } from './request.js';
+import { checkedDesign, DESIGN_TRACKER_LINE, designLines } from './request.js';
 import {
   caller,
   clockOnDbDay,
@@ -93,6 +93,18 @@ describe('checkedDesign (pure)', () => {
 
   it.each(BAD)('a design that breaks a rule is refused invalid-input with its code (%#)', (body, rule) => {
     expect(ruleOf(() => checkedDesign(ctx(), html(body)))).toBe(`invalid-input:${rule}`);
+  });
+
+  it('a design saved with CRLF line ends is kept, with LF line ends', () => {
+    expect(checkedDesign(ctx(), html('<p>a</p>\r\n<p>b</p>\r\n'))).toBe('<p>a</p>\n<p>b</p>\n');
+    expect(designLines('<p>a</p>\r\n')).toBe('<p>a</p>\n');
+  });
+
+  it('an ASCII design over the byte cap is refused by the request schema before the handler', () => {
+    const body = `<p>${'a'.repeat(DESIGN_LIMITS.htmlBytes + 1)}</p>`;
+    const parsed = ACTIONS.request.input.safeParse({ app: 'a', text: 't', design: html(body) });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((i) => [i.path.join('.'), i.code])).toEqual([['design.body', 'too_big']]);
   });
 
   it('a design that breaks a rule only once masked is refused too', () => {
@@ -194,9 +206,20 @@ describe.skipIf(!hasDatabase)('request with a design, on the store', () => {
     expect(created?.text.endsWith(`\n\n${DESIGN_TRACKER_LINE}`)).toBe(true);
     expect(created?.text).not.toContain('My invoice page');
     expect(t.log.lines.join('\n')).not.toContain('My invoice page');
+    // Masking changed it, and the log says so (never what changed).
+    const stored = t.log.lines.filter((l) => l.includes('intake.request.design_stored') && l.includes(key));
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toContain('"masked":true');
     // It expires with the other run text.
     await db.store.deleteExpiredTexts(new Date(Date.now() + 31 * 24 * 3_600_000));
     expect((await itemVisuals(t.ctx, key, 'cli')).visuals).toEqual([]);
+  });
+
+  it('a design masking leaves alone is logged masked false', async () => {
+    const { key } = await request(html(PAGE));
+    const stored = t.log.lines.filter((l) => l.includes('intake.request.design_stored') && l.includes(key));
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toContain('"masked":false');
   });
 
   it('a request without a design is unchanged: no line, no visual', async () => {
