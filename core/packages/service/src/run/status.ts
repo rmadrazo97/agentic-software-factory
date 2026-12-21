@@ -34,6 +34,7 @@ import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
 import { decisionNoncesOf } from '../intake/decision-nonce.js';
 import { parseStoredAnswers } from '../intake/parked.js';
+import { deployOf } from '../observe/deploy-read.js';
 import { plainOf } from '../plain/plain.js';
 import { type Facts, progressOf } from '../plain/progress.js';
 import type { FailCheck, Fix } from '../plain/table.js';
@@ -280,6 +281,8 @@ async function itemStatus(
     ...(await knewOf(ctx, item, steps)),
     ...(await remembersOf(ctx, item, run, row.takenBackBy !== undefined)),
     ...(await notesPutBackOf(ctx, run)),
+    // Ship v1 (F3): a merged item's deploy check, read on demand (cached; never on list rows).
+    ...(await deployOf(ctx, item)),
   };
 }
 
