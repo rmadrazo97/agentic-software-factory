@@ -1,5 +1,7 @@
 # Architecture diagrams
 
+> Design record. For the system as built, see [docs/architecture.md](../architecture.md).
+
 The factory at a glance, drawn from [model.md](model.md), the single source for these diagrams and the control panel. Design phase: nothing is built.
 
 Each diagram is a self-contained HTML page in [diagrams/](diagrams/) (light and dark), with a PNG next to it. [01-overview.svg](diagrams/01-overview.svg) is the overview for reuse; each component group has an id equal to its component id (`C1` to `C12`).
