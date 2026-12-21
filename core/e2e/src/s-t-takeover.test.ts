@@ -12,7 +12,7 @@
 import { readStepInput } from '@asf/mcp';
 import { editBehaviour, FAKE_CLAUDE_AGENTS_MD } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { ensureCliBuilt } from './support/cli.js';
+import { cacheUserToken, ensureCliBuilt } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { sessionUrl, signIn, tool } from './support/mcp.js';
 import { Person } from './support/person.js';
@@ -118,7 +118,9 @@ describe.skipIf(!hasDatabase)('(s), (t) the takeover check of factory start', ()
     expect(off.stderr).toContain('takeover-not-on-branch');
     expectNothingCreated(p, key);
 
-    // The reviewed commit: the hits there are printed, and exactly that commit opens.
+    // The reviewed commit: the hits there are printed, and exactly that commit opens. signin 0.2:
+    // the takeover marker is a decision, so it carries the owner's cached GitHub sign-in.
+    await cacheUserToken(w);
     const ok = await p.start(w, [key, '--agent', 'claude', '--reviewed', run.headSha]);
     expect(ok.code).toBe(0);
     expect(ok.stdout).toMatch(/AGENTS\.md\s+instruction/);
