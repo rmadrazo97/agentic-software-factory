@@ -19,6 +19,7 @@
 // refused accept (or its confirm) `brief.refused`, a refused adjust (its confirm too), cancel or
 // answer `decision.refused`. A successful post decides nothing and writes no row; its confirm does.
 import {
+  type AccessData,
   type Actor,
   type AdjustAnswer,
   ApiError,
@@ -42,6 +43,7 @@ import { adjustAnswers, handleChatAdjustTriage } from './adjust.js';
 import { handleAnswer } from './answer.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept } from './common.js';
 import { CHAT_DOOR_OFF, type ChatOwnerCall, type DecisionRefusal, refuseDecision } from './decision.js';
+import { decisionRole, type RoleRefusal, rolesOn } from './decision-role.js';
 import { maskCapped } from './parked.js';
 
 /** The person a chat account resolved to through the link book (the HTTP guard did it). */
@@ -138,19 +140,50 @@ function refuse(
   action: ChatAction,
   actor: Actor,
   workItemId: string | null,
-  r: ChatRefusal,
+  r: ChatRefusal | RoleRefusal,
+  access?: AccessData,
 ): Promise<ApiError> {
+  const extra = access ? { access } : {};
   if (action === 'accept') {
-    return refuseAccept(ctx, actor, workItemId, r.check, { code: r.code, rule: r.rule, message: r.message });
+    return refuseAccept(ctx, actor, workItemId, r.check, { code: r.code, rule: r.rule, message: r.message }, extra);
   }
-  return refuseDecision(ctx, action, actor, workItemId, r);
+  return refuseDecision(ctx, action, actor, workItemId, r, extra);
 }
 
 interface Gated {
   caller: Caller;
   actor: Actor;
+  /** May decide: the configured owner's person, or (`access.fromGitHub` on) a role that meets the table's need. */
   owner: boolean;
   item: WorkItem | null;
+  /** `access.fromGitHub` on and refused: the role refusal and its row's `access`. */
+  role?: { refusal: RoleRefusal; access: AccessData };
+  /** `access.fromGitHub` on (read once, in `gate`) and the role passed: the decider's forge ID. */
+  decider?: number;
+}
+
+/** The refusal of a caller who may not decide: the role's when the switch is on, else `not-owner`. */
+function refuseNotDecider(ctx: ServiceContext, g: Gated, action: ChatAction): Promise<ApiError> {
+  if (g.role) return refuse(ctx, action, g.actor, g.item?.id ?? null, g.role.refusal, g.role.access);
+  return refuse(ctx, action, g.actor, g.item?.id ?? null, REFUSALS.notOwner);
+}
+
+/**
+ * Sign-in plan item 7, `access.fromGitHub` on: the linked person's GitHub role on the item's
+ * repository, read live, meets the table's need for the action (`write`). The link must name the
+ * person the forge ID resolves to. No item: refused (nothing to judge a role on).
+ */
+async function chatRole(
+  ctx: ServiceContext,
+  who: ChatDecider,
+  action: ChatAction,
+  item: WorkItem | null,
+): Promise<Pick<Gated, 'owner' | 'role' | 'decider'>> {
+  if (item === null || who.person !== (await ctx.store.personId(who.forgeId)).id) return { owner: false };
+  const r = await decisionRole(ctx, action, who.forgeId, item);
+  return r.ok
+    ? { owner: true, decider: who.forgeId }
+    : { owner: false, role: { refusal: r.refusal, access: r.access } };
 }
 
 /** Steps 1 and 2's facts: the door is on (else refused), whether the account is the owner's, the item. */
@@ -158,14 +191,15 @@ async function gate(ctx: ServiceContext, who: ChatDecider, action: ChatAction, k
   const actor = personActor(who.person, 'slack');
   const item = await ctx.store.getWorkItemByKey(key);
   if (!chatDecisionDoorOn(ctx)) throw await refuse(ctx, action, actor, item?.id ?? null, CHAT_DOOR_OFF);
-  const owner = await isOwner(ctx, who);
   const caller: Caller = { door: 'slack', owner: { ...ctx.config.owner }, actor };
+  if (rolesOn(ctx)) return { caller, actor, item, ...(await chatRole(ctx, who, action, item)) };
+  const owner = await isOwner(ctx, who);
   return { caller, actor, owner, item };
 }
 
 /** Step 2 for adjust, cancel, confirm and answer: the owner only (`not-owner`), and a known item. */
 async function ownerItem(ctx: ServiceContext, g: Gated, action: ChatAction): Promise<WorkItem> {
-  if (!g.owner) throw await refuse(ctx, action, g.actor, g.item?.id ?? null, REFUSALS.notOwner);
+  if (!g.owner) throw await refuseNotDecider(ctx, g, action);
   if (!g.item) throw new ApiError('not-found', 'no such item', 'unknown-key');
   return g.item;
 }
@@ -238,7 +272,7 @@ export async function chatAccept(
   const g = await gate(ctx, who, 'accept', input.key);
   if (!g.owner) {
     // Today's hand-over to the accept page; the refusal is on the run log.
-    await refuse(ctx, 'accept', g.actor, g.item?.id ?? null, REFUSALS.notOwner);
+    await refuseNotDecider(ctx, g, 'accept');
     return { kind: 'handover', key: input.key, to: 'page' };
   }
   if (!g.item) throw new ApiError('not-found', 'no such item', 'unknown-key');
@@ -313,7 +347,14 @@ export async function chatConfirm(
         answers: (questions) => adjustAnswers(questions, answers, ctx.mask),
       }
     : undefined;
-  const out = await handleChatAccept(ctx, { key: item.key, version: live.version, sha256: live.sha256 }, g.caller, as);
+  // Sign-in plan item 7: with `access.fromGitHub` on, the accept is the linked decider's whose role passed.
+  const out = await handleChatAccept(
+    ctx,
+    { key: item.key, version: live.version, sha256: live.sha256 },
+    g.caller,
+    as,
+    g.decider,
+  );
   ctx.log.info('intake.chat.accepted', { key: item.key, version: live.version, adjust: answers !== null });
   return { kind: 'decided', key: out.key, runId: out.runId, state: 'queued' };
 }

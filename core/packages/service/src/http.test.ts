@@ -17,7 +17,14 @@ import {
 } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from './context.js';
-import { CLI_PERSON_DECISIONS, cliSignInLine, createHttpApi, type HttpApi, HttpSetupError } from './http.js';
+import {
+  CLI_PERSON_DECISIONS,
+  cliSignInLine,
+  createHttpApi,
+  type HttpApi,
+  HttpSetupError,
+  ROLE_GATED_DECISIONS,
+} from './http.js';
 import { SCHEMA_BEHIND_MESSAGE } from './schema-behind.js';
 
 const TOKEN = 'T'.repeat(48);
@@ -1070,11 +1077,12 @@ describe('signin 0.2: the CLI token alone is no person for a decision', () => {
     ['takeover', { key: 'ASF-1', runId: RUN_ID }],
   ];
 
-  const start = async (wired: { authorize: boolean }) => {
+  const start = async (wired: { authorize: boolean; rolesOn?: boolean }) => {
     sApi = createHttpApi({
       apiToken: TOKEN,
       owner: OWNER,
       log: quiet,
+      ...(wired.rolesOn !== undefined ? { rolesOn: () => wired.rolesOn === true } : {}),
       verifyUser: async (t) => {
         if (forgeDown) throw Object.assign(new Error('down'), { code: 'unavailable' });
         if (t === 'ghu_owner') return OWNER;
@@ -1147,6 +1155,28 @@ describe('signin 0.2: the CLI token alone is no person for a decision', () => {
       }
     });
   }
+
+  it('sign-in plan item 7: with access.fromGitHub on, a signed-in CLI adjust, cancel or answer skips the level check (its handler reads the role); takeover does not', async () => {
+    await start({ authorize: true, rolesOn: true });
+    expect([...ROLE_GATED_DECISIONS].sort()).toEqual(['adjust', 'answer', 'cancel']);
+    for (const [name, body] of DECISIONS) {
+      expect((await send(name, body, 'ghu_owner')).status, name).toBe(200);
+    }
+    expect(asked).toEqual([{ forgeId: OWNER.id, ownerToken: false, action: 'takeover' }]);
+    expect(calls.map((c) => [c.name, c.caller.user?.id, c.caller.person])).toEqual(
+      DECISIONS.map(([n]) => [n, OWNER.id, undefined]),
+    );
+    // The token alone is still no person, switch on or off.
+    expect((await send('cancel', { key: 'ASF-1' })).json.error?.rule).toBe('sign-in-again');
+  });
+
+  it('sign-in plan item 7: with access.fromGitHub off, every signed-in CLI decision keeps the level check', async () => {
+    await start({ authorize: true, rolesOn: false });
+    for (const [name, body] of DECISIONS) {
+      expect((await send(name, body, 'ghu_owner')).status, name).toBe(200);
+    }
+    expect(asked.map((a) => a.action)).toEqual(DECISIONS.map(([n]) => n));
+  });
 
   it('a refused sign-in is refused (unauthorized); a forge outage refuses a decision (unavailable), never the owner', async () => {
     await start({ authorize: true });

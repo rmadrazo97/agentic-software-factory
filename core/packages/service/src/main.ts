@@ -924,6 +924,7 @@ export async function startService(
         }
       },
       authorizeCall: (who, action) => authorizeDoorCall({ people, factory, ownerId: config.owner.id }, who, action),
+      rolesOn: () => factory.current()?.policy.access?.fromGitHub === true,
       onDoorRefused: async (name, door) => {
         // Accept needs a forge session; the Slack door must never reach it (invariant 13, 17).
         if (name !== 'accept') return;

@@ -14,6 +14,7 @@ import {
   type DecisionWorld,
   decisionWorld,
   drafted,
+  HOLDER,
   lastRow,
   parkedOnAnswer,
   refusal,
@@ -63,6 +64,34 @@ describe.skipIf(!hasDatabase)('GH-115 part 5: the owner’s decisions in chat', 
         data: { version: d.brief.version, sha256: d.brief.sha256 },
       });
     });
+  });
+
+  it('sign-in plan item 7, access.fromGitHub on: a linked collaborator with write accepts in chat; the acceptor is them', async () => {
+    const before = w.t.state.config;
+    if (!before) throw new Error('no config');
+    w.t.state.config = {
+      ...before,
+      policy: { ...before.policy, decisionDoors: ['cli', 'console', 'chat'], access: { fromGitHub: true } },
+    };
+    try {
+      w.forge.setAccess(w.repo, HOLDER.id, { permission: 'write', roleName: 'write' });
+      const person = (await w.db.store.personId(HOLDER.id)).id;
+      const member: ChatDecider = { chatUser: 'T0TEAM001:U0MEMBER1', person, forgeId: HOLDER.id };
+      const d = await drafted(w);
+      const posted = await chatAccept(w.t.ctx, member, { chatUser: member.chatUser, key: d.key });
+      expect(posted).toMatchObject({ kind: 'brief', brief: { key: d.key } });
+      const out = await chatConfirm(w.t.ctx, member, {
+        chatUser: member.chatUser,
+        key: d.key,
+        version: d.brief.version,
+      });
+      expect(out).toMatchObject({ kind: 'decided', key: d.key, state: 'queued' });
+      expect(await w.db.store.getAcceptedBrief(d.item.id)).toMatchObject({ acceptedBy: HOLDER.id });
+      const rows = await w.db.store.listLog({ workItemId: d.item.id, limit: 1000 });
+      expect(rows.find((r) => r.event === 'brief.accepted')).toMatchObject({ actor: personActor(person, 'slack') });
+    } finally {
+      w.t.state.config = before;
+    }
   });
 
   it('a confirm with a wrong key or an old version is refused and creates no run', async () => {
