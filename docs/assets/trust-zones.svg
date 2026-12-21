@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 620" width="960" height="620" role="img" aria-labelledby="t d">
   <title id="t">Trust zones</title>
-  <desc id="d">The host holds the service, Postgres and every secret. The sandbox, nested in the host's care, holds the agent and the worktree and no forge credential. Only the service talks to GitHub, through a GitHub App limited to factory branches. In cloud mode the run proxy is the sandbox's only exit; in local mode egress is open.</desc>
+  <desc id="d">The host holds the service, Postgres and every secret. The sandbox, nested in the host's care, holds the agent and the worktree and no GitHub credential. Only the service talks to GitHub, through a GitHub App limited to factory branches. In cloud mode the run proxy is the sandbox's only exit; in local mode egress is open.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
     <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
@@ -82,7 +82,7 @@
   <!-- Blocked: sandbox to GitHub -->
   <path d="M580,230 L656,180" stroke="#b91c1c" stroke-width="2.5" fill="none"/>
   <path d="M608,196 L628,216 M628,196 L608,216" stroke="#b91c1c" stroke-width="3"/>
-  <text x="604" y="262" class="lbl" style="fill:#b91c1c;font-weight:700">no forge credential</text>
+  <text x="604" y="262" class="lbl" style="fill:#b91c1c;font-weight:700">no GitHub credential</text>
 
   <!-- Local mode: open egress -->
   <path d="M580,350 L656,390" stroke="#c2410c" stroke-width="2" stroke-dasharray="7 5" fill="none" marker-end="url(#ao)"/>

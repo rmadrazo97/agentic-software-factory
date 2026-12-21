@@ -2,7 +2,7 @@
 
 This page shows the factory's parts and how they connect: packages, the service loop, the store, seams and adapters, the VM and the network. For what happens to one request from start to merge, read [How it works](how-it-works.md).
 
-> **State.** The factory is a proof of concept. Local mode, on a Mac, is the only setup in daily use, and it runs with three protections off (see [where a step runs](#where-a-step-runs-in-local-mode)). Cloud mode is built, not proven.
+> **State.** The factory is a proof of concept. Local mode, on a Mac, is the only setup in daily use, and it runs with three protections off (see [the security model](security-model.md#local-mode-and-cloud-mode)). Cloud mode is built, not proven.
 
 ## One process, one Postgres
 
@@ -46,9 +46,9 @@ The factory is one Node service and one Postgres database. Every [door](how-it-w
 6. opens the MCP door and probes the VM;
 7. opens the HTTP API and starts the loop.
 
-The start is refused when the host config is invalid, when the deploy block is missing or cannot be wired, when Postgres is down, when a module is missing, or when an action has no handler. A bad `.factory/` or a silent VM does not refuse it: `factory status` shows the problem, and runs fail their own start checks.
+The service refuses to start when the host config is invalid, when the deploy block is missing or cannot be wired, when Postgres is down, when a module is missing, or when an action has no handler. A bad `.factory/` or a silent VM does not refuse it: `factory status` shows the problem, and runs fail their own start checks.
 
-**The loop.** Each tick runs one module at a time in a fixed order: core, recovery, intake, run, session, publish, review. The other modules do not tick in the loop. A failing tick is logged and the loop goes on. With more than one live step, the run module also ticks on its own timer.
+**The loop.** Each tick runs one module at a time in a fixed order: core, recovery, intake, run, session, publish, review, then replay, behind live work. Modules with no tick only register actions or run their own timers. A failing tick is logged and the loop goes on. With more than one live step, the run module also ticks on its own timer.
 
 ## Package map
 

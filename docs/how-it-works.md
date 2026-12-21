@@ -60,7 +60,7 @@ The **control repo** holds the factory's own settings in `.factory/`. An **app r
 
 ## Doors
 
-A **door** is a thin client of the service. There are four: the `factory` CLI, the web console, the MCP server for your own agent, and Slack (optional; its team chat for workspace members is part of the Slack door). Every door calls the same **action catalogue**: one schema per action, checked by the service. The service tells doors apart by the token that matched, and refuses any action that door does not hold. [Using it](using-it.md#the-doors) shows which door may do what.
+A **door** is a thin client of the service. There are four: the `factory` CLI, the web console, the MCP server for your own agent, and Slack (optional). Slack team chat, also off by default, gives workspace members their own DM through separate routes. Every door calls the same **action catalogue**: one schema per action, checked by the service. The service tells doors apart by the token that matched, and refuses any action that door does not hold. [Using it](using-it.md#the-doors) shows which door may do what.
 
 ## Agents
 

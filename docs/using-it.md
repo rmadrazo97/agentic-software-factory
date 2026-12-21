@@ -98,7 +98,7 @@ data as stale, and never shows sample data.
 After you sign in with GitHub, you can decide (accept, adjust, cancel), answer questions and control
 runs (request, retry, kill, close, pause, resume) from the console. That works only on this computer.
 A viewer who comes through a Cloudflare tunnel can read; every write answers "only possible on this
-computer". The console holds its own token and refuses the CLI's owner token.
+computer". The console holds its own key and refuses the CLI's owner token.
 Configuration stays code: the console shows a command to copy, never a settings form.
 
 ## MCP
