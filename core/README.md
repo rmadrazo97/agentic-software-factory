@@ -718,9 +718,11 @@ OFS tree) is off by default.
   a role from GitHub.
 - **On:** each action reads the person's GitHub role.
   - App actions use the role on the app's repo. Factory-wide actions use the role on the control repo.
-  - The control repo opens no app, so app data always needs a role on that app's repo.
+  - The aim is that the control repo opens no app, so app data needs a role on that app's repo.
+    Not yet: the actions that still use the decision-60 level read it on the control repo (below).
   - A change (decide, run control, a request) reads the role live, and a read may use a 60-second cache.
-  - When GitHub cannot be read, the action is refused. Your local `kill` and `pause` never wait on GitHub.
+  - When GitHub cannot be read, the action is refused. Your `kill` and `pause` from the CLI fall back
+    to the door token after at most 5 s; your stop from the console needs GitHub.
   - `levels` in a policy is refused (`guardrail.levels-removed`).
   - The CLI is meant to keep its sign-in in the OS keychain and refresh it silently (below). That
     part is dark today: the CLI cannot see the switch yet, so it reads it as off.
@@ -734,15 +736,22 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 | none | nothing | nothing |
 | read | see the app's items, runs, history and context | see `config`, `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
 | triage | + ask for work (`request`) | as read |
-| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
-| maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots, `replay` |
+| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` (today `accept` and `retry` only on items you asked for, below) | + `settings propose`, `onboard` a repo you admin |
+| maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots; `replay` also needs maintain on every app it re-runs |
 | admin | + takeover (`factory start` on a run), `undo` | + `kill --all`, and stop, takeover and undo on any app |
+
+The decision's "triage: close your own requests" has no row: it is not built.
 
 As merged today, some rows are not wired yet:
 - `request`, `retry`, `close`, `onboard`, `settings propose` and `whoami` still use the decision-60
-  level (§9.8, People). That level reads GitHub's legacy permission, so on a public control repo any
-  signed-in account counts as a reader.
-- `takeover`, `undo`, `replay`, onboarding items and the MCP door stay yours alone.
+  level (§9.8, People), read on the control repo. So a control-repo writer can `request`, `retry`,
+  `close` and `onboard` on any app. That level reads GitHub's legacy permission, so on a public
+  control repo any signed-in account counts as a reader: it can `request` and read status, needs-you,
+  config, digest and history on every app, with the switch off too (`context/security.md`).
+- `takeover`, `undo`, `replay`, onboarding items, items with no requester (agent, tracker and gated
+  items) and the MCP door stay yours alone.
+- Accept still needs an item you asked for, and `retry` refuses an item someone else asked for. So a
+  request filed by anyone but you cannot be accepted by anyone, you included.
 - **Merge does not change yet:** only your approval merges. Approving and requesting changes stay
   people's own acts on GitHub. Counting any approval the repo's ruleset accepts (a code owner where
   it asks for one) comes later. Then a person's approval of an item they asked for will not count
@@ -763,15 +772,18 @@ As merged today, some rows are not wired yet:
      open it on: in a new App's manifest, or printed for you to add by hand. GitHub keeps at most 10
      callback URLs. Today the console signs in on this computer only.
 2. **Enable Device Flow** on the App's page (`factory login` needs it). Setup checks it.
-3. **The console's callback:** on the App's page, add `http://127.0.0.1/_console/signin/callback`.
+3. **The callbacks:** on the App's page, add the three setup prints: the console's
+   `http://127.0.0.1/_console/signin/callback`, and the MCP door's `http://127.0.0.1/callback` and
+   `http://localhost/callback`.
    Only `127.0.0.1` gets GitHub's any-port loopback rule (`localhost` and `[::1]` do not), so the
    console may run on any port. Open the console at `http://127.0.0.1:<port>`: the one-click
    sign-in shows only there, and `localhost` keeps the device-code sign-in. GitHub has no API to edit
    callbacks, so add each by hand. Keep wildcard matching off.
 4. **Make the App public** (its page → Advanced → Make public). An App made by an earlier setup is
    private, and whether another account can sign in through a private App of a personal account is
-   untested. Public costs little: the App holds no permission on any repo, and today every door
-   that takes a sign-in is on this computer only. An organisation whose people are all members may
+   untested. Public costs little: the App holds no permission on any repo, and today the doors
+   that take a GitHub sign-in (the CLI and the console) run on this computer only. A linked chat
+   account is the other way in (`context/security.md`). An organisation whose people are all members may
    keep it private.
 5. `factory doctor` checks the client ID, the secret file (0600, yours, for that App), device flow,
    and lists the callback URLs and the wildcard setting for you to check by hand.
@@ -782,8 +794,9 @@ As merged today, some rows are not wired yet:
    switch or the roles;
    merge and the console's 8-hour sign-in are not done; nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
-   Before you merge it, check each repo's collaborators: everyone with write can then decide on
-   that app's items.
+   Before you merge it, check each repo's collaborators: everyone with write on an app's repo can
+   then decide on that app's items you asked for, and every writer on the control repo can request,
+   retry, close and onboard on any app.
 
 **What a person does.**
 - **Console:** open it at `127.0.0.1`, click **Sign in with GitHub**, and authorise once. After that
@@ -791,8 +804,8 @@ As merged today, some rows are not wired yet:
   sends you straight back while you have not revoked the App. **Sign out** revokes that token at
   GitHub.
 - **CLI, today:** `factory login` signs in with the device code and keeps the 8-hour `user-token`
-  file. `factory logout` deletes it here but does not revoke it at GitHub, because the CLI never
-  holds the secret. To revoke it, go to GitHub → Settings → Applications → Authorized GitHub Apps.
+  file. `factory logout` deletes it here but does not revoke it at GitHub, because `factory login`
+  and `logout` never read the secret. To revoke it, go to GitHub → Settings → Applications → Authorized GitHub Apps.
 - **CLI, once it can see the switch** (`ConfigView` does not carry `access` yet, so this is built but
   dark): `factory login` signs in once per computer, with the code copied and the browser opened.
   The token goes to the OS keychain (`security` on macOS, `secret-tool` on Linux, otherwise a 0600
@@ -1540,6 +1553,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.config/asf/github-app.pem` | GitHub App private key | 0600 |
 | `~/.config/asf/user-token` | 8-hour token of the identity App (no permissions) from device flow (CLI only) | 0600 |
 | `~/.config/asf/signin-client-secret` | The sign-in App's client secret, written by `factory setup signin` (exact bytes, no newline); the console's web sign-in reads it, nothing else does | 0600 |
+| `~/.config/asf/signin-client-secret.pending-<client ID>` | A new App's client secret, kept by `factory setup signin` until device flow is on; then it moves to `signin-client-secret` | 0600 |
 | `~/.config/asf/signin-client-secret.client-id` | The client ID that secret belongs to (not secret) | 0600 |
 | OS keychain, service `asf-factory-signin` | Built, not used yet (the CLI cannot see `access.fromGitHub`): the CLI's sign-in (access and refresh token); `signin-<key>.json` (0600) where there is no keychain | keychain |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
