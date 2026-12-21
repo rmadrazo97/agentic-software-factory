@@ -49,6 +49,7 @@ import {
 } from './commands/control.js';
 import { credentialCheckCommand } from './commands/credential.js';
 import { digestCommand, parseWeek } from './commands/digest.js';
+import { doctorCommand } from './commands/doctor.js';
 import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAccept } from './commands/explain.js';
 // AU-20: `factory explain-feature <key> [--open]`.
 import { explainFeatureCommand } from './commands/explain-feature.js';
@@ -63,7 +64,9 @@ import { machinesCommand } from './commands/machines.js';
 import { migrateCommand } from './commands/migrate.js';
 import { pipelineCommand } from './commands/pipeline.js';
 import { settingsProposeCommand } from './commands/settings.js';
+import { setupSigninCommand } from './commands/setup-signin.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
+import { parseOrigin } from './commands/signin-app.js';
 import { skillsCommand } from './commands/skills.js';
 import { statusCommand } from './commands/status.js';
 import { undoCommand } from './commands/undo.js';
@@ -860,6 +863,54 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
       run(async (take: string, o: { merged?: boolean; withdrawn?: boolean }) => shadowCleanCommand(deps, take, o)),
     );
   // ---- end v1.x SHD ----
+
+  // Sign-in item 25: the sign-in App from a manifest, and the read-only doctor (local; no service action).
+  const setup = program.command('setup').description('One-time setup steps on this host (local)');
+  setup
+    .command('signin')
+    .description(
+      'Create the sign-in GitHub App in one click (a manifest), save its client secret (0600) and client ID; device flow is ticked by hand',
+    )
+    .option(
+      '--url <origin>',
+      'an https origin people open the console on (repeatable); http://127.0.0.1 is always listed',
+      (v: string, prev: string[]) => [...prev, parseOrigin(v)],
+      [] as string[],
+    )
+    .option('--name <name>', 'the App’s name on GitHub (default factory-signin-<account>)')
+    .option('--org <org>', 'create it under this organisation (default: organisation in host.yaml)')
+    .option('--private', 'a private App: only your account (or your organisation’s members) can sign in')
+    .option('--replace', 'switch from the sign-in App already set')
+    .option('--client-id <id>', 'finish with an App made earlier: check its device flow, then write its client ID')
+    .action(
+      run(
+        async (o: {
+          url: string[];
+          name?: string;
+          org?: string;
+          private?: boolean;
+          replace?: boolean;
+          clientId?: string;
+        }) =>
+          setupSigninCommand(deps, {
+            urls: o.url,
+            ...(o.name !== undefined ? { name: o.name } : {}),
+            ...(o.org !== undefined ? { org: o.org } : {}),
+            ...(o.private ? { private: true } : {}),
+            ...(o.replace ? { replace: true } : {}),
+            ...(o.clientId !== undefined ? { clientId: o.clientId } : {}),
+          }),
+      ),
+    );
+
+  program
+    .command('doctor')
+    .description(
+      'Read-only checks of this host’s factory files: the sign-in App (client ID, secret file mode, device flow); exit 1 on a problem',
+    )
+    .option('--offline', 'do not ask GitHub whether device flow is on')
+    .option('--json', 'print the rows as JSON')
+    .action(run(async (o: { offline?: boolean; json?: boolean }) => doctorCommand(deps, o)));
 
   program
     .command('login')
