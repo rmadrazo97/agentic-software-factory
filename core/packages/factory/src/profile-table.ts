@@ -186,6 +186,8 @@ const UNSUPPORTED = 'unsupported-in-profile';
 
 // ---- x-asf blocks (§6.3) ----
 const policy = (leaf: string, rule = VERBATIM): ProfileRow => e(`policy.${leaf}`, rule);
+/** Sign in with GitHub (§5.5): GitHub's roles replace the levels; read only while `access.fromGitHub` is off. */
+const LEVELS_REMOVED = 'removed: read while access.fromGitHub is off; refused with it (guardrail.levels-removed)';
 const factoryXAsfRows: ProfileRow[] = [
   e('profile', 'const 1'),
   e('packs.*.git', 'passes packs.allow; agrees with the lock'),
@@ -210,9 +212,9 @@ const factoryXAsfRows: ProfileRow[] = [
   e('nextRunner.limits.maxTurns', 'replay only'),
   e('nextRunner.limits.maxBudgetUsd', 'replay only'),
   e('nextRunner.limits.timeoutMinutes', 'replay only'),
-  policy('levels.ship[]'),
-  policy('levels.build[]'),
-  policy('levels.propose[]'),
+  policy('levels.ship[]', LEVELS_REMOVED),
+  policy('levels.build[]', LEVELS_REMOVED),
+  policy('levels.propose[]', LEVELS_REMOVED),
   policy('areas[].apps[]'),
   policy('areas[].paths[]'),
   policy('areas[].ship[]'),
@@ -260,7 +262,10 @@ const factoryXAsfRows: ProfileRow[] = [
   policy('packs.allow[]'),
   policy('learn'),
   policy('context.autoMerge'),
-  policy('access.fromGitHub', 'the control repo only (packs cannot govern); absent or false: today (operate PRD §4.7)'),
+  policy(
+    'access.fromGitHub',
+    'the control repo only (packs cannot govern); true: GitHub repo roles decide, never with levels; absent or false: today (sign-in §5.5)',
+  ),
   policy('access.remoteDecisions', 'the control repo only; absent or false: remote reads only (operate PRD §4.6)'),
   policy('autopilot'),
   policy('autoMergeMaxRisk'),

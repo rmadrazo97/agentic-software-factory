@@ -67,6 +67,8 @@ export const FACTORY_CODES = [
   'guardrail.automation-lane',
   // An app's related apps: listed apps, never itself, each once.
   'guardrail.app-related',
+  // Sign in with GitHub (§5.5): levels are removed; refused while access.fromGitHub is on.
+  'guardrail.levels-removed',
   'required-in-v0.1',
   // WP2b, A3 codes §6.10 already names (the webhook auth table and automation enabled rule, §6.2, §6.6)
   'webhook-auth-unsupported',
@@ -188,6 +190,7 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'guardrail.app-name-duplicate': 'guardrails',
   'guardrail.automation-lane': 'guardrails',
   'guardrail.app-related': 'guardrails',
+  'guardrail.levels-removed': 'guardrails',
   'required-in-v0.1': 'subset',
   'webhook-auth-unsupported': 'resolve',
   'automation-enabled-unsupported': 'resolve',
