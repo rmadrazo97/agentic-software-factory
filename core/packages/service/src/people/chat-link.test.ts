@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from '../context.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi, type TeamChatRouteOptions } from '../http.js';
 import { isMemberFor, LinkedLogins, linkActionsFor, teamRoutesFor } from './chat-link.js';
+import { createRoleGate, type RoleGate } from './role-gate.js';
 
 const TOKEN = 'T'.repeat(48);
 const SLACK_TOKEN = 'S'.repeat(48);
@@ -39,6 +40,8 @@ async function start(o: {
   team?: TeamChatRouteOptions;
   authorize?: (who: { forgeId: number; ownerToken: boolean }, action: HttpActionName) => Promise<DoorAuthorization>;
   link?: boolean;
+  /** The switch-on sweep: `access.fromGitHub` on, with this role gate. */
+  roleGate?: RoleGate;
 }) {
   const calls: { name: string; caller: Caller; input: unknown }[] = [];
   api = createHttpApi({
@@ -58,6 +61,7 @@ async function start(o: {
         }
       : {}),
     ...(o.authorize ? { authorizeCall: o.authorize } : {}),
+    ...(o.roleGate ? { roleGate: o.roleGate, rolesOn: () => true } : {}),
   });
   for (const name of HTTP_ACTION_NAMES) {
     const handler: ActionHandler<HttpActionName> = async (input, caller) => {
@@ -171,6 +175,72 @@ describe('CHT team routes (http)', () => {
     const { post } = await start({ team: team({ soleApp: () => null }), authorize: asPerson });
     expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' })).json.error?.rule).toBe('app-needed');
     expect((await post('/v1/chat/ask', { chatUser: LINKED, question: 'why?' })).json.error?.rule).toBe('not-enabled');
+  });
+});
+
+describe('the switch-on sweep: a team request reads the GitHub role on the app’s repository', () => {
+  /** A role gate over two apps; `roles` by repository name, `reads` records each read and its mode. */
+  function gate(roles: Record<string, 'read' | 'triage' | 'write' | null>) {
+    const reads: { repo: string; cached: boolean }[] = [];
+    const g = createRoleGate({
+      reader: {
+        async roleFor(_id, repo, opts) {
+          reads.push({ repo: repo.name, cached: opts?.cached === true });
+          const r = roles[repo.name] ?? null;
+          return r ? { kind: 'role', role: r } : { kind: 'none' };
+        },
+      },
+      apps: () => ({
+        'my-app': { repo: { owner: 'acme', name: 'my-app' } },
+        other: { repo: { owner: 'acme', name: 'other' } },
+      }),
+      controlRepo: { owner: 'acme', name: 'control' },
+      ownerId: OWNER.id,
+      itemApp: async () => null,
+      personId: async () => ALICE.person,
+    });
+    return { g, reads };
+  }
+  const levelAsked: HttpActionName[] = [];
+  const level = async (_who: unknown, action: HttpActionName): Promise<DoorAuthorization> => {
+    levelAsked.push(action);
+    return { ok: true, person: { opaqueId: ALICE.person, level: 'propose' } };
+  };
+
+  it('triage on the app’s repository: requests, read live, with no level check', async () => {
+    levelAsked.length = 0;
+    const { g, reads } = gate({ 'my-app': 'triage' });
+    const { calls, post } = await start({ team: team(), authorize: level, roleGate: g });
+    const r = await post('/v1/chat/request', { chatUser: LINKED, text: 'Add a flag' });
+    expect(r).toMatchObject({ status: 200, json: { key: 'GH-1' } });
+    expect(calls[0]?.input).toEqual({ app: 'my-app', text: 'Add a flag' });
+    expect(calls[0]?.caller.person).toEqual({ opaqueId: ALICE.person, level: 'propose' });
+    expect(reads).toEqual([{ repo: 'my-app', cached: false }]);
+    expect(levelAsked).toEqual([]);
+  });
+
+  it('no role on the app named (a public repository’s reader, a control-repository writer) is refused', async () => {
+    const { g } = gate({ control: 'write', 'my-app': 'triage', other: null });
+    const { calls, post } = await start({ team: team(), authorize: level, roleGate: g });
+    const r = await post('/v1/chat/request', { chatUser: LINKED, app: 'other', text: 'x' });
+    expect(r.status).toBe(422);
+    expect(r.json.error?.rule).toBe('role-none');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('read on the app’s repository is below triage: refused', async () => {
+    const { g } = gate({ 'my-app': 'read' });
+    const { calls, post } = await start({ team: team(), authorize: level, roleGate: g });
+    expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' })).json.error?.rule).toBe('role-too-low');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('several apps and no `app`: refused before any role is read', async () => {
+    const { g, reads } = gate({ 'my-app': 'write', other: 'write' });
+    const { calls, post } = await start({ team: team({ soleApp: () => null }), authorize: level, roleGate: g });
+    expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' })).json.error?.rule).toBe('role-no-app');
+    expect(reads).toEqual([]);
+    expect(calls).toHaveLength(0);
   });
 });
 

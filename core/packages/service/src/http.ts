@@ -277,8 +277,9 @@ export interface HttpApiOptions {
    */
   rolesOn?: () => boolean;
   /**
-   * Sign-in plan item 8: while `rolesOn()` is true, a run-control or read action
-   * (`RUN_READ_ROLE_ACTIONS`) that names a verified person is judged by that person's GitHub role
+   * Sign-in plan item 8: while `rolesOn()` is true, a run-control or read action, or (switch-on
+   * sweep) `request`, `retry`, `close` or `onboard` (`RUN_READ_ROLE_ACTIONS`), that names a verified
+   * person is judged by that person's GitHub role
    * (`people/role-gate.ts`) instead of `authorizeCall`'s level, and the rows of apps they may not
    * read are dropped from its answer. A call with no person (a door token) keeps today's path.
    * Absent: today's level check.
@@ -881,18 +882,23 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /**
    * The team call's `Caller`: the linked person at their level now, or (sign-in plan item 8) while
-   * `access.fromGitHub` is on, at their GitHub role for `status`, `needsYou` and `ask` (`request`
-   * keeps the level). The team views are not cut per app, so a partial view is refused (`whole`).
+   * `access.fromGitHub` is on, at their GitHub role for `status`, `needsYou` and `ask`, and (the
+   * switch-on sweep) for `request`, on the repository of the app it asks of (`app`). The team views
+   * are not cut per app, so a partial view is refused (`whole`).
    */
   async function teamCaller(
     name: TeamChatActionName,
     door: HttpDoor,
     p: { person: string; forgeId: number },
     input: TeamChatInput<TeamChatActionName>,
+    app?: string,
   ): Promise<Caller> {
-    if (name !== 'request' && o.roleGate && o.rolesOn?.() === true) {
+    if (o.roleGate && o.rolesOn?.() === true) {
       const key = (input as { key?: string }).key;
-      const g = await o.roleGate.check(p.forgeId, name, key !== undefined ? { key } : {}, { whole: true });
+      const g =
+        name === 'request'
+          ? await o.roleGate.check(p.forgeId, 'request', app !== undefined ? { app } : {})
+          : await o.roleGate.check(p.forgeId, name, key !== undefined ? { key } : {}, { whole: true });
       if (!g.ok) {
         o.log.info('http.person_refused', { action: TEAM_CHAT_ACTIONS[name].name, door, rule: g.refusal.rule });
         throw new ApiError('refused', g.refusal.message, g.refusal.rule);
@@ -936,14 +942,17 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // CHT-1 at the service as well as the door: an unlinked chat account reaches no handler.
     const p = await team.resolve(input.chatUser);
     if (!p) throw new ApiError('forbidden', 'this chat account is not linked; type `/factory link`', 'unlinked');
-    const caller = await teamCaller(name, door, p, input);
+    // `request`'s app: with the switch on, the role is read on that app's repository (none named
+    // and no sole app: the gate refuses `role-no-app`).
+    const requestApp = name === 'request' ? ((input as TeamChatInput<'request'>).app ?? team.soleApp()) : null;
+    const caller = await teamCaller(name, door, p, input, requestApp ?? undefined);
     if (caller.person !== undefined && caller.person.opaqueId !== p.person) {
       throw new ApiError('forbidden', 'the link does not name this person', 'unlinked');
     }
     let out: unknown;
     if (name === 'request') {
       const i = input as TeamChatInput<'request'>;
-      const app = i.app ?? team.soleApp();
+      const app = requestApp;
       if (app === null) throw new ApiError('invalid-input', 'name the app: `request --app <app> …`', 'app-needed');
       const handler = handlers.get('request');
       if (!handler) throw new ApiError('unavailable', 'action not available', 'no-handler');
