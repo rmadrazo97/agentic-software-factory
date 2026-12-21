@@ -10,7 +10,9 @@
 // `visualOutputJsonSchema` (its usual schema plus an optional `visuals` list), and the service splits
 // the list off before the usual strict validation (`splitVisuals`).
 import { z } from 'zod';
+import type { ApiErrorCode } from './errors.js';
 import { EXPLAIN_VISUAL_NAME } from './explain.js'; // AU-20
+import { findHiddenText } from './hidden-text.js';
 import type { ItemState, RunReason } from './states.js';
 import { type StepKind, type StepOutputOffer, stepOutputJsonSchema } from './steps.js';
 import { isUnsafeForTerminal } from './terminal-text.js';
@@ -42,11 +44,17 @@ export const VISUAL_LIMITS = {
 /** A visual's name: lower-case words joined by `-`, at most 40 characters (`flow`, `mock`, `status`). */
 export const VISUAL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /**
+ * NP-D1 (new-product spec §2.2): the stored name of the design a person sends with `request`
+ * (`DesignSchema`). Reserved, so no agent visual can replace it.
+ */
+export const DESIGN_VISUAL_NAME = 'design';
+/**
  * AU-20 review L3: names an agent's visual may not take (`visualProblem`, rule `reserved-name`):
  * `explain` is the `visual:explain` record's, which a visual of that name would replace (and the
- * reverse). The store keeps that name for the record's kind alone.
+ * reverse). The store keeps that name for the record's kind alone. NP-D1: `design` is the
+ * requester's design's (`DESIGN_VISUAL_NAME`).
  */
-export const RESERVED_VISUAL_NAMES: readonly string[] = [EXPLAIN_VISUAL_NAME];
+export const RESERVED_VISUAL_NAMES: readonly string[] = [EXPLAIN_VISUAL_NAME, DESIGN_VISUAL_NAME];
 
 /** One visual as a step returns it. Shape only: `visualProblem` checks the body. */
 export const VisualSchema = z
@@ -626,9 +634,83 @@ function htmlProblem(body: string): VisualRule | null {
  */
 export function visualProblem(v: Visual): VisualRule | null {
   if (RESERVED_VISUAL_NAMES.includes(v.name)) return 'reserved-name'; // AU-20 review L3
-  if (unsafeChar(v.body)) return 'unsafe-char';
-  return v.kind === 'mermaid' ? mermaidProblem(v.body) : htmlProblem(v.body);
+  return bodyProblem(v.kind, v.body);
 }
+
+/** `visualProblem` without the name: the body's first broken rule. */
+function bodyProblem(kind: VisualKind, body: string): VisualRule | null {
+  if (unsafeChar(body)) return 'unsafe-char';
+  return kind === 'mermaid' ? mermaidProblem(body) : htmlProblem(body);
+}
+
+// ---- NP-D1 (new-product spec §2.2): a design the person sends with `request` ----
+
+/** The cap on a design's body, in UTF-8 bytes *(ours)*: it rides in a request body capped at 64 KiB. */
+export const DESIGN_LIMITS = { htmlBytes: 32 * 1024 } as const;
+
+/**
+ * `request.input.design`: one static HTML page, the person's own mock. Shape only (the string cap
+ * counts UTF-16 units); `designProblem` checks the bytes and the body. The service checks it before
+ * and after masking, refuses the whole request when it fails (`designActionError`), and stores it
+ * as the item's visual `DESIGN_VISUAL_NAME`. It is data, never instructions.
+ */
+export const DesignSchema = z
+  .object({
+    kind: z.literal('html'),
+    body: z.string().min(1).max(DESIGN_LIMITS.htmlBytes),
+  })
+  .strict();
+export type Design = z.infer<typeof DesignSchema>;
+
+/** The checks a design can fail: an HTML visual's (never a name or Mermaid rule), and hidden text. */
+export type DesignCheck = Exclude<VisualRule, 'reserved-name' | `mermaid-${string}`> | 'hidden-text';
+/** Why a design refused its request: `design-` and the check, a code, never text. */
+export type DesignRule = `design-${DesignCheck}`;
+/** The refusal of a request with a design while the `visual` pack is not pinned. */
+export const DESIGN_UNAVAILABLE_RULE = 'design-unavailable';
+export type DesignRefusalRule = DesignRule | typeof DESIGN_UNAVAILABLE_RULE;
+
+/**
+ * True when the body has an end tag a browser reads as a bogus comment or whose text it drops:
+ * `</` not followed by an ASCII letter (`</ x>`, `</1 x>`, `</>`), or an end tag with anything but
+ * whitespace before its `>` (`</p data-x="...">`, `</p/>`, `</p_x>`), with the tag name
+ * read as `markupProblem` reads it. The page never shows that text, so a
+ * person cannot see it, while an agent reading the raw file can. Fails closed: also hits the same
+ * characters inside an attribute value or `<style>`.
+ */
+function hiddenEndTag(body: string): boolean {
+  for (let lt = body.indexOf('</'); lt >= 0; lt = body.indexOf('</', lt + 2)) {
+    const m = /^<\/[A-Za-z][A-Za-z0-9:-]*\s*(.)?/.exec(body.slice(lt, lt + 80));
+    if (m?.[1] !== '>') return true;
+  }
+  return false;
+}
+
+/**
+ * The first rule a design's body breaks, or null when it may be kept. Pure. The HTML checks of
+ * `visualProblem` (without the reserved name, which the design itself takes), the byte cap of
+ * `DESIGN_LIMITS`, and no hidden text: `findHiddenText` (invisible or bidi characters, `<!--`
+ * comments) and `hiddenEndTag` (a bogus comment or an end tag's attributes). Text that is in the
+ * markup but hidden by CSS or attributes (`hidden`, `display:none`, `<title>`, `data-*`) is not
+ * caught here: the fixed "data, never instructions" framing is the control for it.
+ */
+export function designProblem(body: string): DesignRule | null {
+  if (utf8Bytes(body) > DESIGN_LIMITS.htmlBytes) return 'design-too-large';
+  const rule = bodyProblem('html', body);
+  if (rule) return `design-${rule as DesignCheck}`;
+  if (findHiddenText(body).length > 0 || hiddenEndTag(body)) return 'design-hidden-text';
+  return null;
+}
+
+/**
+ * The `ApiError` code a design refusal is thrown with (`new ApiError(designActionError(rule),
+ * <fixed text>, rule)`): the person can fix a design (`invalid-input`); the missing pack is the
+ * install's (`refused`). No event and no `request.refused` row: nothing is created.
+ */
+export function designActionError(rule: DesignRefusalRule): ApiErrorCode {
+  return rule === DESIGN_UNAVAILABLE_RULE ? 'refused' : 'invalid-input';
+}
+// ---- end NP-D1 ----
 
 /**
  * The headers the API sends with a visual's raw body (`GET /v1/items/<key>/visuals/<name>`): no

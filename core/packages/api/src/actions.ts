@@ -106,6 +106,7 @@ import { SLOT_LOGIN_STATES, VmToolchainsViewSchema } from './toolchains.js';
 import { APP_TRACKER_LABEL_STATES } from './tracker.js';
 import { AlertWeekCountsSchema } from './triggers.js';
 import { UndoInputSchema, UndoOutputSchema } from './undo.js';
+import { DesignSchema } from './visuals.js'; // NP-D1
 import { IsoWeekSchema } from './week.js';
 
 export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
@@ -1294,11 +1295,23 @@ const CancelFields = z.object({ key: WorkItemKeySchema, reason: z.enum(PERSON_CL
 // ---- the catalogue ----
 
 export const ACTIONS = {
-  /** Creates an item from the owner's text; triage starts. Text is untrusted, masked by the service. */
+  /**
+   * Creates an item from the owner's text; triage starts. Text is untrusted, masked by the service.
+   * NP-D1: an optional `design` (`DesignSchema`), the person's own static HTML mock, untrusted like
+   * the text. A design that breaks a rule refuses the whole request and creates nothing
+   * (`designProblem`, `designActionError`); with no `visual` pack pinned it is refused
+   * `design-unavailable`. Stored as the item's visual `design`; never written to the tracker or a repo.
+   */
   request: action({
     name: 'request',
     summary: 'Create a work item; triage starts',
-    input: z.object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText) }).strict(),
+    input: z
+      .object({
+        app: AppNameSchema,
+        text: z.string().min(1).max(STEP_LIMITS.requestText),
+        design: DesignSchema.optional(),
+      })
+      .strict(),
     /**
      * v0.8 (3.2): `key` is the tracker's key (`<prefix>-<n>`), and `url` the tracker item's link
      * (`Tracker.url`), absent while no tracker is wired. Never a title.
