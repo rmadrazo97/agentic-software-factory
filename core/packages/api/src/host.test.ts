@@ -120,6 +120,67 @@ describe('plan-ofs §7.2: HostConfigSchema', () => {
   });
 });
 
+describe('SA/RV H-1: reviewApp and identityApp.slug', () => {
+  const REVIEW = { clientId: 'Iv23liREVIEW', slug: 'acme-factory-review' };
+
+  it('takes a review App and a sign-in App slug; both stay optional', () => {
+    const h = HostConfigSchema.parse({
+      ...HOST,
+      identityApp: { clientId: 'Iv23liIDENTITY', slug: 'acme-factory-signin' },
+      reviewApp: REVIEW,
+    });
+    expect(h.reviewApp).toEqual(REVIEW);
+    expect(h.identityApp).toEqual({ clientId: 'Iv23liIDENTITY', kind: 'github-app', slug: 'acme-factory-signin' });
+    expect(HostConfigSchema.parse({ ...HOST, reviewApp: { clientId: 'Iv23liREVIEW' } }).reviewApp).toEqual({
+      clientId: 'Iv23liREVIEW',
+    });
+    const bare = HostConfigSchema.parse(HOST);
+    expect(bare.reviewApp).toBeUndefined();
+    expect(bare.identityApp).toEqual({ clientId: 'Iv23liIDENTITY', kind: 'github-app' });
+  });
+
+  it('is strict: no secret, kind or other key on reviewApp; no other key on identityApp', () => {
+    expect(errs({ ...HOST, reviewApp: { ...REVIEW, clientSecret: 'fake' } })).not.toEqual([]);
+    expect(errs({ ...HOST, reviewApp: { ...REVIEW, secretPath: '/home/octo/.config/asf/fake' } })).not.toEqual([]);
+    expect(errs({ ...HOST, reviewApp: { ...REVIEW, kind: 'github-app' } })).not.toEqual([]);
+    expect(errs({ ...HOST, reviewApp: {} })).not.toEqual([]);
+    expect(errs({ ...HOST, identityApp: { clientId: 'Iv23liIDENTITY', colour: 'blue' } })).not.toEqual([]);
+  });
+
+  it('a slug is a link segment only: lowercase letters, digits and hyphens', () => {
+    for (const slug of ['Acme', 'acme/../x', 'acme review', '-acme', '', 'a'.repeat(65), 'acme?x=1']) {
+      expect(errs({ ...HOST, reviewApp: { clientId: 'Iv23liREVIEW', slug } }), slug).not.toEqual([]);
+      expect(errs({ ...HOST, identityApp: { clientId: 'Iv23liIDENTITY', slug } }), slug).not.toEqual([]);
+    }
+    expect(errs({ ...HOST, reviewApp: { clientId: 'Iv23liREVIEW', slug: 'a'.repeat(64) } })).toEqual([]);
+    expect(errs({ ...HOST, reviewApp: { clientId: 'bad client id' } })).not.toEqual([]);
+  });
+
+  it('refuses a review client that is the factory App, the sign-in App or the MCP door client', () => {
+    expect(errs({ ...HOST, reviewApp: { clientId: HOST.githubApp.clientId } })).toEqual([
+      'reviewApp.clientId: must not be the factory App',
+    ]);
+    expect(errs({ ...HOST, reviewApp: { clientId: HOST.identityApp.clientId } })).toEqual([
+      'reviewApp.clientId: must not be identityApp.clientId',
+    ]);
+    const oauth = { issuer: 'https://idp.example.com', clientId: 'Iv23liDOOR' };
+    expect(errs({ ...HOST, oauth, reviewApp: { clientId: 'Iv23liDOOR' } })).toEqual([
+      'reviewApp.clientId: must not be oauth.clientId',
+    ]);
+    // With GitHub as the issuer, the door client is the sign-in App: both messages.
+    const github = { issuer: 'https://github.com/login/oauth', clientId: HOST.identityApp.clientId };
+    expect(errs({ ...HOST, oauth: github, reviewApp: { clientId: HOST.identityApp.clientId } })).toEqual([
+      'reviewApp.clientId: must not be identityApp.clientId',
+      'reviewApp.clientId: must not be oauth.clientId',
+    ]);
+    expect(errs({ ...HOST, oauth: github, reviewApp: REVIEW })).toEqual([]);
+  });
+
+  it('reviewApp is a host key, not a moved one', () => {
+    expect(hostMovedKeys({ reviewApp: REVIEW, identityApp: { clientId: 'x', slug: 'y' } })).toEqual([]);
+  });
+});
+
 describe('plan-ofs §7.3: typed secret bindings', () => {
   const ok = (b: unknown) => SecretBindingSchema.safeParse(b).success;
 

@@ -92,6 +92,56 @@ export const ControlRepoSchema = z.union([
     }),
 ]);
 
+/**
+ * A GitHub App's slug, as in `https://github.com/apps/<slug>`: lowercase letters, digits and
+ * hyphens. Only ever used to build a link to the App's page, never to call GitHub.
+ */
+export const GitHubAppSlugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+
+/**
+ * `identityApp` (row 33): the sign-in App, a client with no permission. `slug` (SA/RV H-1) only
+ * names its page for the Security & access screen's link; absent, the link goes to the Apps list.
+ */
+export const IdentityAppSchema = z
+  .object({
+    clientId: z.string().regex(clientIdRe),
+    kind: z.enum(['github-app', 'oauth-app']).default('github-app'),
+    slug: GitHubAppSlugSchema.optional(),
+  })
+  .strict();
+
+/**
+ * `reviewApp` (SA/RV H-1): the review App, a third GitHub App (`pull_requests: write`, nothing
+ * else, device flow off) whose one-use user token sends a person's own review from the console.
+ * Public facts only: its client secret stays on the console host, never in this file.
+ */
+export const ReviewAppSchema = z
+  .object({
+    clientId: z.string().regex(clientIdRe),
+    slug: GitHubAppSlugSchema.optional(),
+  })
+  .strict();
+export type ReviewApp = z.infer<typeof ReviewAppSchema>;
+
+/** The other clients the review App's client ID must not be (one client, one token class). */
+export interface ReviewAppPeers {
+  readonly githubApp: { readonly clientId: string };
+  readonly identityApp?: { readonly clientId: string } | undefined;
+  readonly oauth?: { readonly clientId: string } | undefined;
+}
+
+/**
+ * Why `reviewApp.clientId` is refused, with its message, or none. A review token must never pass as
+ * the factory App's (it can write), the sign-in App's (identity) or the MCP door's (an agent holds it).
+ */
+export function reviewAppClashes(reviewApp: ReviewApp, peers: ReviewAppPeers): string[] {
+  const out: string[] = [];
+  if (reviewApp.clientId === peers.githubApp.clientId) out.push('must not be the factory App');
+  if (reviewApp.clientId === peers.identityApp?.clientId) out.push('must not be identityApp.clientId');
+  if (reviewApp.clientId === peers.oauth?.clientId) out.push('must not be oauth.clientId');
+  return out;
+}
+
 /** Decision 93: slot VMs 2..N; at most `MAX_LIVE_STEPS - 1` (the service's constant, 4). */
 export const MAX_SLOT_VMS = 3;
 
@@ -259,13 +309,9 @@ export const HostConfigSchema = z
     trust: TrustSchema.default({}),
     // ---- bindings (B): rows 7, 8, 11-13, 22, 26, 31, 33, 36 ----
     githubApp: z.object({ appId: z.number().int().positive(), clientId: z.string().regex(clientIdRe) }).strict(),
-    identityApp: z
-      .object({
-        clientId: z.string().regex(clientIdRe),
-        kind: z.enum(['github-app', 'oauth-app']).default('github-app'),
-      })
-      .strict()
-      .optional(),
+    identityApp: IdentityAppSchema.optional(),
+    /** SA/RV H-1: the review App. Absent: console reviews are off (Approve stays a link). */
+    reviewApp: ReviewAppSchema.optional(),
     workerId: z
       .string()
       .regex(/^[A-Za-z0-9-]{1,64}$/)
@@ -347,6 +393,11 @@ export const HostConfigSchema = z
     }
     if (c.oauth && isGitHubIssuer(c.oauth.issuer) && c.oauth.clientId !== c.identityApp?.clientId) {
       ctx.addIssue({ code: 'custom', path: ['oauth', 'clientId'], message: 'must be identityApp.clientId' });
+    }
+    if (c.reviewApp) {
+      for (const message of reviewAppClashes(c.reviewApp, c)) {
+        ctx.addIssue({ code: 'custom', path: ['reviewApp', 'clientId'], message });
+      }
     }
     if (c.seatBox && c.seatBox.sshKeyPath === c.vm.sshKeyPath) {
       ctx.addIssue({ code: 'custom', path: ['seatBox', 'sshKeyPath'], message: 'must differ from vm.sshKeyPath' });
