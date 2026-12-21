@@ -31,6 +31,10 @@
 //   local mode needs `clientWork: false`, every enabled schedule's cron passes the service's rule (at
 //   most once an hour) and at most `SCHEDULES_MAX` schedules are enabled;
 // - `guardrail.app-related`: an app's `related` names listed apps, never the app itself, each once.
+// - `guardrail.levels-removed` (sign in with GitHub §5.5): GitHub's five repo roles replace
+//   `levels`, so `levels` with `access.fromGitHub: true` is refused with the fix. With the switch off an
+//   old config's `levels` loads as before (the live owner unchanged); the service paths that read them go
+//   in a later step.
 import {
   appRootKey,
   DECISION_DOORS_RULE,
@@ -72,6 +76,8 @@ export const CI_RUNNER_RULE = 'ci-runners.label';
 /** The model-route rules (S/model-route.ts `MODEL_ID_RULE`, `USD_RULE`). */
 const MODEL_ID_RULE = 'model-map.model-id';
 const USD_RULE = 'usd-six-decimals';
+/** Sign in with GitHub (§5.5): the rule `levels` with `access.fromGitHub: true` names. */
+export const LEVELS_REMOVED_RULE = 'guardrail.levels-removed';
 /** AU-5: the rule `mergeTiers.autoMerge.mode: agent-reviewed` names when no review agent is on. */
 export const AGENT_REVIEWED_RULE = 'guardrail.automerge-agent-reviewed';
 
@@ -567,6 +573,24 @@ function decisionDoorProblems(v: AsfView): FactoryDiagnostic[] {
     : [];
 }
 
+/**
+ * Sign in with GitHub (§5.5): with `access.fromGitHub: true` GitHub is the only access list, so a
+ * `levels` block is refused, never silently ignored. Off (absent or false): not checked, today's rule.
+ */
+function levelsRemovedProblems(v: AsfView): FactoryDiagnostic[] {
+  const spec = treePolicySource(v);
+  if (spec.access?.fromGitHub !== true || spec.levels === undefined) return [];
+  return [
+    problem(
+      LEVELS_REMOVED_RULE,
+      FACTORY,
+      v.factory.locate([...P, 'levels']),
+      `${FROM}.levels was removed: with access.fromGitHub true, GitHub's repo roles decide who may act`,
+      `Delete levels from ${FROM}, and give each person a role on the app's repo (or the control repo) on GitHub.`,
+    ),
+  ];
+}
+
 const CAP_KEYS = ['perRuleHour', 'perHour', 'perDay'] as const;
 
 /**
@@ -897,6 +921,7 @@ export function checkGuardrails(v: AsfView): FactoryDiagnostic[] {
     ...oneEntryPerRepo(v),
     ...agentReviewedProblems(v),
     ...decisionDoorProblems(v),
+    ...levelsRemovedProblems(v),
     ...alertCapProblems(v, combined),
     ...codeRefinementProblems(v),
     ...webhookAuthProblems(v),
