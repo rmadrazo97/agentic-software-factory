@@ -1,29 +1,41 @@
 // Sign-in plan item 25: `factory setup signin` (decision "sign in with GitHub" §5.7, §6 step 1-2).
 // One click on GitHub creates the sign-in App from a manifest; the client ID and secret come back
 // through a one-shot listener on 127.0.0.1 and are saved, so nothing is pasted:
-//   - the client secret to `~/.config/asf/signin-client-secret` (0600, one line; the console's);
-//   - the client ID to `identityApp` in `host.yaml` and `service.yaml` (whichever exist), only once
-//     GitHub says device flow is on, so `factory login` never points at an App it cannot use.
+//   - the client secret waits in `signin-client-secret.pending-<client ID>` until device flow is on;
+//   - then the client ID goes to `identityApp` in `host.yaml` and `service.yaml` (whichever exist)
+//     and to `scripts/poc-setup.sh`'s state (so a later setup run keeps it), and the secret moves to
+//     `~/.config/asf/signin-client-secret` (0600, exact bytes, no newline; the console's), with the
+//     client ID it belongs to beside it in `signin-client-secret.client-id`.
+// With a sign-in App already set (every installed factory has one), plain `factory setup signin`
+// adopts it: nothing on GitHub changes, the owner pastes its client secret at a hidden prompt, and
+// setup prints the console's callback URL to add on the App's page. `--replace` makes a new App.
 // The App's private key and webhook secret come back too: they are dropped unread and never written.
 // Nothing here changes who may do what: that waits for `access.fromGitHub: true` in the control repo.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { lstat, rename } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { HOST_CONFIG_FILE, HostConfigSchema, isGitHubIssuer, LOOPBACK_HOST } from '@asf/api';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { writePrivateFile } from '../local-files.js';
+import { LocalFileError, readPrivateFile, writePrivateFile } from '../local-files.js';
 import { line } from '../render.js';
+import { agentSessionRefusal } from './accept.js';
 import {
   appSettingsUrl,
   callbackUrls,
   LOOPBACK_CALLBACKS,
+  pendingSecretPath,
   probeDeviceFlow,
+  readSecretApp,
   readSignInFacts,
   type SignInFacts,
+  secretAppPath,
   secretPath,
+  setupStateDir,
 } from './signin-app.js';
 
 export interface SetupSigninOptions {
@@ -35,7 +47,7 @@ export interface SetupSigninOptions {
   org?: string;
   /** A private App: only the account (or the organisation's members) may sign in. */
   private?: boolean;
-  /** Switch from the sign-in App already set. */
+  /** Make a new sign-in App and switch to it (without it, an App already set is adopted). */
   replace?: boolean;
   /** Finish with an App created earlier: probe its device flow and write its client ID. */
   clientId?: string;
@@ -54,6 +66,8 @@ const ClientIdSchema = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/);
 const OrgSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/);
 /** The manifest code GitHub puts in the redirect (opaque, short-lived, single-use). */
 const CodeSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+/** A GitHub App's client secret (40 hex characters today; kept loose). */
+const SecretSchema = z.string().regex(/^[A-Za-z0-9._-]{8,256}$/);
 /** Device flow is ticked by hand; the owner is asked this many times before setup stops. */
 const TICK_TRIES = 3;
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
@@ -66,7 +80,7 @@ const ConversionSchema = z.object({
   id: z.number().int().positive(),
   slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
   client_id: ClientIdSchema,
-  client_secret: z.string().regex(/^[A-Za-z0-9._-]{8,256}$/),
+  client_secret: SecretSchema,
   html_url: z.url().optional(),
 });
 
@@ -177,8 +191,9 @@ async function manifestCode(
         if (url.pathname === '/done') {
           const code = CodeSchema.safeParse(url.searchParams.get('code') ?? '');
           if (!sameState(url.searchParams.get('state') ?? '', state)) {
+            // Not this setup's answer: refused and ignored, so a stray request cannot end the setup
+            // after the App exists on GitHub.
             send(html(400, 'Refused', '<p>This answer is not for the setup running in your terminal.</p>'));
-            end(new CliError('the answer from GitHub did not carry this setup’s state; nothing was saved'));
             return;
           }
           if (!code.success) {
@@ -214,7 +229,7 @@ async function convert(
   deps: CliDeps,
   code: string,
   org: string | null,
-  write: (secret: string) => Promise<void>,
+  write: (secret: string, clientId: string) => Promise<void>,
 ): Promise<CreatedApp> {
   const f = deps.fetch ?? fetch;
   let res: Response;
@@ -244,7 +259,7 @@ async function convert(
       `GitHub's answer was not an App; nothing was saved. Check ${appSettingsUrl(null, org)} and delete a half-made App there`,
     );
   }
-  await write(parsed.data.client_secret);
+  await write(parsed.data.client_secret, parsed.data.client_id);
   return { slug: parsed.data.slug, clientId: parsed.data.client_id, htmlUrl: parsed.data.html_url ?? null };
 }
 
@@ -307,9 +322,67 @@ function finishLine(clientId: string, replace: boolean): string {
   return `factory setup signin --client-id ${clientId}${replace ? ' --replace' : ''}`;
 }
 
+/** Writes the client secret (exact bytes) and the client ID it belongs to. */
+async function saveSecret(deps: CliDeps, clientId: string, secret: string): Promise<void> {
+  await writePrivateFile(secretPath(deps), secret);
+  await writePrivateFile(secretAppPath(deps), `${clientId}\n`);
+}
+
+/** Moves a new App's pending secret into place; false when there is none. */
+async function promotePending(deps: CliDeps, clientId: string): Promise<boolean> {
+  const pending = pendingSecretPath(deps, clientId);
+  try {
+    // The checked reader: a planted link or a file that is not ours is refused, not moved.
+    if ((await readPrivateFile(pending)) === null) return false;
+  } catch (e) {
+    if (e instanceof LocalFileError) throw new CliError(e.message);
+    throw e;
+  }
+  await rename(pending, secretPath(deps));
+  await writePrivateFile(secretAppPath(deps), `${clientId}\n`);
+  return true;
+}
+
+async function isDir(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `scripts/poc-setup.sh` renders `identityApp` (and the MCP door's `oauth.clientId`) into
+ * `service.yaml` and `host.yaml` from its state on every run: the state moves with the files, or the
+ * next setup run would put the old App back. Only where setup has run (its folder exists).
+ */
+async function writeSetupState(deps: CliDeps, old: string | null, clientId: string): Promise<void> {
+  const dir = setupStateDir(deps);
+  if (!(await isDir(dir))) return;
+  await writePrivateFile(join(dir, 'identity-client-id'), `${clientId}\n`);
+  await writePrivateFile(join(dir, 'identity-client-kind'), 'github-app\n');
+  const oauthPath = join(dir, 'oauth-client-id');
+  let oauth: string | null;
+  try {
+    oauth = (await readPrivateFile(oauthPath))?.trim() ?? null;
+  } catch (e) {
+    if (e instanceof LocalFileError) throw new CliError(e.message);
+    throw e;
+  }
+  if (oauth !== null && old !== null && oauth === old) await writePrivateFile(oauthPath, `${clientId}\n`);
+}
+
 async function saveAndSay(deps: CliDeps, facts: SignInFacts, clientId: string): Promise<ExitCode> {
   const written = await writeClientId(facts, clientId);
-  deps.io.out(`Saved: identityApp.clientId ${clientId} in ${written.join(' and ')}.`);
+  await writeSetupState(deps, facts.identity?.clientId ?? null, clientId);
+  deps.io.out(`Saved: identityApp.clientId ${clientId} in ${written.join(' and ')} and in setup's state.`);
+  if (await promotePending(deps, clientId)) {
+    deps.io.out(`Saved: its client secret to ${secretPath(deps)} (0600). It is never printed.`);
+  } else if ((await readSecretApp(deps)) !== clientId) {
+    deps.io.err(
+      'No client secret is saved for this App: the console’s web sign-in needs it. Run factory setup signin again to paste it (hidden).',
+    );
+  }
   deps.io.out('The factory reads it at its next start. Then run factory login once on each computer.');
   deps.io.out(
     'Nothing changes for anyone else until access.fromGitHub: true is merged in the control repo; until then you stay the only person who decides.',
@@ -328,7 +401,60 @@ function sayCallbacks(deps: CliDeps, callbacks: readonly string[], settings: str
   );
 }
 
+/**
+ * Adopts the sign-in App already set: nothing on GitHub or in the config changes. Asks for its
+ * client secret at a hidden prompt (decision §9's fallback) unless one is saved for it, and prints
+ * the console's callback URL to add on the App's page (GitHub has no API for it).
+ */
+async function adopt(deps: CliDeps, facts: SignInFacts, clientId: string, o: SetupSigninOptions): Promise<ExitCode> {
+  if (!deps.io.isInteractive()) {
+    throw new CliError('factory setup signin needs you at a terminal: run it in your own terminal');
+  }
+  refuseFactoryApp(facts, clientId);
+  const org = o.org ?? facts.organisation;
+  const settings = appSettingsUrl(null, org);
+  deps.io.out(`The sign-in App already set (client ID ${clientId}, in ${facts.identity?.from}) is kept.`);
+  const p = await probeDeviceFlow(deps, clientId);
+  if (p === 'unknown-client')
+    throw new CliError(`GitHub does not know client ID ${clientId}: --replace makes a new App`);
+  if (p === 'off') deps.io.err(`device flow is off on it: tick "Enable Device Flow" on its page (${settings})`);
+  if ((await readSecretApp(deps)) === clientId && (await isFile(secretPath(deps)))) {
+    deps.io.out(`Its client secret is already saved in ${secretPath(deps)}.`);
+  } else {
+    if (deps.io.promptSecret === undefined) {
+      throw new CliError('this terminal cannot hide what you type; nothing was saved');
+    }
+    deps.io.out(`On its page (${settings}), click "Generate a new client secret" and copy it.`);
+    const a = await deps.io.promptSecret('Paste the client secret (hidden), then press Enter: ');
+    const secret = a?.trim() ?? '';
+    if (secret === '') {
+      deps.io.err('no secret given; nothing was saved');
+      return EXIT.refused;
+    }
+    if (!SecretSchema.safeParse(secret).success) throw new CliError('that is not a client secret; nothing was saved');
+    await saveSecret(deps, clientId, secret);
+    deps.io.out(`Saved: the client secret to ${secretPath(deps)} (0600). It is never printed.`);
+  }
+  const callbacks = callbackUrls(o.urls ?? []);
+  deps.io.out(`Check these callback URLs are on its page (${settings}); add any that is missing by hand:`);
+  for (const c of callbacks) deps.io.out(`  ${c}`);
+  deps.io.out(
+    'To switch to a new App instead: factory setup signin --replace (everyone then runs factory login again).',
+  );
+  return EXIT.ok;
+}
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export async function setupSigninCommand(deps: CliDeps, o: SetupSigninOptions): Promise<ExitCode> {
+  const agent = agentSessionRefusal(deps, 'setup signin');
+  if (agent) throw new CliError(agent);
   const facts = await readSignInFacts(deps);
   if (facts.files.length === 0) {
     throw new CliError('no host.yaml or service.yaml for this factory: run scripts/poc-setup.sh first');
@@ -336,13 +462,13 @@ export async function setupSigninCommand(deps: CliDeps, o: SetupSigninOptions): 
   const replace = o.replace === true;
   const target = o.clientId;
   if (target !== undefined && !ClientIdSchema.safeParse(target).success) throw new CliError('--client-id is malformed');
-  if (facts.identity && facts.identity.clientId !== target && !replace) {
+  if (facts.identity && target !== undefined && facts.identity.clientId !== target && !replace) {
     deps.io.err(
-      `a sign-in App is already set (client ID ${facts.identity.clientId}, in ${facts.identity.from}). ` +
-        '--replace makes a new one and switches to it once its device flow is on; everyone then runs factory login again.',
+      `a sign-in App is already set (client ID ${facts.identity.clientId}, in ${facts.identity.from}): add --replace to switch to ${target}`,
     );
     return EXIT.refused;
   }
+  if (facts.identity && target === undefined && !replace) return adopt(deps, facts, facts.identity.clientId, o);
   const org = o.org ?? facts.organisation;
   if (org !== null && !OrgSchema.safeParse(org).success) throw new CliError('--org is not a GitHub account name');
 
@@ -374,14 +500,16 @@ export async function setupSigninCommand(deps: CliDeps, o: SetupSigninOptions): 
     org,
     o.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   );
-  const path = secretPath(deps);
-  const app = await convert(deps, code, org, async (secret) => {
-    // The secret comes back once: saved before anything else can fail.
-    await writePrivateFile(path, `${secret}\n`);
+  let pending = '';
+  const app = await convert(deps, code, org, async (secret, clientId) => {
+    // The secret comes back once: kept before anything else can fail, but beside (not over) the live
+    // one until the client ID is written.
+    pending = pendingSecretPath(deps, clientId);
+    await writePrivateFile(pending, secret);
   });
   const settings = appSettingsUrl(app.slug, org);
   deps.io.out(`Created the sign-in App ${line(app.slug)} (client ID ${app.clientId}).`);
-  deps.io.out(`Saved: its client secret to ${path} (0600). It is never printed.`);
+  deps.io.out(`Kept: its client secret in ${pending} (0600) until device flow is on. It is never printed.`);
   sayCallbacks(deps, callbacks, settings);
   refuseFactoryApp(facts, app.clientId);
 

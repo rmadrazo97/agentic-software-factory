@@ -5,9 +5,17 @@
 // GitHub's API does not show (the callback URLs, wildcard matching) is listed for a look by hand.
 import { lstat } from 'node:fs/promises';
 import type { CliDeps } from '../deps.js';
-import { EXIT, type ExitCode } from '../errors.js';
+import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line } from '../render.js';
-import { appSettingsUrl, LOOPBACK_CALLBACKS, probeDeviceFlow, readSignInFacts, secretPath } from './signin-app.js';
+import {
+  appSettingsUrl,
+  LOOPBACK_CALLBACKS,
+  probeDeviceFlow,
+  readSecretApp,
+  readSignInFacts,
+  type SignInFacts,
+  secretPath,
+} from './signin-app.js';
 
 export type DoctorStatus = 'ok' | 'warn' | 'problem' | 'unknown' | 'look';
 
@@ -45,9 +53,42 @@ async function secretFileRow(deps: CliDeps): Promise<DoctorRow> {
   return { check, status: 'ok', detail: `${path}, 0600 and yours (not read)` };
 }
 
+/** Whose secret it is: the client ID saved beside it must be the one in the config (never read). */
+async function secretAppRow(deps: CliDeps, clientId: string): Promise<DoctorRow> {
+  const check = 'signin.secret-app';
+  let saved: string | null;
+  try {
+    saved = await readSecretApp(deps);
+  } catch (e) {
+    if (e instanceof CliError) return { check, status: 'problem', detail: e.message };
+    throw e;
+  }
+  if (saved === null) {
+    return {
+      check,
+      status: 'warn',
+      detail: `which App the secret belongs to is not recorded: run ${SETUP} to save it again`,
+    };
+  }
+  if (saved !== clientId) {
+    return {
+      check,
+      status: 'problem',
+      detail: `the secret is for client ID ${saved}, the config names ${clientId}: run ${SETUP} to paste this App's secret`,
+    };
+  }
+  return { check, status: 'ok', detail: `the secret is for client ID ${clientId}` };
+}
+
 export async function doctorRows(deps: CliDeps, o: DoctorOptions = {}): Promise<DoctorRow[]> {
-  const facts = await readSignInFacts(deps);
   const rows: DoctorRow[] = [];
+  let facts: SignInFacts;
+  try {
+    facts = await readSignInFacts(deps);
+  } catch (e) {
+    if (e instanceof CliError) return [{ check: 'config', status: 'problem', detail: e.message }];
+    throw e;
+  }
   if (facts.files.length === 0) {
     rows.push({ check: 'config', status: 'problem', detail: 'no host.yaml or service.yaml: run scripts/poc-setup.sh' });
     return rows;
@@ -57,6 +98,13 @@ export async function doctorRows(deps: CliDeps, o: DoctorOptions = {}): Promise<
     rows.push({ check: 'signin.client', status: 'problem', detail: `no identityApp.clientId: run ${SETUP}` });
   } else {
     rows.push({ check: 'signin.client', status: 'ok', detail: `client ID ${id.clientId} (${id.kind}, ${id.from})` });
+    if (facts.identityDisagree) {
+      rows.push({
+        check: 'signin.config-agree',
+        status: 'problem',
+        detail: `host.yaml names ${facts.identityDisagree.host}, service.yaml ${facts.identityDisagree.service} (factory login uses service.yaml)`,
+      });
+    }
     if (facts.factoryClientId === id.clientId) {
       rows.push({
         check: 'signin.not-factory-app',
@@ -65,7 +113,9 @@ export async function doctorRows(deps: CliDeps, o: DoctorOptions = {}): Promise<
       });
     }
   }
-  rows.push(await secretFileRow(deps));
+  const secretRow = await secretFileRow(deps);
+  rows.push(secretRow);
+  if (id !== null && secretRow.status === 'ok') rows.push(await secretAppRow(deps, id.clientId));
   const settings = appSettingsUrl(null, facts.organisation);
   if (id !== null) {
     if (o.offline) {

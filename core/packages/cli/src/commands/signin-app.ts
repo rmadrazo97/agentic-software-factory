@@ -18,6 +18,13 @@ import { LocalFileError, localPath, readPrivateFile } from '../local-files.js';
  */
 export const SIGNIN_SECRET_FILE = 'signin-client-secret';
 
+/**
+ * The client ID the saved secret belongs to (not a secret), so `factory doctor` can check the pair
+ * without reading the secret: a secret for one App beside config naming another fails every code
+ * exchange of the console's web sign-in.
+ */
+export const SIGNIN_SECRET_APP_FILE = 'signin-client-secret.client-id';
+
 /** The console's fixed callback path on every URL people use (decision §5.7). */
 export const CONSOLE_CALLBACK_PATH = '/_console/signin/callback';
 
@@ -82,8 +89,13 @@ export interface ConfigFile {
 /** The non-secret facts setup and doctor read from `host.yaml` and `service.yaml`. */
 export interface SignInFacts {
   files: ConfigFile[];
-  /** The sign-in App's client ID and the file it came from (`host.yaml` wins); null when none. */
+  /**
+   * The sign-in App's client ID and the file it came from; null when none. `service.yaml` wins: it
+   * is the file `factory login` reads.
+   */
   identity: { clientId: string; kind: string; from: ConfigFileName } | null;
+  /** Both files name a sign-in App, and not the same one. */
+  identityDisagree: { host: string; service: string } | null;
   /** The factory App's client ID: the sign-in App must never be it. */
   factoryClientId: string | null;
   /** The account the App belongs to: `organisation`, else the control repo's owner, else `owner.login`. */
@@ -99,6 +111,30 @@ export function secretPath(deps: CliDeps): string {
   return join(configDir(deps), SIGNIN_SECRET_FILE);
 }
 
+export function secretAppPath(deps: CliDeps): string {
+  return join(configDir(deps), SIGNIN_SECRET_APP_FILE);
+}
+
+/**
+ * A new App's secret waits here until its client ID is written (device flow on), so an aborted
+ * `--replace` never leaves the live secret beside a client ID it does not belong to.
+ */
+export function pendingSecretPath(deps: CliDeps, clientId: string): string {
+  return join(configDir(deps), `${SIGNIN_SECRET_FILE}.pending-${clientId}`);
+}
+
+/** `scripts/poc-setup.sh`'s state folder: it renders `identityApp` and `oauth` from it on every run. */
+export function setupStateDir(deps: CliDeps): string {
+  return join(configDir(deps), 'setup');
+}
+
+/** The client ID the saved secret belongs to; null when not recorded. */
+export async function readSecretApp(deps: CliDeps): Promise<string | null> {
+  const text = await readConfig(secretAppPath(deps));
+  const id = text?.trim() ?? '';
+  return ClientIdSchema.safeParse(id).success ? id : null;
+}
+
 async function readConfig(path: string): Promise<string | null> {
   try {
     return await readPrivateFile(path);
@@ -112,7 +148,10 @@ function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null;
 }
 
-/** Reads both config files (0600 checks) and picks the facts; host.yaml wins where both say. */
+/**
+ * Reads both config files (0600 checks) and picks the facts: `service.yaml` wins for the sign-in App
+ * (what `factory login` reads), `host.yaml` for the rest.
+ */
 export async function readSignInFacts(deps: CliDeps): Promise<SignInFacts> {
   const dir = configDir(deps);
   const files: ConfigFile[] = [];
@@ -121,14 +160,22 @@ export async function readSignInFacts(deps: CliDeps): Promise<SignInFacts> {
     const text = await readConfig(path);
     if (text !== null) files.push({ name, path, text });
   }
-  const facts: SignInFacts = { files, identity: null, factoryClientId: null, organisation: null, account: null };
+  const facts: SignInFacts = {
+    files,
+    identity: null,
+    identityDisagree: null,
+    factoryClientId: null,
+    organisation: null,
+    account: null,
+  };
+  const ids: Partial<Record<ConfigFileName, { clientId: string; kind: string; from: ConfigFileName }>> = {};
   for (const f of files) {
     const doc = parseDocument(f.text);
     if (doc.errors.length > 0) throw new CliError(`${f.path} is not valid YAML`);
     const id = str(doc.getIn(['identityApp', 'clientId']));
-    if (facts.identity === null && id !== null) {
+    if (id !== null) {
       if (!ClientIdSchema.safeParse(id).success) throw new CliError(`${f.path}: identityApp.clientId is malformed`);
-      facts.identity = { clientId: id, kind: str(doc.getIn(['identityApp', 'kind'])) ?? 'github-app', from: f.name };
+      ids[f.name] = { clientId: id, kind: str(doc.getIn(['identityApp', 'kind'])) ?? 'github-app', from: f.name };
     }
     facts.factoryClientId ??= str(doc.getIn(['githubApp', 'clientId']));
     facts.organisation ??= str(doc.get('organisation'));
@@ -138,6 +185,10 @@ export async function readSignInFacts(deps: CliDeps): Promise<SignInFacts> {
       typeof control === 'string' ? str(control.split('/')[0]) : str(doc.getIn(['controlRepo', 'owner']));
     facts.account ??= controlOwner ?? str(doc.getIn(['owner', 'login']));
   }
+  facts.identity = ids['service.yaml'] ?? ids[HOST_CONFIG_FILE] ?? null;
+  const h = ids[HOST_CONFIG_FILE];
+  const sv = ids['service.yaml'];
+  if (h && sv && h.clientId !== sv.clientId) facts.identityDisagree = { host: h.clientId, service: sv.clientId };
   if (facts.organisation !== null && !LoginSchema.safeParse(facts.organisation).success) facts.organisation = null;
   if (facts.account !== null && !LoginSchema.safeParse(facts.account).success) facts.account = null;
   facts.account = facts.organisation ?? facts.account;

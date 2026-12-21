@@ -1,12 +1,18 @@
 // Sign-in plan item 25: `factory setup signin` (the sign-in App from a manifest) and `factory
 // doctor`, in a temp home. The browser is a fake that follows the local page to a made-up GitHub
 // redirect; GitHub's two endpoints are a fake `fetch`. Nothing reaches GitHub.
-import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { HostConfigSchema } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { CONSOLE_CALLBACK_PATH, LOOPBACK_CALLBACKS, SIGNIN_SECRET_FILE } from './commands/signin-app.js';
+import {
+  CONSOLE_CALLBACK_PATH,
+  LOOPBACK_CALLBACKS,
+  SIGNIN_SECRET_APP_FILE,
+  SIGNIN_SECRET_FILE,
+} from './commands/signin-app.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
 
 const FACTORY = 'Iv1.factoryapp000000';
@@ -15,6 +21,7 @@ const NEW = 'Iv23liNEWSIGNIN';
 const SECRET = 'made-up-client-secret-0123456789';
 const PEM = '-----BEGIN MADE UP KEY-----';
 const CODE = 'manifestcode123';
+const LIVE_SECRET = 'the-live-apps-secret-9876543210';
 
 let t: TestEnv;
 let dir: string;
@@ -23,6 +30,8 @@ let deviceCalls: number;
 let conversions: string[];
 let opened: string[];
 let browser: 'follow' | 'wrong-state' | 'none';
+let conversionStatus: number;
+let rebind: number | null;
 let manifest: Record<string, unknown> | null;
 let formAction: string | null;
 
@@ -69,6 +78,8 @@ beforeEach(async () => {
   conversions = [];
   opened = [];
   browser = 'follow';
+  conversionStatus = 201;
+  rebind = null;
   manifest = null;
   formAction = null;
   t.deps.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -87,6 +98,7 @@ beforeEach(async () => {
     const m = /^https:\/\/api\.github\.com\/app-manifests\/([^/]+)\/conversions$/.exec(url);
     if (m && init?.method === 'POST') {
       conversions.push(m[1] as string);
+      if (conversionStatus !== 201) return new Response('{"message":"Gone"}', { status: conversionStatus });
       return new Response(
         JSON.stringify({
           id: 99,
@@ -112,7 +124,29 @@ beforeEach(async () => {
     const state = new URL(formAction).searchParams.get('state') ?? '';
     const back = new URL(String(manifest?.redirect_url));
     back.searchParams.set('code', CODE);
-    back.searchParams.set('state', browser === 'wrong-state' ? 'f'.repeat(32) : state);
+    // DNS rebinding: a page on another name that resolves to 127.0.0.1 is refused.
+    rebind = await new Promise<number>((res, rej) => {
+      const r = request(
+        {
+          host: '127.0.0.1',
+          port: Number(back.port),
+          path: `/done${back.search}`,
+          headers: { host: `evil.example:${back.port}` },
+        },
+        (x) => {
+          x.resume();
+          res(x.statusCode ?? 0);
+        },
+      );
+      r.on('error', rej);
+      r.end();
+    });
+    if (browser === 'wrong-state') {
+      // A stray answer with another state is refused and ignored; the real one still finishes.
+      back.searchParams.set('state', 'f'.repeat(32));
+      expect((await fetch(back)).status).toBe(400);
+    }
+    back.searchParams.set('state', state);
     await fetch(back);
     return true;
   };
@@ -146,8 +180,12 @@ describe('sign-in item 25: factory setup signin', () => {
     expect(conversions).toEqual([CODE]);
 
     const secretFile = join(dir, SIGNIN_SECRET_FILE);
-    expect(await readFile(secretFile, 'utf8')).toBe(`${SECRET}\n`);
+    // Exact bytes, no newline; the client ID it belongs to beside it; no pending file left.
+    expect(await readFile(secretFile, 'utf8')).toBe(SECRET);
     expect((await stat(secretFile)).mode & 0o777).toBe(0o600);
+    expect(await readFile(join(dir, SIGNIN_SECRET_APP_FILE), 'utf8')).toBe(`${NEW}\n`);
+    expect((await readdir(dir)).filter((f) => f.includes('pending'))).toEqual([]);
+    expect(rebind).toBe(421);
     const host = await readFile(join(dir, 'host.yaml'), 'utf8');
     expect(host.startsWith('# the host half\n')).toBe(true);
     expect(parse(host).identityApp).toEqual({ clientId: NEW, kind: 'github-app' });
@@ -179,13 +217,59 @@ describe('sign-in item 25: factory setup signin', () => {
     expect(opened.at(-1)).toBe('https://github.com/organizations/octo-org/settings/apps/factory-signin-octo');
   });
 
-  it('a sign-in App already set: refused without --replace, before anything opens', async () => {
-    await writeConfig(hostYaml(`identityApp:\n  clientId: ${OLD}\n`), null);
+  it('a sign-in App already set is adopted: its secret pasted hidden, nothing on GitHub or in config changes', async () => {
+    await writeConfig(
+      hostYaml(`identityApp:\n  clientId: ${OLD}\n`),
+      serviceYaml(`identityApp:\n  clientId: ${OLD}\n`),
+    );
     const before = await readFile(join(dir, 'host.yaml'), 'utf8');
-    expect(await t.run('setup', 'signin')).toBe(1);
-    expect(t.stderr()).toContain(`a sign-in App is already set (client ID ${OLD}, in host.yaml)`);
+    device = 'on';
+    const asked: string[] = [];
+    t.deps.io.promptSecret = async (q) => {
+      asked.push(q);
+      return `${LIVE_SECRET}\n`;
+    };
+    expect(await t.run('setup', 'signin', '--url', 'https://factory.example.com')).toBe(0);
+    expect(asked).toHaveLength(1);
     expect(opened).toEqual([]);
+    expect(conversions).toEqual([]);
     expect(await readFile(join(dir, 'host.yaml'), 'utf8')).toBe(before);
+    expect(await readFile(join(dir, SIGNIN_SECRET_FILE), 'utf8')).toBe(LIVE_SECRET);
+    expect(await readFile(join(dir, SIGNIN_SECRET_APP_FILE), 'utf8')).toBe(`${OLD}\n`);
+    expect(t.stdout()).toContain(`  http://127.0.0.1${CONSOLE_CALLBACK_PATH}`);
+    expect(t.stdout()).toContain(`  https://factory.example.com${CONSOLE_CALLBACK_PATH}`);
+    expect(seen()).not.toContain(LIVE_SECRET);
+
+    // Run again: the secret is saved for this App, so nothing is asked.
+    expect(await t.run('setup', 'signin')).toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(t.stdout()).toContain('already saved');
+
+    // A terminal that cannot hide input is never asked for a secret.
+    await writeFile(join(dir, SIGNIN_SECRET_APP_FILE), `${NEW}\n`, { mode: 0o600 });
+    t.deps.io.promptSecret = undefined;
+    expect(await t.run('setup', 'signin')).toBe(2);
+    expect(t.stderr()).toContain('cannot hide what you type');
+    // --client-id for another App without --replace is refused.
+    expect(await t.run('setup', 'signin', '--client-id', NEW)).toBe(1);
+    expect(t.stderr()).toContain('add --replace');
+  });
+
+  it('refused inside an agent session, before anything is read or opened', async () => {
+    await writeConfig(hostYaml(), null);
+    t.deps.env = { ...t.deps.env, CLAUDECODE: '1' };
+    expect(await t.run('setup', 'signin', '--client-id', NEW)).toBe(2);
+    expect(t.stderr()).toContain('agent session');
+    expect(deviceCalls).toBe(0);
+    expect(opened).toEqual([]);
+  });
+
+  it('GitHub refuses the conversion: nothing is saved', async () => {
+    await writeConfig(hostYaml(), null);
+    conversionStatus = 422;
+    expect(await t.run('setup', 'signin')).toBe(2);
+    expect(t.stderr()).toContain('GitHub refused to finish the App (HTTP 422)');
+    expect((await readdir(dir)).filter((f) => f.startsWith('signin-'))).toEqual([]);
   });
 
   it('--replace moves the MCP door’s GitHub client with it, and nothing else', async () => {
@@ -194,8 +278,23 @@ describe('sign-in item 25: factory setup signin', () => {
       hostYaml(`identityApp:\n  clientId: ${OLD}\n${oauth}`),
       serviceYaml(`identityApp:\n  clientId: ${OLD}\n`),
     );
+    // scripts/poc-setup.sh's state: it renders identityApp and oauth from it on every run.
+    await mkdir(join(dir, 'setup'), { mode: 0o700 });
+    for (const [k, v] of [
+      ['identity-client-id', OLD],
+      ['identity-client-kind', 'github-app'],
+      ['oauth-client-id', OLD],
+      ['owner-login', 'octo'],
+    ]) {
+      await writeFile(join(dir, 'setup', k as string), `${v}\n`, { mode: 0o600 });
+    }
     device = 'on';
     expect(await t.run('setup', 'signin', '--replace')).toBe(0);
+    const state = async (k: string) => readFile(join(dir, 'setup', k), 'utf8');
+    expect(await state('identity-client-id')).toBe(`${NEW}\n`);
+    expect(await state('identity-client-kind')).toBe('github-app\n');
+    expect(await state('oauth-client-id')).toBe(`${NEW}\n`);
+    expect(await state('owner-login')).toBe('octo\n');
     const host = parse(await readFile(join(dir, 'host.yaml'), 'utf8'));
     expect(host.identityApp.clientId).toBe(NEW);
     expect(host.oauth).toEqual({ issuer: 'https://github.com/login/oauth', clientId: NEW });
@@ -203,29 +302,36 @@ describe('sign-in item 25: factory setup signin', () => {
     expect(parse(await readFile(join(dir, 'service.yaml'), 'utf8')).identityApp.clientId).toBe(NEW);
   });
 
-  it('device flow never ticked: the secret is kept, the client ID is not written, and --client-id finishes later', async () => {
+  it('device flow never ticked: the new secret waits beside the live one, and --client-id finishes later', async () => {
     await writeConfig(hostYaml(`identityApp:\n  clientId: ${OLD}\n`), null);
+    await writeFile(join(dir, SIGNIN_SECRET_FILE), LIVE_SECRET, { mode: 0o600 });
+    await writeFile(join(dir, SIGNIN_SECRET_APP_FILE), `${OLD}\n`, { mode: 0o600 });
     t.answers.push('q');
     expect(await t.run('setup', 'signin', '--replace')).toBe(1);
     expect(t.stderr()).toContain(`factory setup signin --client-id ${NEW} --replace`);
     expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).identityApp.clientId).toBe(OLD);
-    expect(await readFile(join(dir, SIGNIN_SECRET_FILE), 'utf8')).toBe(`${SECRET}\n`);
+    // The live pair is untouched; the new App's secret is pending.
+    expect(await readFile(join(dir, SIGNIN_SECRET_FILE), 'utf8')).toBe(LIVE_SECRET);
+    expect(await readFile(join(dir, SIGNIN_SECRET_APP_FILE), 'utf8')).toBe(`${OLD}\n`);
+    expect(await readFile(join(dir, `${SIGNIN_SECRET_FILE}.pending-${NEW}`), 'utf8')).toBe(SECRET);
 
     expect(await t.run('setup', 'signin', '--client-id', NEW, '--replace')).toBe(1);
     expect(t.stderr()).toContain('device flow is off');
     device = 'on';
     expect(await t.run('setup', 'signin', '--client-id', NEW, '--replace')).toBe(0);
     expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).identityApp.clientId).toBe(NEW);
+    expect(await readFile(join(dir, SIGNIN_SECRET_FILE), 'utf8')).toBe(SECRET);
+    expect(await readFile(join(dir, SIGNIN_SECRET_APP_FILE), 'utf8')).toBe(`${NEW}\n`);
+    await expect(stat(join(dir, `${SIGNIN_SECRET_FILE}.pending-${NEW}`))).rejects.toThrow();
   });
 
-  it('an answer with another state is refused and nothing is saved', async () => {
+  it('an answer with another state is refused and ignored; the real one still finishes', async () => {
     await writeConfig(hostYaml(), null);
     browser = 'wrong-state';
-    expect(await t.run('setup', 'signin')).toBe(2);
-    expect(t.stderr()).toContain('did not carry this setup’s state');
-    expect(conversions).toEqual([]);
-    await expect(stat(join(dir, SIGNIN_SECRET_FILE))).rejects.toThrow();
-    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).identityApp).toBeUndefined();
+    device = 'on';
+    expect(await t.run('setup', 'signin')).toBe(0);
+    expect(conversions).toEqual([CODE]);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).identityApp.clientId).toBe(NEW);
   });
 
   it('refuses the factory App’s client ID, plain http, too many URLs, no terminal and no config', async () => {
@@ -262,9 +368,11 @@ describe('sign-in item 25: factory setup signin', () => {
 describe('sign-in item 25: factory doctor', () => {
   it('all well: client ID, secret file 0600 (not read), device flow on, callbacks to look at', async () => {
     await writeConfig(hostYaml(`identityApp:\n  clientId: ${NEW}\n`), null);
-    await writeFile(join(dir, SIGNIN_SECRET_FILE), `${SECRET}\n`, { mode: 0o600 });
+    await writeFile(join(dir, SIGNIN_SECRET_FILE), SECRET, { mode: 0o600 });
+    await writeFile(join(dir, SIGNIN_SECRET_APP_FILE), `${NEW}\n`, { mode: 0o600 });
     device = 'on';
     expect(await t.run('doctor')).toBe(0);
+    expect(t.stdout()).toMatch(/signin\.secret-app\s+ok/);
     const out = t.stdout();
     expect(out).toMatch(/signin\.client\s+ok\s+client ID Iv23liNEWSIGNIN \(github-app, host\.yaml\)/);
     expect(out).toMatch(/signin\.secret-file\s+ok\s+.*0600 and yours \(not read\)/);
@@ -296,5 +404,27 @@ describe('sign-in item 25: factory doctor', () => {
     expect(t.stdout()).toMatch(/signin\.client\s+problem\s+no identityApp\.clientId: run factory setup signin/);
     expect(t.stdout()).toMatch(/signin\.secret-file\s+warn/);
     expect(deviceCalls).toBe(0);
+  });
+
+  it('a secret for another App, files that disagree, and an unreadable config are rows, not crashes', async () => {
+    await writeConfig(
+      hostYaml(`identityApp:\n  clientId: ${OLD}\n`),
+      serviceYaml(`identityApp:\n  clientId: ${NEW}\n`),
+    );
+    await writeFile(join(dir, SIGNIN_SECRET_FILE), SECRET, { mode: 0o600 });
+    await writeFile(join(dir, SIGNIN_SECRET_APP_FILE), `${OLD}\n`, { mode: 0o600 });
+    expect(await t.run('doctor', '--offline', '--json')).toBe(1);
+    const rows = (JSON.parse(t.stdout()) as { rows: { check: string; status: string; detail: string }[] }).rows;
+    const by = Object.fromEntries(rows.map((r) => [r.check, r]));
+    expect(by['signin.client']?.detail).toContain(`client ID ${NEW} (github-app, service.yaml)`);
+    expect(by['signin.config-agree']?.status).toBe('problem');
+    expect(by['signin.secret-app']?.status).toBe('problem');
+    expect(by['signin.secret-app']?.detail).toContain(`the secret is for client ID ${OLD}`);
+
+    await chmod(join(dir, 'service.yaml'), 0o644);
+    const before = t.stdout().length;
+    expect(await t.run('doctor', '--offline', '--json')).toBe(1);
+    const again = JSON.parse(t.stdout().slice(before)) as { rows: { check: string; status: string }[] };
+    expect(again.rows.map((r) => [r.check, r.status])).toEqual([['config', 'problem']]);
   });
 });
