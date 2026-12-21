@@ -33,6 +33,7 @@ import {
   ContextFilesInputSchema,
   ContextFilesOutputSchema,
 } from './context-files.js';
+import { CONTEXT_PR_NEEDS_YOU_STATES } from './context-split.js';
 import { DecisionDoorSchema } from './decision-doors.js';
 import { LocalModeViewSchema } from './deploy.js';
 import { DeployCheckSchema } from './deploy-check.js';
@@ -580,6 +581,32 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       expiresAt: TimestampSchema,
     })
     .strict(),
+  /**
+   * Context pull request split (docs/context/context-pr-split.md 3.7; `context-pr:<runId>:<state>`):
+   * a merged run's own notes wait for a person. `open`: its context pull request `prNumber` has been
+   * open longer than `CONTEXT_SPLIT_NEEDS_YOU_DAYS`; `lost`: its notes could not be held (a
+   * `context.held_lost` row), so no pull request may exist. `codePrNumber`: the run's code pull
+   * request. `since`: when it opened, or when the notes were lost. `title` as on a `blocked` row.
+   * Never a note's text or path.
+   */
+  z
+    .object({
+      kind: z.literal('context-pr'),
+      id: z.string(),
+      key: WorkItemKeySchema,
+      app: AppNameSchema,
+      runId: UuidSchema,
+      title: title.optional(),
+      state: z.enum(CONTEXT_PR_NEEDS_YOU_STATES),
+      prNumber: z.number().int().positive().nullable(),
+      prUrl: url.nullable(),
+      codePrNumber: z.number().int().positive().nullable(),
+      since: TimestampSchema,
+    })
+    .strict()
+    .refine((r) => r.state !== 'open' || (r.prNumber !== null && r.prUrl !== null), {
+      message: 'an open context pull request has its number and link',
+    }),
 ]);
 export type NeedsYouRow = z.infer<typeof NeedsYouRowSchema>;
 
@@ -960,6 +987,8 @@ export const DigestViewSchema = z
               // A blocked run, and a run waiting for its person's level.
               'blocked',
               'level-wait',
+              // Context pull request split: a merged run's notes that wait for a person.
+              'context-pr',
             ]),
             ageDays: z.number().int().nonnegative(),
           })
