@@ -14,10 +14,18 @@ export class FakeTeams implements Required<ForgePeople> {
   readonly perms = new Map<number, RepoPermission>();
   permissionDown = false;
   readonly permissionCalls: { repo: Repo; userId: number }[] = [];
+  /**
+   * GitHub sign-in, plan item 6: full answers by `<owner>/<name>#<forge ID>` (lower case), which win
+   * over `perms`: the roles `perms` cannot say (`triage`, `maintain`) and a public repository's
+   * `{ permission: 'read', roleName: null }`.
+   */
+  readonly access = new Map<string, RepoAccess>();
 
   async permission(repo: Repo, userId: number): Promise<RepoAccess> {
     this.permissionCalls.push({ repo, userId });
     if (this.permissionDown) throw new Error('forge unavailable');
+    const set = this.access.get(`${repo.owner.toLowerCase()}/${repo.name.toLowerCase()}#${userId}`);
+    if (set) return { ...set };
     const permission = this.perms.get(userId) ?? 'none';
     return { permission, roleName: permission === 'none' ? null : permission };
   }

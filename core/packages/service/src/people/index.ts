@@ -37,6 +37,15 @@ export {
   type RequestRefusal,
 } from './listener.js';
 export { createPeople, type PeopleDeps } from './people.js';
+export {
+  createRoleReader,
+  ROLE_CACHE_MAX,
+  ROLE_CACHE_MS,
+  type RoleForOptions,
+  type RoleReader,
+  type RoleReaderDeps,
+  type RoleReading,
+} from './roles.js';
 export type { ForgePeople, ForgeTeams, PersonStore } from './types.js';
 
 const MESSAGES: Readonly<Record<PeopleRefusal, string>> = {
