@@ -31,7 +31,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
   - The console sends its reads with its own key and no person, so they get the owner's full view.
   - `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` still use the decision-60 level (below). That level is read on the control repo, so a control-repo writer can `request`, `retry`, `close` and `onboard` on any app, and a reader can `request` on any app.
   - `takeover`, `undo`, `replay`, onboarding items, items with no requester (agent, tracker and gated items) and the MCP door stay owner-only.
-  - Accept still needs an item the owner asked for (`mayAccept`), and `retry` refuses any item whose requester is not the owner. So with the switch on, a request filed by anyone but the owner can be accepted by nobody, the owner included.
+  - `accept` and `adjust` still need an item the owner asked for (`mayAccept`), and `answer` and `retry` refuse any item whose requester is not the owner. So with the switch on, a request filed by anyone but the owner can be accepted by nobody, the owner included.
   - The CLI and the console cannot see the switch or the roles yet (`ConfigView` and `whoami` carry neither).
   - Merge still needs the configured owner's approval. Counting other approvals that the ruleset accepts is plan item 11.
   - A console decision still needs a sign-in under 8 hours old. Binding the nonce to the person is plan item 15.

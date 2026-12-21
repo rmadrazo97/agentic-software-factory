@@ -736,7 +736,7 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 | none | nothing | nothing |
 | read | see the app's items, runs, history and context | see `config`, `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
 | triage | + ask for work (`request`) | as read |
-| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` (today `accept` and `retry` only on items you asked for, below) | + `settings propose`, `onboard` a repo you admin |
+| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` (today `accept`, `adjust`, `answer` and `retry` only on items the owner asked for, below) | + `settings propose`, `onboard` a repo you admin |
 | maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots; `replay` also needs maintain on every app it re-runs |
 | admin | + takeover (`factory start` on a run), `undo` | + `kill --all`, and stop, takeover and undo on any app |
 
@@ -750,8 +750,8 @@ As merged today, some rows are not wired yet:
   config, digest and history on every app, with the switch off too (`context/security.md`).
 - `takeover`, `undo`, `replay`, onboarding items, items with no requester (agent, tracker and gated
   items) and the MCP door stay yours alone.
-- Accept still needs an item you asked for, and `retry` refuses an item someone else asked for. So a
-  request filed by anyone but you cannot be accepted by anyone, you included.
+- `accept`, `adjust`, `answer` and `retry` still need an item you (the owner) asked for. So a request
+  filed by anyone but you cannot be accepted by anyone, you included.
 - **Merge does not change yet:** only your approval merges. Approving and requesting changes stay
   people's own acts on GitHub. Counting any approval the repo's ruleset accepts (a code owner where
   it asks for one) comes later. Then a person's approval of an item they asked for will not count
