@@ -333,12 +333,6 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
     const steps: { id?: string; if?: string; run?: string }[] = jobs.checks.steps;
     const lines = (id: string) => (steps.find((s) => s.id === id)?.run ?? '').split('\n');
     const dbEnv = { DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/postgres' };
-    // The executor tests on a corePack from packFromVendored (plan-ofs WP4), one half of them.
-    const ofsPacks = (half: 1 | 2) =>
-      `pnpm run test:ofs-packs --shard=${half}/2 packages/service/src/run packages/service/src/skills packages/service/src/budget ` +
-      'packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes ' +
-      'packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals ' +
-      'packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts';
 
     it('is one of two jobs and runs every step: lint and half the tests as the normal user, then Envoy, then sshd', () => {
       expect(Object.keys(jobs)).toEqual(['checks', 'test']);
@@ -357,7 +351,7 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
         `\${{ !cancelled() && steps.${id}.outcome == 'success'${file ? ` && hashFiles('core/${file}') != ''` : ''} }}`;
       const asRoot = 'sudo -E env "PATH=$PATH"';
       const setup = `${asRoot} bash scripts/poc-setup.sh --no-github --no-slack\n`;
-      // Everything but the name, so also no `shell` on a step, and `env` on the two test steps only.
+      // Everything but the name, so also no `shell` on a step, and `env` on the test step only.
       const tools = jobs.test.steps.find(
         (s: { name?: string }) => s.name === 'actionlint and diff-cover for the pack templates',
       );
@@ -378,8 +372,7 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
 
         { id: 'tools', if: after('build'), run: tools.run },
         { if: after('tools'), run: userns.run },
-        { if: after('tools'), env: dbEnv, run: 'pnpm test --shard=1/2' },
-        { if: after('tools'), env: dbEnv, run: ofsPacks(1) },
+        { if: after('tools'), env: dbEnv, run: 'pnpm test --shard=2/2' },
 
         {
           id: 'envoy',
@@ -459,13 +452,15 @@ echo "ASF_ROOT_TESTS=1" >> "$GITHUB_ENV"
       ]);
     });
 
-    it('splits the tests with the `test` job: half 1 here, half 2 there, the same paths', () => {
-      const runs = jobs.test.steps.map((s: { run?: string }) => s.run);
-      expect(runs).toContain('pnpm test --shard=2/2');
-      expect(runs).toContain(ofsPacks(2));
+    it('splits the vitest files with the `test` job: half 2 here, half 1 there; the rest run there once', () => {
+      const runs: string[] = jobs.test.steps.map((s: { run?: string }) => s.run);
+      expect(runs).toContain('pnpm test --shard=1/2');
       expect(runs).not.toContain('pnpm test');
-      // The kit's node:test files are not vitest's and run once, in the `test` job.
+      // The executor tests on a vendored corePack and the kit's node:test files run whole, once.
+      expect(runs.filter((r) => r?.startsWith('pnpm run test:ofs-packs '))).toHaveLength(1);
+      expect(runs.join('\n')).not.toMatch(/test:ofs-packs.*--shard/);
       expect(runs).toContain("node --test '../packs/kit/test/*.test.mjs'");
+      expect(steps.filter((s) => s.run?.includes('test:ofs-packs'))).toEqual([]);
       expect(jobs.test.env).toEqual(dbEnv);
     });
 

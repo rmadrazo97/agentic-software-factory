@@ -38,11 +38,12 @@ jobs:
   # (never `continue-on-error`). The other steps of a group need only that group's first step, by
   # its `id`.
   #
-  # The tests are split in two halves by vitest's --shard (by file): this job runs half 1, the
-  # `test` job half 2. Only two runner slots exist (core/scripts/ci-local/runners.yaml), so a third
-  # job would wait for a slot and add a VM and a build; both jobs stay required checks, so every
-  # test still gates a merge. Both jobs have the throwaway Postgres; here DATABASE_URL is set on the
-  # two test steps only, so the root groups below see the same environment as before.
+  # The workspace's vitest files are split in two halves by --shard (by file): this job runs half 2,
+  # the `test` job half 1 and the rest of the tests, so the two jobs take about as long. Only two
+  # runner slots exist (core/scripts/ci-local/runners.yaml), so a third job would wait for a slot
+  # and add a VM and a build; both jobs stay required checks, so every test still gates a merge.
+  # Both jobs have the throwaway Postgres; here DATABASE_URL is set on the test step only, so the
+  # root groups below see the same environment as before.
   checks:
     name: Lint, licences, Envoy and sshd (root)
     runs-on: asf-ci
@@ -116,20 +117,11 @@ jobs:
       - name: Unprivileged user namespaces for the fake E2B server
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Tests, half 1 of 2 (the test job runs half 2)
+      - name: Tests, half 2 of 2 (the test job runs half 1)
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-        run: pnpm test --shard=1/2
-      - name: Executor tests on a corePack from packFromVendored, half 1 of 2
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-        run: >-
-          pnpm run test:ofs-packs --shard=1/2 packages/service/src/run packages/service/src/skills packages/service/src/budget
-          packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes
-          packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals
-          packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts
+        run: pnpm test --shard=2/2
       # v0.6 (plan-v0.6 §3.3 "Validation", V6-5; request V6-5 3): the pinned Envoy, by checksum. As root
       # with nftables and util-linux, `@asf/proxy`'s tests run `envoy --mode validate` on the rendered
       # configs and `proxyContract` on EnvoyRunner with the real binary (Envoy as uid 65534 under the
@@ -215,8 +207,8 @@ jobs:
           sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
           sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
 
-  # Half 2 of the tests (half 1 runs in `checks`, above), and the kit's node:test files. Keep the two
-  # halves' steps in step: same setup, same paths, the same --shard count.
+  # Half 1 of the workspace's vitest files (half 2 runs in `checks`, above), the executor tests on a
+  # vendored corePack and the kit's node:test files. Keep both halves' setup in step.
   test:
     name: Unit, contract, store and e2e
     runs-on: asf-ci
@@ -275,14 +267,14 @@ jobs:
       # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
       - name: Unprivileged user namespaces for the fake E2B server
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Tests, half 2 of 2 (the checks job runs half 1)
-        run: pnpm test --shard=2/2
+      - name: Tests, half 1 of 2 (the checks job runs half 2)
+        run: pnpm test --shard=1/2
       # plan-ofs WP4 (§6.5, §8.6): the tests that take `@asf/pack-core`'s corePack (the executor
       # harness `run/testing/env.ts`, the replay world and the direct importers) again, unchanged, with
       # a corePack built by packFromVendored from the packs' committed OFS output.
-      - name: Executor tests on a corePack from packFromVendored, half 2 of 2
+      - name: Executor tests on a corePack from packFromVendored
         run: >-
-          pnpm run test:ofs-packs --shard=2/2 packages/service/src/run packages/service/src/skills packages/service/src/budget
+          pnpm run test:ofs-packs packages/service/src/run packages/service/src/skills packages/service/src/budget
           packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes
           packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals
           packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts
