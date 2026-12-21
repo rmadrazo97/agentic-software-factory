@@ -12,6 +12,10 @@
 //   row carries `access` (PRD §4.5), written only while the switch is on.
 // - Requester-coupled checks (`mayAccept`, `chatDecidable`, `retry`'s and MCP `answer`'s requester
 //   rules) are left as they are: they still bound what a person other than the owner can decide.
+// - Owner-only until the owner decides (review of #277, findings 1 and 2): an onboarding item (the
+//   table's `onboard` row needs the control repo's role, not `write` on the new repo) and an item with
+//   no requester (agent, tracker and gated items: a collaborator's accept would make them its
+//   requester, and the run's start still reads levels) stay the configured owner's alone.
 import {
   type AccessData,
   type Actor,
@@ -20,6 +24,7 @@ import {
   ownerActor,
   personActor,
   type Repo,
+  RepoSchema,
   type RoleAction,
   roleMeets,
   roleNeedFor,
@@ -56,7 +61,7 @@ export function roleReaderOf(ctx: Pick<ServiceContext, 'forge' | 'log'>): RoleRe
 export interface RoleRefusal {
   check: 'not-owner';
   code: ApiErrorCode;
-  rule: 'role-none' | 'role-too-low' | 'role-unreadable' | 'role-no-repo';
+  rule: 'role-none' | 'role-too-low' | 'role-unreadable' | 'role-no-repo' | 'role-owner-only';
   message: string;
 }
 
@@ -79,6 +84,12 @@ export const ROLE_REFUSALS = {
     rule: 'role-unreadable',
     message: 'GitHub roles could not be read; nothing was done',
   },
+  ownerOnly: {
+    check: 'not-owner',
+    code: 'refused',
+    rule: 'role-owner-only',
+    message: 'only the factory owner may decide this item for now; nothing was done',
+  },
   noRepo: {
     check: 'not-owner',
     code: 'refused',
@@ -93,24 +104,28 @@ export type DecisionRoleResult =
   | { ok: false; refusal: RoleRefusal; access: AccessData };
 
 /** The repository an item's decision is judged on: its app's, or for an onboarding item the new repo. */
-export function decisionRepo(
-  ctx: Pick<ServiceContext, 'factory'>,
-  item: Pick<WorkItem, 'app'> & { onboardRepo?: Repo | null | undefined },
-): Repo | null {
+export function decisionRepo(ctx: Pick<ServiceContext, 'factory'>, item: DecisionRoleItem): Repo | null {
   const config = ctx.factory.current();
   if (config && Object.hasOwn(config.apps, item.app)) return config.apps[item.app]?.repo ?? null;
-  return item.onboardRepo ?? null;
+  if (item.route !== 'onboard' || !item.onboardRepo) return null;
+  const r = RepoSchema.safeParse(item.onboardRepo);
+  return r.success ? r.data : null;
 }
+
+/** The item fields a decision's role read needs. */
+export type DecisionRoleItem = Pick<WorkItem, 'app' | 'route' | 'requesterId'> & {
+  onboardRepo?: Repo | null | undefined;
+};
 
 /**
  * Reads `forgeId`'s role live on the item's repository and checks it against the table's need for
  * `action`. Call only while `rolesOn(ctx)`. A decision action's need is the app's `write`.
  */
 export async function decisionRole(
-  ctx: Pick<ServiceContext, 'factory' | 'forge' | 'log'>,
+  ctx: Pick<ServiceContext, 'config' | 'factory' | 'forge' | 'log'>,
   action: RoleAction,
   forgeId: number,
-  item: Pick<WorkItem, 'app'> & { onboardRepo?: Repo | null | undefined },
+  item: DecisionRoleItem,
 ): Promise<DecisionRoleResult> {
   const access = (role: AccessData['role']): AccessData => ({
     scope: 'app',
@@ -119,6 +134,9 @@ export async function decisionRole(
     level: null,
     source: 'repo-role',
   });
+  if (forgeId !== ctx.config.owner.id && (item.route === 'onboard' || item.requesterId === null)) {
+    return { ok: false, refusal: ROLE_REFUSALS.ownerOnly, access: access(null) };
+  }
   const repo = decisionRepo(ctx, item);
   if (repo === null) return { ok: false, refusal: ROLE_REFUSALS.noRepo, access: access(null) };
   const reading = await roleReaderOf(ctx).roleFor(forgeId, repo);

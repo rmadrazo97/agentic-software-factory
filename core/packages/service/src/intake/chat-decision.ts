@@ -158,6 +158,8 @@ interface Gated {
   item: WorkItem | null;
   /** `access.fromGitHub` on and refused: the role refusal and its row's `access`. */
   role?: { refusal: RoleRefusal; access: AccessData };
+  /** `access.fromGitHub` on (read once, in `gate`) and the role passed: the decider's forge ID. */
+  decider?: number;
 }
 
 /** The refusal of a caller who may not decide: the role's when the switch is on, else `not-owner`. */
@@ -176,10 +178,12 @@ async function chatRole(
   who: ChatDecider,
   action: ChatAction,
   item: WorkItem | null,
-): Promise<Pick<Gated, 'owner' | 'role'>> {
+): Promise<Pick<Gated, 'owner' | 'role' | 'decider'>> {
   if (item === null || who.person !== (await ctx.store.personId(who.forgeId)).id) return { owner: false };
   const r = await decisionRole(ctx, action, who.forgeId, item);
-  return r.ok ? { owner: true } : { owner: false, role: { refusal: r.refusal, access: r.access } };
+  return r.ok
+    ? { owner: true, decider: who.forgeId }
+    : { owner: false, role: { refusal: r.refusal, access: r.access } };
 }
 
 /** Steps 1 and 2's facts: the door is on (else refused), whether the account is the owner's, the item. */
@@ -349,7 +353,7 @@ export async function chatConfirm(
     { key: item.key, version: live.version, sha256: live.sha256 },
     g.caller,
     as,
-    rolesOn(ctx) ? who.forgeId : undefined,
+    g.decider,
   );
   ctx.log.info('intake.chat.accepted', { key: item.key, version: live.version, adjust: answers !== null });
   return { kind: 'decided', key: out.key, runId: out.runId, state: 'queued' };
