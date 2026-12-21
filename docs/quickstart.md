@@ -33,7 +33,7 @@ flowchart TD
 
 On macOS: `brew install lima postgresql@16 gh node@24`. Homebrew keeps `node@24` off your `PATH`: add `$(brew --prefix node@24)/bin`. Use Node 24: Node 25 and later do not ship corepack, which step 1 needs. Setup finds PostgreSQL 16 in Homebrew's folder, or set `PG_BIN`.
 
-**Already run a factory on this Mac?** Give the trial its own instance from the first setup command: `./scripts/poc-setup.sh --instance trial`. It gets its own VM, folders, services and ports (the first free block from 7471), and needs its own control repo and tracker repo. Its VM is `asf-trial`. Setup links `factory-trial` into `~/.local/bin` and leaves your `factory` alone. Below, type `factory-trial` wherever this page says `factory`, and put `--instance trial` straight after the script name: `./scripts/poc-setup.sh --instance trial …`, `./scripts/poc.sh --instance trial restart`. After the command, the flag is ignored or refused, and an ignored flag acts on your first factory. Its `service.yaml` is `~/.config/asf/instances/trial/service.yaml` (use it in step 4.3), its log `~/.local/share/asf/instances/trial/logs/service.log`.
+**Already run a factory on this Mac?** Give the trial its own instance from the first setup command: `./scripts/poc-setup.sh --instance trial`. It gets its own VM, folders, services and ports (the first free block from 7471), and needs its own control repo and tracker repo. Its VM is `asf-trial`. Setup links `factory-trial` into `~/.local/bin` and leaves your `factory` alone. Below, type `factory-trial` wherever this page says `factory`, and put `--instance trial` straight after the script name: `./scripts/poc-setup.sh --instance trial …`, `./scripts/poc.sh --instance trial restart`. After the command, the flag is ignored or refused, and an ignored flag acts on your first factory. Its `service.yaml` is `~/.config/asf/instances/trial/service.yaml`, its log `~/.local/share/asf/instances/trial/logs/service.log`.
 
 > [!WARNING]
 > **Local mode is for your own repos only.** It runs with three protections off: no microVM per run (every run shares one VM), open internet egress (no run proxy), and your `claude` login in the same VM as the agent's commands. A prompt-injected agent could read that login. The service refuses to start local mode for client work or for repos outside your account. Read the [security model](security-model.md) before you point it at anything you care about.
@@ -147,7 +147,7 @@ The first start applies the control repo, then needs one restart to read its new
 factory status
 ```
 
-With an instance: `./scripts/poc.sh --instance trial restart`, then `factory-trial status`. Its log is under `~/.local/share/asf/instances/trial/logs/`.
+With an instance: `./scripts/poc.sh --instance trial restart`, then `factory-trial status`.
 
 A healthy factory answers:
 
