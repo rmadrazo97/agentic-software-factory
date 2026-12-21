@@ -29,7 +29,7 @@ export { dailyRunsUsed, lockedPack, runStartChecks, type StartCheckResult } from
 export { APP_BLOCK_EVENTS, blocksFromLog, Control, type ControlOptions, KilledApps } from './control.js';
 export { canonicalCriterion, changedDraft, sameCriteria } from './criteria.js';
 export { Executor, type ExecutorOptions, harnessConfigHashes, KIT_DIR, KIT_DIR_FROM_CWD } from './executor.js';
-export { type LevelGate, levelGate, levelsOn, parkOnLevel, sweepLevelWaits } from './level.js';
+export { type LevelGate, levelGate, parkOnLevel, personItemsOn, sweepLevelWaits } from './level.js';
 export {
   laneOpenPrLimit,
   remainingBudgetMs,

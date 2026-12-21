@@ -67,7 +67,7 @@ export interface ReplayExecutor {
   runStep(i: ReplayStepRequest): Promise<RunStepResult>;
 }
 
-/** The caller's level, read now from host teams; null for a non-member or a forge error (inv-78). */
+/** The caller's level, read now from the forge (decision 60); null for a non-member or a forge error (inv-78). */
 export interface ReplayPeople {
   levelOf(caller: Caller): Promise<PersonLevel | null>;
 }

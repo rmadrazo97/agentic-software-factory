@@ -323,10 +323,10 @@ export function mcpOAuthOptions(
         throw new ForgeError('bad-token', 'the token could not be verified');
       }
     },
+    // The configured owner alone reaches the catalogue. v0.8's `policy.levels` let any verified forge
+    // user in; sign-in plan item 9 removed them, and a person's MCP door with the GitHub roles is a
+    // later decision (decision github-signin §10, "later").
     ownerId: config.owner.id,
-    // v0.8 (3.5): with `policy.levels` any verified forge user reaches the catalogue and the service
-    // authorizes each call at that person's level (`authorizeDoorCall`); without, the owner alone.
-    anyPerson: () => Boolean(ctx.factory?.current()?.policy.levels),
     invoke: ctx.invoker,
     oauth: {
       issuer: config.oauth.issuer,
@@ -341,8 +341,8 @@ export function mcpOAuthOptions(
 /**
  * v0.8 (3.5, inv-78): the door's level check. With no applied configuration only the configured
  * owner acts (as v0.7: nobody else holds anything yet); otherwise `People.authorize` reads the
- * acting person's level from the forge now (without `policy.levels`, decision 60: the owner Ship,
- * the control repository's writers Build, its readers Propose).
+ * acting person's level from the forge now (decision 60: the owner Ship, the control repository's
+ * writers Build, its readers Propose).
  */
 export async function authorizeDoorCall(
   deps: { people: Pick<People, 'authorize'>; factory: Pick<AppliedConfig, 'current'>; ownerId: number },
@@ -515,18 +515,15 @@ export async function startService(
       ...(options.host ? { host: options.host } : {}),
       ...(options.startedWith ? { startedWith: options.startedWith } : {}),
     });
-    // v0.8 (3.5, inv-78): levels from host teams, read again on every call. Without `policy.levels`
-    // decision 60's default: the configured owner is Ship, the control repository's writers Build,
-    // its readers Propose (read from the forge each time); with no applied config nobody acts.
+    // v0.8 (3.5, inv-78), decision 60: the configured owner is Ship, the control repository's writers
+    // Build, its readers Propose (read from the forge each time); with no applied config nobody acts.
+    // Sign-in plan item 9: the host-team `policy.levels` are gone (GitHub's roles replace them); an
+    // old config that still sets them leaves the configured owner alone acting (`ownerOnly`).
     const people = createPeople({
       forge: adapters.forge,
       store,
-      org: config.deploy?.organisation ?? config.controlRepo.owner,
-      levels: () => factory.current()?.policy.levels ?? null,
-      builtIn: () => {
-        const applied = factory.current();
-        return applied && !applied.policy.levels ? config.owner.id : null;
-      },
+      builtIn: () => (factory.current() ? config.owner.id : null),
+      ownerOnly: () => Boolean(factory.current()?.policy.levels),
       writersRepo: config.controlRepo,
       warn: (event) => log.warn(event),
     });
@@ -699,7 +696,7 @@ export async function startService(
         return wired((p) => p.reaper);
       },
       // v0.8: the tracker and the dump store when the deployment passes them, else the fail-closed
-      // placeholders; people from host teams; the heartbeat is the pure module itself.
+      // placeholders; people (decision 60's levels); the heartbeat is the pure module itself.
       // v0.8 security review 2: no write or poll while the tracker repo is public and an app is private.
       tracker: tracker ?? launchNotWired.tracker,
       // Issue #35: the app trackers' poll labels for `factory status` (absent without app trackers).

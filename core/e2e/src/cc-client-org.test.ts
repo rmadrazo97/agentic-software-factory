@@ -29,7 +29,6 @@ describe.skipIf(!hasDatabase)('(cc) an install on a client organisation', () => 
     w = await World.create('cc', {
       repoOwner: ORG.login,
       deployExtra: { organisation: ORG.login },
-      levels: { build: [`@${ORG.login}/devs`], ship: [`@${ORG.login}/leads`] },
       prepare,
     });
     expect(w.repo).toEqual(APP_REPO);
