@@ -1,10 +1,21 @@
 // The machines read: the Lima list parser on the real shape (invented names and sizes), the allow-list
-// against a leak fixture, the host command's limits, which VMs are kept, the usage probes and caches.
+// against a leak fixture, the host command's limits, which VMs are kept, the usage probes and caches,
+// and that only the `cli` and `console` doors reach it over HTTP.
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MACHINES_LIMITS, MachinesOutputSchema } from '@asf/api';
+import {
+  ApiError,
+  createApiClient,
+  createConsoleApiClient,
+  HTTP_ACTION_NAMES,
+  MACHINES_LIMITS,
+  type MachinesOutput,
+  MachinesOutputSchema,
+} from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ACTION_OWNERS, type ServiceLogger } from '../context.js';
+import { createHttpApi } from '../http.js';
 import { createMachinesRead, type MachinesCtx, type SlotStats, vmNameOf, workspaceSlots } from './index.js';
 import { type LimaListResult, parseLimaList, pickLimaVm, runLimactlList } from './lima.js';
 
@@ -165,6 +176,17 @@ describe('parseLimaList', () => {
     );
     expect(pickLimaVm({ name: 'a', config: { plain: false } })?.portForwardsBlocked).toBe(false);
   });
+
+  it('the ignore-every-port rule blocks forwards only as the first rule (Lima applies the first match)', () => {
+    const forward = { guestIP: '0.0.0.0', guestIPMustBeZero: false, guestPortRange: [8000, 8100], proto: 'any' };
+    const blocked = (portForwards: unknown[]) =>
+      pickLimaVm({ name: 'a', config: { plain: false, portForwards } })?.portForwardsBlocked;
+    expect(blocked([IGNORE_ALL])).toBe(true);
+    expect(blocked([IGNORE_ALL, forward])).toBe(true);
+    expect(blocked([forward, IGNORE_ALL])).toBe(false);
+    expect(blocked([{ ...IGNORE_ALL, guestPortRange: [1, 1024] }, IGNORE_ALL])).toBe(false);
+    expect(blocked([])).toBe(false);
+  });
 });
 
 describe('runLimactlList (the host command)', () => {
@@ -271,6 +293,9 @@ function harness(o: {
     read: createMachinesRead(ctx),
     logged,
     listCalls: () => listCalls,
+    setList: (list: LimaListResult) => {
+      o.list = list;
+    },
     advance: (ms: number) => {
       now += ms;
     },
@@ -408,11 +433,161 @@ describe('the machines read', () => {
     expect([h.listCalls(), probes]).toEqual([3, 2]);
   });
 
+  it('a stopped VM shows no usage, even inside the 60 s stats cache; a restart reads afresh', async () => {
+    let probes = 0;
+    const stats = {
+      count: 1,
+      stats: async (): Promise<SlotStats> => {
+        probes++;
+        return { ...NO_STATS, os: 'Example Linux 1', uptimeSeconds: 600 + probes };
+      },
+    };
+    const h = harness({ list: { ok: true, text: lines(workspaceVm('asf')) }, stats });
+    expect((await h.read({})).machines[0]).toMatchObject({
+      state: 'running',
+      os: 'Example Linux 1',
+      uptimeSeconds: 601,
+    });
+    // Stopped: the list (15 s) says so before the stats (60 s) expire; no usage is shown.
+    h.setList({ ok: true, text: lines(workspaceVm('asf', 'Stopped')) });
+    h.advance(16_000);
+    expect((await h.read({})).machines[0]).toMatchObject({ state: 'stopped', os: null, uptimeSeconds: null });
+    expect(probes).toBe(1);
+    // Started again inside the 60 s: the numbers from before the stop are not shown, a new probe runs.
+    h.setList({ ok: true, text: lines(workspaceVm('asf')) });
+    h.advance(16_000);
+    expect((await h.read({})).machines[0]).toMatchObject({ state: 'running', uptimeSeconds: 602 });
+    expect(probes).toBe(2);
+  });
+
+  it('a stopped VM is not probed on every request: its failed probe is kept for 60 s', async () => {
+    let probes = 0;
+    const stats = {
+      count: 1,
+      stats: async (): Promise<SlotStats> => {
+        probes++;
+        throw new Error('ssh: connect refused');
+      },
+    };
+    const h = harness({ list: { ok: true, text: lines(workspaceVm('asf', 'Stopped')) }, stats });
+    for (let i = 0; i < 3; i++) {
+      expect((await h.read({})).machines[0]).toMatchObject({ state: 'stopped', os: null });
+      h.advance(10_000);
+    }
+    expect(probes).toBe(1);
+  });
+
+  it('a VM read while stopped reads afresh once it runs again, inside the 60 s stats cache', async () => {
+    let probes = 0;
+    let up = false;
+    const stats = {
+      count: 1,
+      stats: async (): Promise<SlotStats> => {
+        probes++;
+        if (!up) throw new Error('ssh: connect refused');
+        return { ...NO_STATS, os: 'Example Linux 1', uptimeSeconds: 30 };
+      },
+    };
+    const h = harness({ list: { ok: true, text: lines(workspaceVm('asf', 'Stopped')) }, stats });
+    expect((await h.read({})).machines[0]).toMatchObject({ state: 'stopped', os: null });
+    expect(probes).toBe(1);
+    // Started inside the 60 s that keep the failed read: it is dropped and a fresh read is waited for.
+    up = true;
+    h.setList({ ok: true, text: lines(workspaceVm('asf')) });
+    h.advance(16_000);
+    expect((await h.read({})).machines[0]).toMatchObject({
+      state: 'running',
+      os: 'Example Linux 1',
+      uptimeSeconds: 30,
+    });
+    expect(probes).toBe(2);
+    // Then the usual 60 s cache again: no probe per request.
+    h.advance(16_000);
+    await h.read({});
+    expect(probes).toBe(2);
+  });
+
+  it('a stopped VM does not hold the answer for its probe', async () => {
+    const stats = { count: 1, stats: () => new Promise<SlotStats>(() => {}) };
+    const h = harness({ list: { ok: true, text: lines(workspaceVm('asf', 'Stopped')) }, stats });
+    expect((await h.read({})).machines[0]).toMatchObject({ state: 'stopped', uptimeSeconds: null });
+  });
+
   it('masks every string; a VM whose name the mask would change is dropped', async () => {
     const stats = { count: 1, stats: async () => ({ ...NO_STATS, os: 'Example Linux tok_ABC' }) };
     const mask = (s: string) => s.replace(/tok_[A-Z]+/g, '[masked]').replace('asf-ci-base', '[masked]');
     const v = await harness({ list: { ok: true, text: ALL }, stats, mask }).read({});
     expect(v.machines[0]?.os).toBe('Example Linux [masked]');
     expect(v.machines.some((m) => m.role === 'ci-template')).toBe(false);
+  });
+});
+
+describe('the doors', () => {
+  const TOKEN = 'T'.repeat(48);
+  const SLACK = 'S'.repeat(48);
+  const CONSOLE = 'C'.repeat(48);
+  const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
+
+  it('the cli and the console reach it over HTTP; mcp, the session door and slack are refused before any handler', async () => {
+    const seen: string[] = [];
+    const h = harness({ list: { ok: true, text: ALL }, slots: ['asf-ctl@asf-2-vm'] });
+    const api = createHttpApi({
+      apiToken: TOKEN,
+      slackApiToken: SLACK,
+      consoleApiToken: CONSOLE,
+      owner: { login: 'octo', id: 4242 },
+      log: quiet,
+      optional: {
+        machines: async (input, caller) => {
+          seen.push(`machines@${caller.door}`);
+          return h.read(input);
+        },
+      },
+    });
+    for (const name of HTTP_ACTION_NAMES) {
+      api.forModule(ACTION_OWNERS[name]).handle(name, async () => {
+        throw new ApiError('not-found', 'stub');
+      });
+    }
+    const url = await api.listen(0);
+    try {
+      expect(api.optionalActions()).toContain('machines');
+      const cli = createApiClient({ baseUrl: url, apiToken: TOKEN, door: { kind: 'cli' } });
+      const v = (await cli.machines?.({})) as MachinesOutput;
+      expect(MachinesOutputSchema.parse(v)).toEqual(v);
+      expect(v.machines.map((m) => m.id)).toEqual([
+        'asf',
+        'asf-2',
+        'asf-ci-base',
+        'asf-ci-1-1700000300',
+        'asf-ci-2-1700000000',
+      ]);
+      expect(JSON.stringify(v)).not.toMatch(/my-dev-box|asf-staging|\/Users/);
+      const con = createConsoleApiClient({ baseUrl: url, apiToken: CONSOLE });
+      expect(await con.machines({})).toEqual(v);
+      for (const who of [
+        { door: 'mcp' as const },
+        { door: 'mcp' as const, sessionUserId: 4242 },
+        { door: 'slack' as const },
+      ]) {
+        await expect(api.invokeOptional('machines', {}, who)).rejects.toMatchObject({
+          code: 'forbidden',
+          rule: 'door',
+        });
+      }
+      const post = (token: string | null, body: unknown) =>
+        fetch(`${url}/v1/machines`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify(body),
+        });
+      expect((await post(SLACK, {})).status).toBe(403);
+      expect((await post(null, {})).status).toBe(401);
+      // The input is `{}`, strict: nothing from a request reaches the host command.
+      expect((await post(TOKEN, { bin: '/bin/sh' })).status).toBe(400);
+      expect(seen).toEqual(['machines@cli', 'machines@console']);
+    } finally {
+      await api.close();
+    }
   });
 });

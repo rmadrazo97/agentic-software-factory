@@ -9,6 +9,9 @@
 // - The list: `limactl list --json` (`lima.ts`), cached 15 s, single-flight. Workspace usage: the
 //   slot runner's read-only `stats` verb, per slot, in parallel with the list (3 s each, cached 60 s,
 //   single-flight); a failure (an older runner's `unknown verb`, a stopped VM) is null, never a throw.
+//   Usage is shown only for a VM the list says is running: a stopped one shows none (its probe is not
+//   waited for) and numbers cached while it ran are forgotten; once the list says it runs again, the
+//   cache (a failed read included) is dropped and a fresh read is waited for, so a restart reads afresh.
 // - Every string is masked; a VM whose name the mask would change is dropped. The log gets codes and
 //   counts only, never a VM name or limactl's words.
 import {
@@ -71,10 +74,18 @@ interface Cached<V> {
   pending: Promise<V> | null;
 }
 
+interface CachedRead<V> {
+  (): Promise<V>;
+  /** The value read last, if any (a read in flight is not waited for). */
+  peek(): V | null;
+  /** Drops the value read last; a read in flight is kept. */
+  forget(): void;
+}
+
 /** A value read at most once per `ttl` ms, single-flight: callers meanwhile share one read. */
-function cachedRead<V>(ttl: number, now: () => number, read: () => Promise<V>): () => Promise<V> {
+function cachedRead<V>(ttl: number, now: () => number, read: () => Promise<V>): CachedRead<V> {
   const c: Cached<V> = { at: 0, value: null, pending: null };
-  return () => {
+  const get = () => {
     if (c.value !== null && now() - c.at < ttl) return Promise.resolve(c.value);
     if (c.pending) return c.pending;
     c.pending = read().then(
@@ -91,6 +102,12 @@ function cachedRead<V>(ttl: number, now: () => number, read: () => Promise<V>): 
     );
     return c.pending;
   };
+  return Object.assign(get, {
+    peek: () => c.value,
+    forget: () => {
+      c.value = null;
+    },
+  });
 }
 
 const NO_STATS: SlotStats = {
@@ -106,7 +123,7 @@ const NO_STATS: SlotStats = {
 export function createMachinesRead(ctx: MachinesCtx): (input: MachinesInput) => Promise<MachinesOutput> {
   const now = () => ctx.clock.now().getTime();
   const list = cachedRead(LIST_CACHE_MS, now, ctx.limaList ?? (() => runLimactlList()));
-  const stats = new Map<number, () => Promise<SlotStats>>();
+  const stats = new Map<number, CachedRead<SlotStats>>();
   const statsOf = (slot: number): Promise<SlotStats> => {
     const s = ctx.slotStats;
     if (!s || slot > s.count) return Promise.resolve(NO_STATS);
@@ -124,6 +141,28 @@ export function createMachinesRead(ctx: MachinesCtx): (input: MachinesInput) => 
     }
     return read();
   };
+  // Slots the list last said were not running.
+  const down = new Set<number>();
+  // A workspace's usage for this answer, given what the list says and the probe started beside it.
+  // - Not running: none. Numbers read while it ran are dropped; a failed read (the empty answer) is
+  //   kept for its 60 s, so a stopped VM is not probed on every request.
+  // - Running again after the list said it was not: the probe's numbers if it has some (numbers read
+  //   while it ran were dropped at the stop); if it has the empty answer (a failed read, maybe kept
+  //   from while it was stopped), that is dropped and a fresh read is waited for. A restart reads afresh.
+  const usageOf = async (slot: number, running: boolean, probe: Promise<SlotStats> | undefined) => {
+    if (!running) {
+      down.add(slot);
+      const read = stats.get(slot);
+      const v = read?.peek();
+      if (read && v && v !== NO_STATS) read.forget();
+      return NO_STATS;
+    }
+    const restarted = down.delete(slot);
+    const v = (await probe) ?? NO_STATS;
+    if (!restarted || v !== NO_STATS) return v;
+    stats.get(slot)?.forget();
+    return statsOf(slot);
+  };
 
   return async () => {
     const at = ctx.clock.now().toISOString();
@@ -139,7 +178,7 @@ export function createMachinesRead(ctx: MachinesCtx): (input: MachinesInput) => 
     const vms = parseLimaList(r.text);
     const machines: Machine[] = [];
     for (const vm of vms) {
-      const m = await machineOf(vm, slots, probes, ctx.mask);
+      const m = await machineOf(vm, slots, probes, ctx.mask, usageOf);
       if (m) machines.push(m);
     }
     machines.sort(byPlace);
@@ -169,6 +208,7 @@ async function machineOf(
   slots: ReadonlyMap<string, number>,
   probes: ReadonlyMap<number, Promise<SlotStats>>,
   mask: Mask,
+  usageOf: (slot: number, running: boolean, probe: Promise<SlotStats> | undefined) => Promise<SlotStats>,
 ): Promise<Machine | null> {
   if (mask(vm.name) !== vm.name) return null;
   const slot = slots.get(vm.name) ?? null;
@@ -184,7 +224,9 @@ async function machineOf(
     ciSlot = Number(m[1]);
     createdAt = new Date(Number(m[2]) * 1000).toISOString();
   }
-  const s = slot !== null ? ((await probes.get(slot)) ?? NO_STATS) : NO_STATS;
+  // Usage only for a running VM: a stopped one's probe is not waited for (it would hold the answer
+  // for the ssh timeout), and its cached numbers are forgotten.
+  const s = slot !== null ? await usageOf(slot, vm.state === 'running', probes.get(slot)) : NO_STATS;
   const memUsed =
     s.memTotalBytes !== null && s.memAvailableBytes !== null && s.memAvailableBytes <= s.memTotalBytes
       ? s.memTotalBytes - s.memAvailableBytes
