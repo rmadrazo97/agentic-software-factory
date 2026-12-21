@@ -166,6 +166,6 @@ A **pack** is a versioned folder of agent text: workers, stage prompts and skill
 
 ## Read next
 
-- [How it works](how-it-works.md): one request from intake to merge
+- [Using it](using-it.md): the doors you drive these parts through
 - [Security model](security-model.md): what each boundary protects, and what local mode gives up
 - [Operator runbook](../core/README.md): every setting and command

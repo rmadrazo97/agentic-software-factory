@@ -186,6 +186,7 @@ Everything else: [troubleshooting](getting-started/troubleshooting.md).
 
 ## Read next
 
+- [How it works](how-it-works.md): what happened between your request and the merge.
 - [Using it](using-it.md): every way to talk to the factory.
 - [Configuration as code](configuration.md): what you can change and how.
 - [The web console](https://github.com/rmadrazo97/asf-gui#readme): a browser view of the same factory.

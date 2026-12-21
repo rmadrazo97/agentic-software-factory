@@ -125,6 +125,6 @@ Every other setting, including all switches below, takes a pull request you edit
 
 ## Read next
 
+- [Security model](security-model.md): why `.factory/` is always merged by a person.
 - [Factory as code](factory-as-code/README.md): every field, path rule and diagnostic.
 - [Quickstart](quickstart.md): a running factory and one shipped request.
-- [Security model](security-model.md): why `.factory/` is always merged by a person.

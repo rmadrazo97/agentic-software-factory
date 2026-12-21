@@ -83,6 +83,5 @@ Three gaps stand between this repo and an open-source release. The owner decides
 
 ## Read next
 
-- [How it works](docs/how-it-works.md)
-- [Security model](docs/security-model.md)
-- [Docs index](docs/README.md)
+- [Contributing](CONTRIBUTING.md): build, test and send a change.
+- [Docs index](docs/README.md): every page, and the design records behind them.
