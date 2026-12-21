@@ -172,7 +172,7 @@ owner. Merging still waits for the configured owner's approval, with the switch 
 
 ## Read next
 
-- [Configuration](configuration.md): where each setting lives and how to change it.
+- [Configuration](configuration.md)
 - [Daily use](getting-started/05-daily-use.md): logs, files, the weekly digest and upkeep.
 - [Optional modules](getting-started/07-optional-modules.md): every switch that is off by default.
 - [Security model](security-model.md): what each door and token can reach.

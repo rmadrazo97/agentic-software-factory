@@ -65,7 +65,7 @@ Do not open a public issue for a vulnerability. GitHub private vulnerability rep
 
 ## Read next
 
-- [Roadmap](../ROADMAP.md): what is planned, and how sure each item is.
+- [Roadmap](../ROADMAP.md)
 - [The security rules](../context/security.md): what must keep holding, and what is still open.
 - [The console's security notes](https://github.com/rmadrazo97/asf-gui/blob/main/docs/security.md): sign-in, decisions on this computer, cookies and tokens.
 - [The security design record](security/README.md): the full threat analysis.
