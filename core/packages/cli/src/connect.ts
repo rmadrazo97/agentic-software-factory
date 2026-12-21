@@ -3,7 +3,14 @@ import { AGENT_ENV_MARKERS, type ApiClient, ApiError, createApiClient } from '@a
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT } from './errors.js';
 import { LocalFileError, localPath, readPrivateFile } from './local-files.js';
-import { carriedToken, dropRefusedSignIn, fromGitHubOn, GITHUB_SIGN_IN_FIX, personTokenOnDemand } from './person.js';
+import {
+  carriedToken,
+  dropRefusedSignIn,
+  fromGitHubOn,
+  GITHUB_SIGN_IN_FIX,
+  personTokenOnDemand,
+  signedInHere,
+} from './person.js';
 import { apiUrl } from './service-config.js';
 import { dropUserToken, getUserToken, personToken, readCachedUserToken } from './user-token.js';
 
@@ -31,7 +38,13 @@ export function agentSession(deps: Pick<CliDeps, 'env'>): boolean {
   return AGENT_ENV_MARKERS.some((m) => (deps.env[m] ?? '') !== '');
 }
 
-export async function connect(deps: CliDeps, o: { userToken?: string } = {}): Promise<Connection> {
+/** Sign-in [13]: the kept GitHub sign-in token `connect` made this command's calls carry. */
+const carried = new WeakMap<CliDeps, string>();
+
+/**
+ * `o.anonymous`: carry no person's token (the switch read: a dead sign-in must not hide it).
+ */
+export async function connect(deps: CliDeps, o: { userToken?: string; anonymous?: boolean } = {}): Promise<Connection> {
   const url = await apiUrl(deps.homeDir, deps.env, deps.instance);
   const apiToken = await readApiToken(deps.homeDir, deps.instance);
   // v0.8 (3.5): after `factory login` the person's forge token rides every call, so the service acts
@@ -39,8 +52,12 @@ export async function connect(deps: CliDeps, o: { userToken?: string } = {}): Pr
   // body only, as before). signin 0.2: a decision passes its signed-in person's token (`o.userToken`).
   // Sign-in [13]: after a GitHub sign-in made with `access.fromGitHub` on (its marker), every call
   // carries that person's token, refreshed silently; without the marker the keychain is not read.
-  const userToken =
-    o.userToken ?? (await carriedToken(deps)) ?? (await personToken(deps.homeDir, deps.now(), deps.instance));
+  let userToken = o.userToken;
+  if (userToken === undefined && !o.anonymous) {
+    const kept = await carriedToken(deps);
+    if (kept) carried.set(deps, kept);
+    userToken = kept ?? (await personToken(deps.homeDir, deps.now(), deps.instance)) ?? undefined;
+  }
   try {
     const client = createApiClient({
       baseUrl: url,
@@ -114,38 +131,49 @@ export function withPersonDecisions(
   connectAs: (userToken: string) => Promise<ApiClient> = async (userToken) =>
     (await connect(deps, { userToken })).client,
 ): ApiClient {
-  const on = (): Promise<boolean> => fromGitHubOn(deps, client);
-  let signedIn: Promise<ApiClient> | null = null;
-  const person = (): Promise<ApiClient> => {
+  const on = (): Promise<boolean> => accessSwitch(deps);
+  type Person = { token: string; client: ApiClient };
+  let signedIn: Promise<Person> | null = null;
+  const as = async (token: string): Promise<Person> => ({ token, client: await connectAs(token) });
+  const person = (): Promise<Person> => {
     signedIn ??= on()
       .then((yes) => (yes ? personTokenOnDemand(deps, agentSession(deps)) : decisionUserToken(deps)))
-      .then(connectAs);
+      .then(as);
     return signedIn;
   };
   type Fn = (...input: unknown[]) => Promise<unknown>;
+  const fnOf = (c: ApiClient, name: string): Fn => (c as unknown as Record<string, Fn>)[name] as Fn;
+  /**
+   * The service refused `token` itself. A GitHub sign-in (switch on) is read again first: another
+   * command may have rotated it, and then the call is sent once more with the new token. Otherwise
+   * the refused sign-in is deleted and the fix printed.
+   */
+  const afterRefusal = async (token: string, name: string, input: unknown[], signIn: boolean): Promise<unknown> => {
+    if (signIn) {
+      const fresh = await dropRefusedSignIn(deps, token);
+      if (fresh) {
+        const p = as(fresh);
+        signedIn = p;
+        return fnOf((await p).client, name)(...input);
+      }
+      throw new CliError(
+        `GitHub did not accept your sign-in (it was deleted from this computer): ${GITHUB_SIGN_IN_FIX}`,
+        EXIT.refused,
+      );
+    }
+    await dropUserToken(deps.homeDir, deps.instance);
+    throw new CliError(`GitHub did not accept your cached sign-in (it was dropped): ${SIGN_IN_FIX}`, EXIT.refused);
+  };
   const out: ApiClient = { ...client };
   const decisions = PERSON_DECISIONS as readonly string[];
   for (const name of decisions) {
     (out as unknown as Record<string, Fn>)[name] = async (...input) => {
-      const c = (await person()) as unknown as Record<string, Fn>;
+      const p = await person();
       try {
-        return await (c[name] as Fn)(...input);
+        return await fnOf(p.client, name)(...input);
       } catch (e) {
-        if (signInRefused(e)) {
-          if (await on()) {
-            await dropRefusedSignIn(deps);
-            throw new CliError(
-              `GitHub did not accept your sign-in (it was deleted from this computer): ${GITHUB_SIGN_IN_FIX}`,
-              EXIT.refused,
-            );
-          }
-          await dropUserToken(deps.homeDir, deps.instance);
-          throw new CliError(
-            `GitHub did not accept your cached sign-in (it was dropped): ${SIGN_IN_FIX}`,
-            EXIT.refused,
-          );
-        }
-        throw e;
+        if (!signInRefused(e)) throw e;
+        return afterRefusal(p.token, name, input, await on());
       }
     };
   }
@@ -155,9 +183,11 @@ export function withPersonDecisions(
       try {
         return await (fn as Fn).apply(client, input);
       } catch (e) {
+        // The kept GitHub sign-in these calls carry was refused: read again, retry or delete it.
+        const kept = carried.get(deps);
+        if (signInRefused(e) && kept && (await signedInHere(deps))) return afterRefusal(kept, name, input, true);
         if (!needsPerson(e) || !(await on())) throw e;
-        const c = (await person()) as unknown as Record<string, Fn>;
-        return (c[name] as Fn)(...input);
+        return fnOf((await person()).client, name)(...input);
       }
     };
   }
@@ -165,23 +195,38 @@ export function withPersonDecisions(
 }
 
 /**
+ * Sign-in [13]: `access.fromGitHub`, read once per command through a connection that carries no
+ * person (false when the service cannot be reached or says nothing).
+ */
+export function accessSwitch(deps: CliDeps): Promise<boolean> {
+  return fromGitHubOn(deps, async () => (await connect(deps, { anonymous: true })).client);
+}
+
+/**
  * `accept` and accept-mode `adjust` send the person's token in their body. With
  * `access.fromGitHub` on it is the GitHub sign-in of this computer (on demand at a terminal);
  * off, the 8-hour file and its device flow, as before.
  */
-export async function bodyUserToken(deps: CliDeps, client: Pick<ApiClient, 'config'>): Promise<string> {
-  if (await fromGitHubOn(deps, client)) return personTokenOnDemand(deps, agentSession(deps));
+export async function bodyUserToken(deps: CliDeps): Promise<string> {
+  if (await accessSwitch(deps)) return personTokenOnDemand(deps, agentSession(deps));
   return getUserToken(deps);
 }
 
-/** Drops the sign-in a body token came from, after the service refused it. Returns the line to print. */
+/**
+ * After the service refused a body token: the line to print, or null when nothing was dropped.
+ * Switch off: any `isUserTokenRefusal` drops the 8-hour file, as before. Switch on: only a refusal
+ * of the token itself (`bad-token`, `user-token`) touches the once-per-computer sign-in, and only
+ * when it is still the refused one.
+ */
 export async function dropBodyUserToken(
   deps: CliDeps,
-  client: Pick<ApiClient, 'config'>,
+  e: ApiError,
+  token: string,
   verb: string,
-): Promise<string> {
-  if (await fromGitHubOn(deps, client)) {
-    await dropRefusedSignIn(deps);
+): Promise<string | null> {
+  if (await accessSwitch(deps)) {
+    if (e.rule !== 'bad-token' && e.rule !== 'user-token') return null;
+    if (await dropRefusedSignIn(deps, token)) return `Your GitHub sign-in changed meanwhile; run ${verb} again.`;
     return `Your GitHub sign-in was deleted from this computer; the next ${verb} signs in again.`;
   }
   await dropUserToken(deps.homeDir, deps.instance);

@@ -165,7 +165,7 @@ export async function adjustCommand(
     deps.io.err('Not accepted.');
     return EXIT.refused;
   }
-  const userToken = await bodyUserToken(deps, client);
+  const userToken = await bodyUserToken(deps);
   try {
     const r = await client.adjust({
       key,
@@ -183,7 +183,8 @@ export async function adjustCommand(
     return EXIT.ok;
   } catch (e) {
     if (e instanceof ApiError && isUserTokenRefusal(e)) {
-      deps.io.err(await dropBodyUserToken(deps, client, 'accept'));
+      const said = await dropBodyUserToken(deps, e, userToken, 'accept');
+      if (said) deps.io.err(said);
     }
     throw e;
   }

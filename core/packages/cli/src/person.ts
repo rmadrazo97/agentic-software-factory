@@ -18,6 +18,8 @@ export const GITHUB_SIGN_IN_FIX = 'run `factory login` in your terminal, then tr
 
 /** Where a person revokes the CLI's sign-in at GitHub (the grant: access and refresh token both die). */
 export const GITHUB_AUTHORIZATIONS_URL = 'https://github.com/settings/apps/authorizations';
+/** The same for an OAuth App identity client. */
+export const GITHUB_OAUTH_AUTHORIZATIONS_URL = 'https://github.com/settings/applications';
 
 /**
  * Reads `access.fromGitHub` from the service's `config` answer. The answer carries no `access` yet
@@ -36,13 +38,16 @@ export async function readAccessSwitch(client: Pick<ApiClient, 'config'>): Promi
 const switches = new WeakMap<CliDeps, Promise<boolean>>();
 
 /**
- * Whether `access.fromGitHub` is on for this factory, read once per command (`deps`). Every path
- * of this file is behind it. `deps.readAccessSwitch` replaces the reader (tests).
+ * Whether `access.fromGitHub` is on for this factory, read once per command (`deps`) through the
+ * client `source` gives (one that carries no person's token, so a dead sign-in cannot hide the
+ * switch). Every path of this file is behind it. `deps.readAccessSwitch` replaces the reader (tests).
  */
-export function fromGitHubOn(deps: CliDeps, client: Pick<ApiClient, 'config'>): Promise<boolean> {
+export function fromGitHubOn(deps: CliDeps, source: () => Promise<Pick<ApiClient, 'config'>>): Promise<boolean> {
   let on = switches.get(deps);
   if (!on) {
-    on = (deps.readAccessSwitch ?? readAccessSwitch)(client).catch(() => false);
+    on = source()
+      .then((client) => (deps.readAccessSwitch ?? readAccessSwitch)(client))
+      .catch(() => false);
     switches.set(deps, on);
   }
   return on;
@@ -106,28 +111,51 @@ export async function personTokenOnDemand(deps: CliDeps, agent: boolean): Promis
   return signInNow(deps);
 }
 
-/** Deletes the sign-in the service refused, so the next command that needs a person asks again. */
-export async function dropRefusedSignIn(deps: CliDeps): Promise<void> {
+/**
+ * After the service refused `refused` (the token a call carried): another command may have rotated
+ * the pair meanwhile, so the sign-in is read again. A different token is returned for one retry;
+ * only the refused sign-in itself is deleted (null), so the next command that needs a person asks.
+ */
+export async function dropRefusedSignIn(deps: CliDeps, refused: string): Promise<string | null> {
+  const now = await signedInToken(deps).catch(() => null);
+  if (now && now !== refused) return now;
   await forgetSignIn(deps);
   await removePrivateFile(markerPath(deps));
+  return null;
 }
 
-/** `factory logout`'s part: deletes this computer's GitHub sign-in. False when there was none. */
-export async function signOutHere(deps: CliDeps): Promise<false | { store: string }> {
+/**
+ * `factory logout`'s part: deletes this computer's GitHub sign-in. False when there was none;
+ * `kept` when the store still holds it after the delete (the marker stays, so logout can be run again).
+ */
+export async function signOutHere(deps: CliDeps): Promise<false | { store: string; kept: boolean }> {
   if (!(await signedInHere(deps))) return false;
-  const store = deps.secretStore?.kind ?? 'file';
+  const kind = deps.secretStore?.kind ?? 'file';
+  const store = kind === 'file' ? '0600 file' : kind;
   await forgetSignIn(deps);
+  const left = deps.secretStore
+    ? await deps.secretStore.get(signInKey(deps.instance)).then(
+        (v) => v !== null,
+        () => true,
+      )
+    : false;
+  if (left) return { store, kept: true };
   await removePrivateFile(markerPath(deps));
-  return { store: store === 'file' ? '0600 file' : store };
+  return { store, kept: false };
 }
 
-/** The lines `factory logout` prints after deleting a GitHub sign-in. */
-export function signedOutLines(where: string): string[] {
+/** Where a person revokes the sign-in at GitHub: Authorized GitHub Apps, or Authorized OAuth Apps. */
+export function revokePage(kind: string): string {
+  return kind === 'oauth-app' ? GITHUB_OAUTH_AUTHORIZATIONS_URL : GITHUB_AUTHORIZATIONS_URL;
+}
+
+/** The lines `factory logout` prints after deleting a GitHub sign-in (`page`: `revokePage`). */
+export function signedOutLines(where: string, page: string): string[] {
   return [
     `Signed out: deleted your GitHub sign-in from the ${where} on this computer.`,
     'It is not revoked at GitHub: that needs the sign-in app’s client secret, which the CLI never holds.',
-    'A copy made before now still works: the access token until it expires (at most 8 hours), the refresh token until revoked.',
-    `To end it at GitHub now, revoke the app at ${GITHUB_AUTHORIZATIONS_URL}.`,
+    'A copy made before now still works until GitHub expires it (the access token within 8 hours).',
+    `To end it at GitHub now, revoke the app at ${page}.`,
   ];
 }
 

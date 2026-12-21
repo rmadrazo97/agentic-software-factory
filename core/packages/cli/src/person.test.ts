@@ -195,10 +195,11 @@ describe('with access.fromGitHub on', () => {
 
   it('login signs in once per computer; logout deletes it and says it cannot revoke at GitHub', async () => {
     await setUp({ on: true });
+    t.server.on('whoami', () => whoamiAnswer);
     expect(await t.run('login')).toBe(0);
     expect(t.stdout()).toContain('Signed in: this CLI now acts as you, with your GitHub role on each repo');
     expect(await t.run('login')).toBe(0);
-    expect(t.stdout()).toContain('Already signed in with GitHub on this computer');
+    expect(t.stdout()).toContain('Already signed in with GitHub on this computer as octo.');
     expect(flows).toBe(1);
     expect(await t.run('logout')).toBe(0);
     const out = t.stdout();
@@ -233,6 +234,95 @@ describe('with access.fromGitHub on', () => {
     expect(out).not.toContain('ghu_');
     expect(out).not.toContain('ghr_');
     expect(t.server.callsOf('whoami').at(-1)?.userToken).toBe('ghu_person1');
+  });
+});
+
+describe('with access.fromGitHub on, a sign-in GitHub no longer accepts', () => {
+  const refuseToken = () => () => {
+    throw new ApiError('unauthorized', 'the user token was refused; sign in again', 'user-token');
+  };
+
+  it('a read that carried it deletes it and names the fix; the next decision signs in again', async () => {
+    await setUp({ on: true });
+    expect(await t.run('login')).toBe(0);
+    let n = 0;
+    t.server.on('kill', () => {
+      n += 1;
+      if (n === 1) return refuseToken()();
+      return { cancelled: [], paused: false, killedLiveStep: false };
+    });
+    expect(await t.run('kill', 'ASF-9')).toBe(1);
+    expect(t.stderr()).toContain('GitHub did not accept your sign-in (it was deleted from this computer)');
+    expect(kept.size).toBe(0);
+    expect(await exists(marker())).toBe(false);
+    t.server.on('cancel', (i) => ({ key: i.key, state: 'cancelled' }));
+    expect(await t.run('cancel', 'ASF-9')).toBe(0);
+    expect(flows).toBe(2);
+    expect(t.server.callsOf('cancel').map((c) => c.userToken)).toEqual(['ghu_person2']);
+  });
+
+  it('login does not trust it: it signs in again', async () => {
+    await setUp({ on: true });
+    expect(await t.run('login')).toBe(0);
+    t.server.on('whoami', refuseToken());
+    expect(await t.run('login')).toBe(0);
+    expect(t.stdout()).not.toContain('Already signed in');
+    expect(flows).toBe(2);
+    expect(JSON.parse(kept.get('local.default') ?? 'null')).toMatchObject({ token: 'ghu_person2' });
+  });
+
+  it('a pair another command rotated meanwhile is kept, and the decision is sent once more with it', async () => {
+    await setUp({ on: true });
+    expect(await t.run('login')).toBe(0);
+    let n = 0;
+    t.server.on('answer', (i) => {
+      n += 1;
+      if (n === 1) {
+        // Another command refreshed the pair while this one was refused.
+        const rec = JSON.parse(kept.get('local.default') ?? 'null');
+        kept.set('local.default', JSON.stringify({ ...rec, token: 'ghu_rotated' }));
+        return refuseToken()();
+      }
+      return { key: i.key, runId: RUN_ID, state: 'queued' };
+    });
+    expect(await t.run('answer', 'ASF-9', '1', 'JSON and CSV')).toBe(0);
+    expect(t.server.callsOf('answer').map((c) => c.userToken)).toEqual(['ghu_person1', 'ghu_rotated']);
+    expect(JSON.parse(kept.get('local.default') ?? 'null')).toMatchObject({ token: 'ghu_rotated' });
+    expect(await exists(marker())).toBe(true);
+  });
+
+  it('accept: a refusal that is not about the token leaves the sign-in alone', async () => {
+    await setUp({ on: true });
+    expect(await t.run('login')).toBe(0);
+    t.server.on('status', () => itemStatus({ state: 'triaged', brief: briefView({}, DRAFT) }));
+    t.server.on('accept', () => {
+      throw new ApiError('refused', 'only the configured owner can accept', 'not-owner');
+    });
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(kept.size).toBe(1);
+    expect(await exists(marker())).toBe(true);
+    t.server.on('accept', () => {
+      throw new ApiError('refused', 'the user token was refused', 'bad-token');
+    });
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.stderr()).toContain('Your GitHub sign-in was deleted from this computer; the next accept signs in again.');
+    expect(kept.size).toBe(0);
+  });
+
+  it('logout: a keychain delete that fails is said, and the marker stays for another try', async () => {
+    await setUp({ on: true });
+    expect(await t.run('login')).toBe(0);
+    const store = t.deps.secretStore as SecretStore;
+    t.deps.secretStore = { ...store, kind: store.kind, delete: async () => false };
+    expect(await t.run('logout')).toBe(2);
+    expect(t.stderr()).toContain('Could not delete your GitHub sign-in from the keychain');
+    expect(t.stdout()).not.toContain('Signed out');
+    expect(await exists(marker())).toBe(true);
+    t.deps.secretStore = store;
+    expect(await t.run('logout')).toBe(0);
+    expect(t.stdout()).toContain('Signed out');
   });
 });
 

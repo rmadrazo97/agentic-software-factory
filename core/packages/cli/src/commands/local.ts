@@ -1,11 +1,12 @@
 // Local commands (plan §10): `start` (the launcher), `up` (start-up script), `logout` (drop the
 // cached user token). `validate` is in validate.ts.
 import { type ApiClient, ApiError, DEFAULT_INSTANCE } from '@asf/api';
-import { connect, withPersonDecisions } from '../connect.js';
+import { accessSwitch, connect, withPersonDecisions } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { carriedToken, fromGitHubOn, signedOutLines, signInNow, signOutHere } from '../person.js';
+import { carriedToken, revokePage, signedOutLines, signInNow, signOutHere } from '../person.js';
 import { line, renderFactoryStatus } from '../render.js';
+import { identityClient } from '../service-config.js';
 import { dropUserToken, getUserToken, markActAsPerson } from '../user-token.js';
 
 /**
@@ -117,9 +118,11 @@ export async function upCommand(deps: CliDeps, extra: readonly string[]): Promis
 export async function loginCommand(deps: CliDeps): Promise<ExitCode> {
   // Sign-in [13]: with `access.fromGitHub` on, the GitHub sign-in of this computer (keychain,
   // refreshed while used). The switch is read from the service; unreachable reads as off.
-  if (await loginSwitch(deps)) {
-    if (await carriedToken(deps)) {
-      deps.io.out('Already signed in with GitHub on this computer. `factory logout` signs out.');
+  if (await accessSwitch(deps)) {
+    const kept = await carriedToken(deps);
+    const who = kept ? await signedInAs(deps, kept) : null;
+    if (who) {
+      deps.io.out(`Already signed in with GitHub on this computer as ${line(who)}. \`factory logout\` signs out.`);
       return EXIT.ok;
     }
     await signInNow(deps);
@@ -132,14 +135,13 @@ export async function loginCommand(deps: CliDeps): Promise<ExitCode> {
   return EXIT.ok;
 }
 
-async function loginSwitch(deps: CliDeps): Promise<boolean> {
-  let client: ApiClient;
+/** The login the service verifies for `token`, or null when it refuses it (a new sign-in follows). */
+async function signedInAs(deps: CliDeps, token: string): Promise<string | null> {
   try {
-    client = (await connect(deps)).client;
+    return (await (await connect(deps, { userToken: token })).client.whoami({})).login;
   } catch {
-    return false;
+    return null;
   }
-  return fromGitHubOn(deps, client);
 }
 
 /**
@@ -150,8 +152,16 @@ async function loginSwitch(deps: CliDeps): Promise<boolean> {
 export async function logoutCommand(deps: CliDeps): Promise<ExitCode> {
   const dropped = await dropUserToken(deps.homeDir, deps.instance);
   const signedOut = await signOutHere(deps);
+  if (signedOut !== false && signedOut.kept) {
+    deps.io.err(`Could not delete your GitHub sign-in from the ${signedOut.store}: run \`factory logout\` again.`);
+    return EXIT.error;
+  }
   if (signedOut) {
-    for (const l of signedOutLines(signedOut.store)) deps.io.out(l);
+    const kind = await identityClient(deps.homeDir, deps.env, deps.instance).then(
+      (c) => c.kind,
+      () => 'github-app',
+    );
+    for (const l of signedOutLines(signedOut.store, revokePage(kind))) deps.io.out(l);
     if (dropped) deps.io.out('Dropped the cached GitHub token as well.');
     return EXIT.ok;
   }

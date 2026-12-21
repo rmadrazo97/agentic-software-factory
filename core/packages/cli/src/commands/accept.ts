@@ -136,14 +136,15 @@ export async function acceptFlow(
     return EXIT.refused;
   }
 
-  const userToken = await bodyUserToken(deps, client);
+  const userToken = await bodyUserToken(deps);
   try {
     const r = await client.accept({ key, confirmKey: typed, version: b.version, sha256, userToken });
     deps.io.out(`Accepted ${r.key}: run ${r.runId} is ${r.state}. Follow it: factory status ${r.key} --watch`);
     return EXIT.ok;
   } catch (e) {
     if (e instanceof ApiError && isUserTokenRefusal(e)) {
-      deps.io.err(await dropBodyUserToken(deps, client, 'accept'));
+      const said = await dropBodyUserToken(deps, e, userToken, 'accept');
+      if (said) deps.io.err(said);
     }
     throw e;
   }

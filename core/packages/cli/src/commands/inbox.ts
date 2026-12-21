@@ -2,9 +2,10 @@
 // `factory history` (finished requests, a page at a time). Both print the catalogue's answer.
 import { type ActionOutput, type ApiClient, HISTORY_STATES, type HistoryState } from '@asf/api';
 import { InvalidArgumentError } from 'commander';
+import { accessSwitch } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { EXIT, type ExitCode } from '../errors.js';
-import { fromGitHubOn, whoamiSignInLines } from '../person.js';
+import { whoamiSignInLines } from '../person.js';
 import { line } from '../render.js';
 
 export function renderWhoami(w: ActionOutput<'whoami'>): string {
@@ -27,7 +28,7 @@ export async function whoamiCommand(deps: CliDeps, client: ApiClient, o: { json?
   }
   // Sign-in [13]: with `access.fromGitHub` on, also the GitHub sign-in on this computer. The
   // service's answer names no repo role yet, so the lines say roles are not read here.
-  const extra = (await fromGitHubOn(deps, client)) ? await whoamiSignInLines(deps) : [];
+  const extra = (await accessSwitch(deps)) ? await whoamiSignInLines(deps) : [];
   deps.io.out([renderWhoami(w), ...extra].join('\n'));
   return EXIT.ok;
 }
