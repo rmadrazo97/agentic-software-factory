@@ -6,12 +6,16 @@
 // `factory accept <key>`); it covers a first accept, a waiting run's changed criteria, an
 // onboarding estimate and each Program child. Without a terminal it refuses before any call.
 
+import { readFile, stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import {
   type ActionOutput,
   type ApiClient,
   ApiError,
   BriefBodySchema,
   briefSha256,
+  DESIGN_LIMITS,
+  type Design,
   type UndoInput,
   type UndoOutput,
 } from '@asf/api';
@@ -203,9 +207,37 @@ export interface RequestOptions {
   wait?: boolean;
   /** Minutes `--wait` waits for triage. */
   timeout?: number;
+  /**
+   * Parity (the console's "Attach a design", the MCP `request` tool's `design`): a local HTML file,
+   * the person's own static mock, sent as `request.input.design`. The service checks it and refuses
+   * the whole request when it breaks a rule; nothing is created then.
+   */
+  design?: string;
 }
 
 export const DEFAULT_WAIT_MINUTES = 20;
+
+/**
+ * Reads `--design <file>` as `request.input.design` (NP-D1): a regular file of UTF-8 text, not
+ * empty, at most `DESIGN_LIMITS.htmlBytes`. Only the shape and the size are checked here, before
+ * anything is sent; the service applies the design rules (`designProblem`) and names the one broken.
+ */
+export async function readDesignFile(deps: Pick<CliDeps, 'cwd'>, file: string): Promise<Design> {
+  const path = resolve(deps.cwd, file);
+  const st = await stat(path).catch(() => null);
+  if (!st?.isFile()) throw new CliError(`--design: ${file} is not a file`);
+  if (st.size > DESIGN_LIMITS.htmlBytes) {
+    throw new CliError(`--design: ${file} is over ${DESIGN_LIMITS.htmlBytes / 1024} KB (one static HTML page)`);
+  }
+  let body: string;
+  try {
+    body = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
+  } catch {
+    throw new CliError(`--design: ${file} is not UTF-8 text`);
+  }
+  if (!body.trim()) throw new CliError(`--design: ${file} is empty`);
+  return { kind: 'html', body };
+}
 
 export async function requestCommand(
   deps: CliDeps,
@@ -215,9 +247,11 @@ export async function requestCommand(
 ): Promise<ExitCode> {
   const text = words.join(' ').trim();
   if (!text) throw new CliError('nothing to request: factory request "<text>"');
+  // Read before the app is resolved or anything is sent: a bad file creates nothing.
+  const design = o.design === undefined ? undefined : await readDesignFile(deps, o.design);
   const app = await resolveApp(deps, client, o.app);
-  const r = await client.request({ app, text });
-  deps.io.out(`${r.key} created for ${app}; triage is running.`);
+  const r = await client.request(design ? { app, text, design } : { app, text });
+  deps.io.out(`${r.key} created for ${app}${design ? ' with your design' : ''}; triage is running.`);
   // v0.8 (3.2): the item lives in the tracker; its link, never a title.
   if (r.url) deps.io.out(`Tracker: ${line(r.url)}`);
   if (!o.wait) {

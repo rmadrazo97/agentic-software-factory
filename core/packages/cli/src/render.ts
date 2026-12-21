@@ -454,6 +454,31 @@ export function renderRemembers(r: NonNullable<ItemStatus['remembers']>): string
 }
 
 /**
+ * Parity with the console's deploy line (Ship v1, F2): what the factory read of the check named
+ * `deploy` on a merged item's merge commit (`status {key}.deploy`). Display only, as on the console:
+ * the factory reports the repo's own check and never tests the live site; an unknown read is never a
+ * pass. Absent (not merged, no merge SHA, an older service): no line.
+ */
+export function renderDeploy(d: ItemStatus['deploy']): string | null {
+  if (!d) return null;
+  const sha = d.sha.slice(0, 7);
+  switch (d.state) {
+    case 'passed':
+      return `deploy: passed on ${sha} (the repo's \`deploy\` check; the factory does not test the live site)`;
+    case 'failed':
+      return `deploy: failed or cancelled on ${sha} (the merge stands; see the run on GitHub)`;
+    case 'pending':
+      return `deploy: running on ${sha}`;
+    case 'skipped':
+      return `deploy: skipped on ${sha} (nothing was deployed)`;
+    case 'none':
+      return 'deploy: none (no check named `deploy` on this repo, so nothing deploys on merge)';
+    case 'unknown':
+      return 'deploy: unknown (GitHub did not answer; never shown as passed)';
+  }
+}
+
+/**
  * The item header. `month` (v0.7): the month's line from `config`, appended to the spend line of a
  * key-route run as plan-v0.7 §1 shows it; absent when the service did not give it.
  */
@@ -521,6 +546,8 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
       );
     }
   }
+  const deploy = renderDeploy(s.deploy);
+  if (deploy) out.push(deploy);
   if (s.step) {
     const st = s.step;
     const end = st.endedAt ? Date.parse(st.endedAt) : now.getTime();

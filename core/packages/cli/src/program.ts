@@ -334,8 +334,9 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .option('--app <name>', 'the app (default: the app whose repo is this folder’s origin)')
     .option('--wait', 'wait for triage and go on to accept')
     .option('--timeout <minutes>', 'how long --wait waits for triage', parseMinutes)
+    .option('--design <file>', 'your own static HTML mock (one page, at most 32 KB), sent with the request')
     .action(
-      run(async (words: string[], o: { app?: string; wait?: boolean; timeout?: number }) =>
+      run(async (words: string[], o: { app?: string; wait?: boolean; timeout?: number; design?: string }) =>
         requestCommand(deps, (await api()).client, words, o),
       ),
     );
