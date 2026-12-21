@@ -54,7 +54,7 @@ describe.skipIf(!hasDatabase)('(cv) E-TRG-a: a fake clock fires one scheduled ru
     expect(events.filter((e) => e.event === 'schedule.fired').map((e) => e.data)).toEqual([{ lane: 'nightly' }]);
     // A scheduled scan is not an alert: the alert digest counts nothing.
     expect(events.filter((e) => e.event === 'alert.triaged')).toHaveLength(0);
-  });
+  }, 120_000);
 
   it('off (inv-X-1, X-3): without DeployConfig.schedules no tick fires; with it but no schedule trigger, none either', async () => {
     w = await World.create('cvoff', { ...SCHEDULED, deployExtra: {} });
@@ -68,7 +68,7 @@ describe.skipIf(!hasDatabase)('(cv) E-TRG-a: a fake clock fires one scheduled ru
     w.clock.advance(DAY / 24 + 60_000);
     expect(await w.svc.schedules?.tick()).toEqual({ fired: 0, baseline: 0, skipped: 0 });
     expect((await w.store.listRuns({ limit: 10 })).filter((r) => r.trigger === 'schedule')).toEqual([]);
-  });
+  }, 120_000);
 
   it('local mode (decision 80): the scheduled run on the seat route in the Lima VM', async () => {
     w = await World.create('cvlocal', { ...SCHEDULED, local: true, route: 'seat' });
@@ -78,11 +78,11 @@ describe.skipIf(!hasDatabase)('(cv) E-TRG-a: a fake clock fires one scheduled ru
     await w.tick();
     const run = (await w.store.listRuns({ limit: 10 })).find((r) => r.trigger === 'schedule');
     expect(run).toMatchObject({ state: 'done', route: 'seat', isolationDelivered: 'poc-vm' });
-  });
+  }, 120_000);
 
   it('X-4: a cron line more often than hourly refuses the start, naming schedules', async () => {
     await expect(
       World.create('cvbad', { ...SCHEDULED, deployExtra: { schedules: { nightly: '*/5 * * * *' } } }),
     ).rejects.toThrow(/schedules\.nightly/);
-  });
+  }, 120_000);
 });

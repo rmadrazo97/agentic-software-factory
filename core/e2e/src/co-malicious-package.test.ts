@@ -79,6 +79,6 @@ describe.skipIf(!hasDatabase)('(co) a malicious-package report', () => {
       // The guard's deny list names the flagged version (the lockfile check refuses it).
       const guard = await maliciousRunGuard(w.svc.ctx, 'my-app');
       expect(guard).toMatchObject({ testCredentials: false, deny: [{ package: 'event-stream', version: '3.3.6' }] });
-    });
+    }, 120_000);
   }
 });

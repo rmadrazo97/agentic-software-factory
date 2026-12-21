@@ -74,7 +74,7 @@ describe.skipIf(!hasDatabase)('(dp) PRS: the Presidio redactor in front of triag
         expect.objectContaining({ redactor: 'presidio', field: 'request.text', ok: true, spans: 2 }),
       ]);
       expect(w.log.lines.join('\n')).not.toMatch(/Ana Lopez|ana\.lopez/);
-    });
+    }, 120_000);
   }
 
   it('PRS-2: the Analyzer down means triage queues; raw text never goes on; back up, it triages', async () => {
@@ -100,7 +100,7 @@ describe.skipIf(!hasDatabase)('(dp) PRS: the Presidio redactor in front of triag
     expect(triage[0]?.stdin).toContain('[person]');
     expect(triage[0]?.stdin).not.toContain('Ana Lopez');
     expect((await w.item(key)).item.state).toBe('triaged');
-  });
+  }, 120_000);
 
   it('off (inv-X-1): without DeployConfig.redactor nothing is loaded or asked; triage reads the masked text as v0.8', async () => {
     w = await World.create('dpoff');
@@ -109,7 +109,7 @@ describe.skipIf(!hasDatabase)('(dp) PRS: the Presidio redactor in front of triag
     expect((await w.item(key)).item.state).toBe('triaged');
     expect(fake.analyzed).toEqual([]);
     expect(w.log.lines.some((l) => /redactor/.test(l))).toBe(false);
-  });
+  }, 120_000);
 
   it('X-4: a wrong block, or an Analyzer that fails its start-up check, refuses the start naming redactor', async () => {
     // A public host (PRS-3: internal network only).

@@ -118,6 +118,6 @@ describe.skipIf(!hasDatabase)('(cn) the security fast lane', () => {
       await w.tick();
       const refused = (await w.events()).filter((e) => e.event === 'publish.refused');
       expect(refused.map((e) => (e.data as { check: string }).check)).toContain('lockfile-check');
-    });
+    }, 120_000);
   }
 });

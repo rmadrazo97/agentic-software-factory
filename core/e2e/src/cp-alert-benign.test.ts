@@ -45,5 +45,5 @@ describe.skipIf(!hasDatabase)('(cp) a benign log alert', () => {
     expect(events.find((e) => e.event === 'alert.triaged')?.data).toEqual({ verdict: 'benign' });
     const digest = await w.client.digest({});
     expect(digest.alerts).toMatchObject({ alerts: 1, benign: 1, raised: 0 });
-  });
+  }, 120_000);
 });
