@@ -33,7 +33,7 @@ flowchart TD
 
 On macOS: `brew install lima postgresql@16 gh node@24`. Homebrew keeps `node@24` off your `PATH`: add `$(brew --prefix node@24)/bin`. Use Node 24: Node 25 and later do not ship corepack, which step 1 needs. Setup finds PostgreSQL 16 in Homebrew's folder, or set `PG_BIN`.
 
-**Already run a factory on this Mac?** Give the trial its own instance from the first setup command: `./scripts/poc-setup.sh --instance trial`. It gets its own VM, folders, services and ports (the first free block from 7471), and needs its own control repo and tracker repo. Its VM is `asf-trial`. Setup links `factory-trial` into `~/.local/bin` and leaves your `factory` alone. Pass `--instance trial` to every `poc-setup.sh`, `poc.sh` and `factory` command below. Its host file is `~/.config/asf/instances/trial/service.yaml`, its log `~/.local/share/asf/instances/trial/logs/service.log`.
+**Already run a factory on this Mac?** Give the trial its own instance from the first setup command: `./scripts/poc-setup.sh --instance trial`. It gets its own VM, folders, services and ports (the first free block from 7471), and needs its own control repo and tracker repo. Its VM is `asf-trial`. Setup links `factory-trial` into `~/.local/bin` and leaves your `factory` alone. Below, type `factory-trial` wherever this page says `factory`, and put `--instance trial` straight after the script name: `./scripts/poc-setup.sh --instance trial …`, `./scripts/poc.sh --instance trial restart`. After the command, the flag is ignored or refused, and an ignored flag acts on your first factory. Its `service.yaml` is `~/.config/asf/instances/trial/service.yaml` (use it in step 4.3), its log `~/.local/share/asf/instances/trial/logs/service.log`.
 
 > [!WARNING]
 > **Local mode is for your own repos only.** It runs with three protections off: no microVM per run (every run shares one VM), open internet egress (no run proxy), and your `claude` login in the same VM as the agent's commands. A prompt-injected agent could read that login. The service refuses to start local mode for client work or for repos outside your account. Read the [security model](security-model.md) before you point it at anything you care about.
@@ -61,26 +61,24 @@ The `multi-app` example prints refusals on purpose; the script still exits 0. `p
 
 ## 2. Setup
 
-Run setup **in your own terminal, not through an agent**. It asks for secrets and reads them without showing them.
+Run setup **in your own terminal, not through an agent**. It asks for secrets and reads them without showing them. Pick your app repo (step 3) first: the factory App must be installed on it.
 
 ```sh
 ./scripts/poc-setup.sh            # from core/
 ```
 
-Pick your app repo (step 3) first: the factory App must be installed on it.
-
 | Setup step | What you do |
 |---|---|
 | 1 Tools | Nothing. It links `factory` into `~/.local/bin`; add that folder to your `PATH` if it asks |
-| 2 VM | Wait. It creates the VM `asf` and pins Claude Code |
+| 2 VM | Wait. It creates the VM `asf` (instance trial: `asf-trial`) and pins Claude Code |
 | 3 Postgres | Nothing. Unix socket only, no TCP port |
-| 4 GitHub Apps | Create two Apps in the pages setup opens. Factory App: paste its App ID, Client ID and the path of its downloaded `.pem`, and install it on your fork and your app repo. Sign-in App: paste only its Client ID; install it nowhere |
-| 5 MCP door sign-in | Nothing, if the identity App kept its callback URLs. A door is one way in to the factory; this one is its MCP server |
-| 6 `claude` login | Sign in with your own account: `limactl shell asf sudo -iu asf-run claude`, check `/status`, exit |
+| 4 GitHub Apps | Create two Apps in the pages setup opens. Factory App: paste its App ID, Client ID and the path of its downloaded `.pem`, and install it on your fork and your app repo. Sign-in App (the identity App): tick Enable Device Flow, keep the two callback URLs the page fills in, paste only its Client ID; install it nowhere |
+| 5 MCP door sign-in | Nothing, if the sign-in App kept `http://127.0.0.1/callback` and `http://localhost/callback`. A door is one way in to the factory; this one is its MCP server |
+| 6 `claude` login | Sign in with your own account: `limactl shell asf sudo -iu asf-run claude` (instance trial: VM `asf-trial`), check `/status`, exit |
 | 7 Extra usage | Check claude.ai settings, type `off` |
 | 8 Slack, 9 Langfuse | Optional. `--no-slack`, `--no-telemetry` skip them |
 | 10 Service config | Nothing. Writes `service.yaml`. Warns `no deploy block` until step 4 |
-| 11 User service | Answer `n` on a first run. A `y` starts the service now, and it refuses and retries every 30 seconds until step 4. Add it later: `./scripts/poc.sh install-service` |
+| 11 User service | Answer `n` on a first run. A `y` starts the service now, and it refuses and retries every 30 seconds until step 4. Add it later: `./scripts/poc.sh install-service` (instance trial: `./scripts/poc.sh --instance trial install-service`) |
 | 12 Status | Read it. The service is not running yet |
 
 A finished step prints `ok` and is skipped on the next run. The [install guide](getting-started/01-install-local.md#3-run-setup) shows each App's permissions.
@@ -100,8 +98,8 @@ It asks for a session lane number, a model ID and whether to turn on autopilot (
 Setup does not write this. Without it, the service refuses to start.
 
 1. Create the tracker repo: `gh repo create <you>/factory-tracker --private`.
-2. In GitHub, add **Issues: Read and write** to the factory App's permissions. Setup's App page leaves it out. Install the App on `factory-tracker` and accept the new permission.
-3. Add this to the end of `~/.config/asf/service.yaml`:
+2. In GitHub, add **Issues: Read and write** to the factory App's permissions (Settings → Developer settings → GitHub Apps → your App → Permissions & events). Setup's App page leaves it out. Install the App on `factory-tracker` and accept the new permission.
+3. Add this to the end of `~/.config/asf/service.yaml` (instance trial: `~/.config/asf/instances/trial/service.yaml`):
 
    ```yaml
    deploy:
@@ -148,6 +146,8 @@ The first start applies the control repo, then needs one restart to read its new
 ./scripts/poc.sh restart
 factory status
 ```
+
+With an instance: `./scripts/poc.sh --instance trial restart`, then `factory-trial status`. Its log is under `~/.local/share/asf/instances/trial/logs/`.
 
 A healthy factory answers:
 
