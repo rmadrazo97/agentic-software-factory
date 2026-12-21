@@ -8,7 +8,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
 - Nothing runs the app or writes code for a request nobody accepted.
 - The publisher refuses a step that adds a likely secret, for every kind of step.
 - The service never changes `.github`, `.factory`, `CODEOWNERS` or the other protected paths.
-- A door token names a door, never a person. The service refuses a CLI decision (adjust, cancel, answer, takeover) that carries no verified GitHub sign-in; accept binds its own. The CLI token alone may still read, and kill or pause as the local break-glass.
+- The CLI token alone cannot `adjust`, `cancel`, `answer` or take over a run: the service refuses those CLI decisions without a verified GitHub sign-in, and accept binds its own. The CLI token alone may still read, and kill or pause as the local break-glass.
 - The read screens (pipeline, skills, agents) show charter, prompt and skill text as data only: masked, cut, refused on hidden text, never followed or run.
 
 ## Open today
@@ -20,6 +20,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
 - **A lockfile can go back to an old version with a known weakness.** The check blocks malicious and very new versions only.
 - **Evidence from the build sandbox is not proof.** The builder writes the test and controls that sandbox. Only CI on the commit counts.
 - **Request text can carry instructions,** and triage's rewording does not remove them. Later steps must treat a brief as data.
+- **The bare CLI token still acts as the owner** for `request`, `retry`, `close`, `resume`, `onboard`, `replay`, `undo` and `settingsPropose`, and `kill` and `close` cover most of what `cancel` does. `answer` is also open on the Slack DM and MCP doors, where the door token or session answers as the owner. Later steps of the GitHub sign-in plan move these to GitHub roles.
 
 ## Solve before building these
 - **Remote MCP door:** a token per person from the factory, HTTPS, limits, and no agent-written text by default. The person's chat app may also hold their mail.
