@@ -22,7 +22,10 @@ const ITEMS: Record<string, string> = { 'WEB-1': 'web', 'API-1': 'api' };
 
 type Roles = Record<string, GitHubRole | null | 'unreadable'>;
 
-function gate(roles: Roles, opts: { forgeId?: number; apps?: RoleGateDeps['apps'] } = {}) {
+function gate(
+  roles: Roles,
+  opts: { forgeId?: number; apps?: RoleGateDeps['apps']; items?: Record<string, string> } = {},
+) {
   const reads: { repo: string; cached: boolean }[] = [];
   const minted: number[] = [];
   const deps: RoleGateDeps = {
@@ -39,7 +42,7 @@ function gate(roles: Roles, opts: { forgeId?: number; apps?: RoleGateDeps['apps'
     apps: opts.apps ?? (() => APPS),
     controlRepo: CONTROL,
     ownerId: OWNER,
-    itemApp: async (key) => ITEMS[key] ?? null,
+    itemApp: async (key) => (opts.items ?? ITEMS)[key] ?? null,
     personId: async (forgeId) => {
       minted.push(forgeId);
       return `p-${forgeId}`;
@@ -118,11 +121,45 @@ describe('createRoleGate: app actions', () => {
 
   it('resume {app} passes on the control repository’s maintain; takeover and undo on its admin', async () => {
     expect((await gate({ control: 'maintain' }).g.check(ALICE, 'resume', { app: 'web' })).ok).toBe(true);
-    expect((await gate({ control: 'maintain' }).g.check(ALICE, 'takeover', { key: 'WEB-1', runId: 'x' })).ok).toBe(
-      false,
-    );
-    expect((await gate({ web: 'admin' }).g.check(ALICE, 'undo', { key: 'WEB-1' })).ok).toBe(true);
-    expect((await gate({ control: 'admin' }).g.check(ALICE, 'undo', { app: 'api', to: 'a'.repeat(40) })).ok).toBe(true);
+    const owner = { forgeId: OWNER };
+    expect(
+      (await gate({ control: 'maintain' }, owner).g.check(OWNER, 'takeover', { key: 'WEB-1', runId: 'x' })).ok,
+    ).toBe(false);
+    expect((await gate({ web: 'admin' }, owner).g.check(OWNER, 'undo', { key: 'WEB-1' })).ok).toBe(true);
+    expect(
+      (await gate({ control: 'admin' }, owner).g.check(OWNER, 'undo', { app: 'api', to: 'a'.repeat(40) })).ok,
+    ).toBe(true);
+  });
+
+  it('takeover and undo stay the configured owner’s until item 9 (they record against the owner)', async () => {
+    const { g, reads, minted } = gate({ web: 'admin', control: 'admin' });
+    for (const [a, input] of [
+      ['takeover', { key: 'WEB-1', runId: 'x' }],
+      ['undo', { key: 'WEB-1' }],
+    ] as const) {
+      expect(await g.check(ALICE, a, input), a).toMatchObject({ ok: false, refusal: { rule: 'role-too-low' } });
+    }
+    expect(reads).toEqual([]);
+    expect(minted).toEqual([]);
+  });
+
+  it('an app outside the configuration (an onboarding’s proposed name) needs the control repository’s admin', async () => {
+    const onboarding = { ...ITEMS, 'NEW-1': 'newapp' };
+    const gateWith = (roles: Roles, forgeId: number, items: Record<string, string>) =>
+      gate(roles, { forgeId, items }).g;
+    for (const [action, input] of [
+      ['kill', { key: 'NEW-1' }],
+      ['status', { key: 'NEW-1' }],
+      ['getStepInput', { key: 'NEW-1' }],
+      ['contextFiles', { app: 'newapp' }],
+    ] as const) {
+      const owner = await gateWith({ control: 'admin' }, OWNER, onboarding).check(OWNER, action, input);
+      expect(owner, action).toMatchObject({ ok: true, person: { level: 'ship' }, visible: { kind: 'all' } });
+      const writer = await gateWith({ control: 'write', web: 'admin' }, ALICE, onboarding).check(ALICE, action, input);
+      expect(writer, action).toMatchObject({ ok: false, refusal: { rule: 'role-none' } });
+      const down = await gateWith({ control: 'unreadable' }, OWNER, onboarding).check(OWNER, action, input);
+      expect(down, action).toMatchObject({ ok: false, refusal: { rule: 'role-unreadable' } });
+    }
   });
 
   it('getStepInput with no key names no app: refused to a person', async () => {
@@ -137,8 +174,23 @@ describe('createRoleGate: app actions', () => {
       ok: false,
       refusal: { rule: 'role-unreadable' },
     });
-    expect(await gate({ web: 'read', api: 'unreadable' }).g.check(ALICE, 'needsYou', {})).toMatchObject({
-      ok: false,
+  });
+
+  it('one app GitHub cannot read: its rows are dropped, not the whole read refused', async () => {
+    const r = await gate({ web: 'read', api: 'unreadable' }).g.check(ALICE, 'needsYou', {});
+    expect(r.ok && r.visible.kind === 'some' && [...r.visible.apps]).toEqual(['web']);
+    // The owner too: the unreadable app is not "every app", so no full view.
+    const o = await gate({ web: 'admin', api: 'unreadable', control: 'admin' }, { forgeId: OWNER }).g.check(
+      OWNER,
+      'status',
+      {},
+    );
+    expect(o.ok && o.visible.kind === 'some' && [...o.visible.apps]).toEqual(['web']);
+    // Naming the unreadable app, nothing left to show, or an answer that cannot be cut: unreadable.
+    const g = gate({ web: 'read', api: 'unreadable' }).g;
+    expect(await g.check(ALICE, 'status', { key: 'API-1' })).toMatchObject({ refusal: { rule: 'role-unreadable' } });
+    expect(await g.check(ALICE, 'ask', { question: 'q' })).toMatchObject({ refusal: { rule: 'role-unreadable' } });
+    expect(await gate({ web: null, api: 'unreadable' }).g.check(ALICE, 'history', {})).toMatchObject({
       refusal: { rule: 'role-unreadable' },
     });
   });
@@ -157,9 +209,20 @@ describe('createRoleGate: reads across apps', () => {
     const r = await gate({ web: 'read', api: 'admin' }).g.check(ALICE, 'history', {});
     expect(r.ok && r.visible.kind === 'some' && [...r.visible.apps].sort()).toEqual(['api', 'web']);
     expect(await gate({}).g.check(ALICE, 'history', {})).toMatchObject({ ok: false, refusal: { rule: 'role-none' } });
-    // The configured owner, holding every app, sees everything (an onboarding in flight included).
-    const owner = await gate({ web: 'admin', api: 'admin' }, { forgeId: OWNER }).g.check(OWNER, 'history', {});
+    // An admin of the control repository holding every app sees everything (an onboarding in flight
+    // included); the configured owner without that admin does not.
+    const owner = await gate({ web: 'admin', api: 'admin', control: 'admin' }, { forgeId: OWNER }).g.check(
+      OWNER,
+      'history',
+      {},
+    );
     expect(owner).toMatchObject({ ok: true, visible: { kind: 'all' } });
+    const notAdmin = await gate({ web: 'admin', api: 'admin', control: 'write' }, { forgeId: OWNER }).g.check(
+      OWNER,
+      'history',
+      {},
+    );
+    expect(notAdmin.ok && notAdmin.visible.kind).toBe('some');
     // Holding every app passes an answer that cannot be cut.
     expect(await gate({ web: 'read', api: 'read' }).g.check(ALICE, 'ask', { question: 'q' })).toMatchObject({
       ok: true,
@@ -167,23 +230,36 @@ describe('createRoleGate: reads across apps', () => {
     });
   });
 
-  it('no app configured: nobody passes a read across apps, and replay is refused (never vacuously all)', async () => {
+  it('no app configured: only an admin of the control repository gets the full view (never vacuously all)', async () => {
     const none = { apps: () => ({}) };
     for (const forgeId of [ALICE, OWNER]) {
       const { g } = gate({ control: 'admin' }, { forgeId, ...none });
-      expect(await g.check(forgeId, 'status', {}), String(forgeId)).toMatchObject({
-        ok: false,
-        refusal: { rule: 'role-none' },
-      });
-      expect(await g.check(forgeId, 'ask', { question: 'q' })).toMatchObject({ ok: false });
-      expect(await g.check(forgeId, 'replay', { runner: 'r' })).toMatchObject({
-        ok: false,
-        refusal: { rule: 'role-too-low' },
-      });
-      // A factory read with rows: passes, with no app's rows.
-      const d = await g.check(forgeId, 'digest', {});
-      expect(d.ok && d.visible.kind === 'some' && d.visible.apps.size).toBe(0);
+      for (const [a, input] of [
+        ['status', {}],
+        ['needsYou', {}],
+        ['history', {}],
+        ['ask', { question: 'q' }],
+        ['digest', {}],
+      ] as const) {
+        expect(await g.check(forgeId, a, input), `${forgeId} ${a}`).toMatchObject({
+          ok: true,
+          visible: { kind: 'all' },
+        });
+      }
     }
+    const { g } = gate({ control: 'write' }, none);
+    expect(await g.check(ALICE, 'status', {})).toMatchObject({ ok: false, refusal: { rule: 'role-none' } });
+    expect(await g.check(ALICE, 'ask', { question: 'q' })).toMatchObject({ ok: false });
+    expect(await gate({ control: 'maintain' }, none).g.check(ALICE, 'replay', { runner: 'r' })).toMatchObject({
+      ok: false,
+      refusal: { rule: 'role-too-low' },
+    });
+    // A factory read with rows: passes, with no app's rows.
+    const d = await g.check(ALICE, 'digest', {});
+    expect(d.ok && d.visible.kind === 'some' && d.visible.apps.size).toBe(0);
+    expect(await gate({ control: 'unreadable' }, none).g.check(ALICE, 'status', {})).toMatchObject({
+      refusal: { rule: 'role-unreadable' },
+    });
   });
 
   it('an answer that cannot be cut per app (ask, the chat views) is refused on a partial view', async () => {

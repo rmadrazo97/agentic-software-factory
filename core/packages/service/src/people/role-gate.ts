@@ -14,8 +14,9 @@
 // - `person`: any verified person.
 //
 // A change (run control, `config {refresh}`, `digest {claimPost}`) reads the role live; a read may
-// use the 60 s cache (§5.6). Fail closed: GitHub unreadable for any repository the call needs, no
-// role, a role below the need, an unknown item or app, or no app where one is needed refuses, with
+// use the 60 s cache (§5.6). Fail closed: GitHub unreadable for the repository the call needs (a
+// read across apps drops the unreadable app's rows instead), no role, a role below the need, an
+// unknown item or app, or no app where one is needed refuses, with
 // fixed text and no opaque ID minted. With the switch off nothing here is called: the levels decide
 // and the forge is never asked for a role.
 //
@@ -23,7 +24,9 @@
 // `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` keep the level check here.
 // Handlers still read `Caller.person.level`: the configured owner acts at `ship`, anyone else at
 // `build` (write and above) or `propose`, never `ship`. So `replay` (its handler needs Ship) stays
-// the owner's end to end, and `takeover` and `undo` record against the configured owner as before.
+// the owner's end to end; `takeover` and `undo` record against the configured owner, so this gate
+// refuses them to anyone else until item 9 attributes them to the person. An app outside the
+// configuration (an onboarding's proposed name) is judged on the control repository's admin.
 import {
   type GitHubRole,
   type Repo,
@@ -160,6 +163,12 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
         visible,
       });
       if (need.scope === 'person') return pass(null, { kind: 'all' });
+      // `takeover` and `undo` record against the configured owner (the takeover marker is bound to
+      // them) until item 9 attributes them to the person: until then they stay the owner's, whatever
+      // the table allows. The owner still needs the role below.
+      if ((action === 'takeover' || action === 'undo') && forgeId !== deps.ownerId) {
+        return { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
+      }
 
       const named = await namedApp(deps, input);
       if (named.kind === 'unknown-item') return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
@@ -173,26 +182,50 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
         return 'unreadable';
       };
       const repoOf = (app: string): Repo | undefined => (Object.hasOwn(apps, app) ? apps[app]?.repo : undefined);
+      /** Admin on the control repository: "today's owner", anywhere (§5.5). Unreadable is not admin. */
+      const controlAdmin = async (): Promise<boolean | 'unreadable'> => {
+        const r = await roleOn(deps.controlRepo);
+        return r === 'unreadable' ? r : roleAtLeast(r, 'admin');
+      };
 
       /**
-       * The apps on whose repository the person holds `role` (`unreadable` when any read failed), and
-       * whether that is every configured app (never with none configured). Rows are always cut to
-       * these apps, so a row of an app outside the configuration (an onboarding in flight, a removed
-       * app's history) is shown to nobody but the configured owner, who holds every app.
+       * The apps on whose repository the person holds `role`, and whether that is every configured
+       * app (`every`, never with none configured). An app whose role GitHub cannot read is left out of
+       * the view (its rows dropped), not the whole read refused; with nothing left to show and a read
+       * failed, the call is `unreadable`. Rows of an app outside the configuration (an onboarding in
+       * flight, a removed app's history) are shown only to an admin of the control repository who
+       * holds the role on every configured app (none configured included): the full view.
        */
       const visibleFor = async (
         role: GitHubRole,
-      ): Promise<{ visible: AppVisibility; every: boolean } | 'unreadable'> => {
+      ): Promise<{ visible: AppVisibility; every: boolean; failed: boolean } | 'unreadable'> => {
         const names = Object.keys(apps);
         const held = await Promise.all(names.map((a) => roleOn(repoOf(a))));
-        if (held.includes('unreadable')) return 'unreadable';
-        const seen = new Set(names.filter((_, i) => roleAtLeast(held[i] as GitHubRole | null, role)));
+        const failed = held.includes('unreadable');
+        const seen = new Set(
+          names.filter((_, i) => held[i] !== 'unreadable' && roleAtLeast(held[i] as GitHubRole | null, role)),
+        );
         const every = names.length > 0 && seen.size === names.length;
-        return { visible: every && forgeId === deps.ownerId ? { kind: 'all' } : { kind: 'some', apps: seen }, every };
+        if (seen.size === names.length) {
+          const admin = await controlAdmin();
+          if (admin === true) return { visible: { kind: 'all' }, every: true, failed };
+          if (admin === 'unreadable' && names.length === 0) return 'unreadable';
+        }
+        if (seen.size === 0 && failed) return 'unreadable';
+        return { visible: { kind: 'some', apps: seen }, every, failed };
       };
 
       const appNeed = async (app: string, n: Extract<RoleNeed, { role: GitHubRole }>): Promise<RoleGateResult> => {
-        const appRole = await roleOn(repoOf(app));
+        const repo = repoOf(app);
+        if (repo === undefined) {
+          // An app outside the configuration (an onboarding's proposed name, a removed app) has no
+          // repository to judge: only an admin of the control repository acts on it (§5.5).
+          const admin = await controlAdmin();
+          if (admin === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+          if (admin) return pass('admin', { kind: 'all' });
+          return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
+        }
+        const appRole = await roleOn(repo);
         if (appRole === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
         const need1 = { ...n, scope: 'app' } as const;
         if (roleMeets(need1, { appRole })) return pass(appRole, { kind: 'all' });
@@ -220,7 +253,8 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
           return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
         if (opts.whole === true || !ROWS_CUT.has(action)) {
           // An answer that cannot be cut: only for a person who holds the role on every app.
-          return v.every ? pass(null, { kind: 'all' }) : { ok: false, refusal: ROLE_GATE_REFUSALS.someApps };
+          if (v.every || v.visible.kind === 'all') return pass(null, { kind: 'all' });
+          return { ok: false, refusal: v.failed ? ROLE_GATE_REFUSALS.unreadable : ROLE_GATE_REFUSALS.someApps };
         }
         return pass(null, v.visible);
       }
@@ -249,7 +283,8 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
       if (v === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
       if (opts.whole === true || !ROWS_CUT.has(action)) {
         // `replay` re-runs several apps: only for a person who holds the role on every one.
-        return v.every ? pass(factoryRole, { kind: 'all' }) : { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
+        if (v.every || v.visible.kind === 'all') return pass(factoryRole, { kind: 'all' });
+        return { ok: false, refusal: v.failed ? ROLE_GATE_REFUSALS.unreadable : ROLE_GATE_REFUSALS.tooLow };
       }
       return pass(factoryRole, v.visible);
     },

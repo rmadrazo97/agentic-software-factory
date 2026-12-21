@@ -23,7 +23,7 @@ const T = '2026-12-21T10:00:00.000Z';
 let api: HttpApi;
 let url: string;
 let rolesOn: boolean;
-let roles: Record<string, GitHubRole | null | 'unreadable'>;
+let roles: Record<string, GitHubRole | null | 'unreadable' | 'hang'>;
 let roleReads: string[];
 let asked: { forgeId: number; action: string }[];
 let calls: { name: string; caller: Caller }[];
@@ -60,19 +60,22 @@ beforeEach(async () => {
       return { ok: true, person: null };
     },
     rolesOn: () => rolesOn,
+    ownerStopRoleWaitMs: 50,
     roleGate: createRoleGate({
       reader: {
         async roleFor(_id, repo) {
           roleReads.push(repo.name);
           const r = roles[repo.name];
           if (r === 'unreadable') return { kind: 'unreadable' };
+          if (r === 'hang') return new Promise(() => {});
           return r ? { kind: 'role', role: r } : { kind: 'none' };
         },
       },
       apps: () => ({ web: { repo: { owner: 'acme', name: 'web' } }, api: { repo: { owner: 'acme', name: 'api' } } }),
       controlRepo: { owner: 'acme', name: 'control' },
       ownerId: OWNER.id,
-      itemApp: async (key) => ({ 'WEB-1': 'web', 'API-1': 'api' })[key] ?? null,
+      // `NEW-1`: an onboarding, its app the proposed name (not yet in the configuration).
+      itemApp: async (key) => ({ 'WEB-1': 'web', 'API-1': 'api', 'NEW-1': 'newapp' })[key] ?? null,
       personId: async (id) => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`,
     }),
   });
@@ -166,5 +169,28 @@ describe('sign-in plan item 8: run control and reads read the role table', () =>
     // Not a stop: refused for the owner too (fail closed).
     expect((await send('history', {}, 'ghu_owner')).json.error?.rule).toBe('role-unreadable');
     expect(calls.map((c) => c.name)).toEqual(['pause', 'kill']);
+  });
+
+  it('switch on: the signed-in owner stops an onboarding (an app not yet configured) on the control repository’s admin', async () => {
+    rolesOn = true;
+    roles = { control: 'admin', web: 'admin', api: 'admin' };
+    expect((await send('kill', { key: 'NEW-1' }, 'ghu_owner')).status).toBe(200);
+    // Holding every configured app and the control repository's admin: the full view.
+    const h = await send('history', {}, 'ghu_owner');
+    expect(h.status).toBe(200);
+    expect((h.json.items as unknown[]).length).toBe(2);
+    // A writer with admin on a configured app gets nothing on it.
+    roles = { control: 'write', web: 'admin', api: 'admin' };
+    expect((await send('kill', { key: 'NEW-1' }, 'ghu_alice')).json.error?.rule).toBe('role-none');
+    expect(calls.map((c) => c.name)).toEqual(['kill', 'history']);
+  });
+
+  it('switch on, GitHub hangs: the owner’s own signed-in stop goes after a short wait', async () => {
+    rolesOn = true;
+    roles = { control: 'hang', web: 'hang', api: 'hang' };
+    expect((await send('pause', {}, 'ghu_owner')).status).toBe(200);
+    expect((await send('kill', { key: 'WEB-1' }, 'ghu_owner')).status).toBe(200);
+    expect(calls.map((c) => c.name)).toEqual(['pause', 'kill']);
+    expect(calls[0]?.caller.person).toBeUndefined();
   });
 });

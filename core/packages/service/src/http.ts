@@ -284,6 +284,8 @@ export interface HttpApiOptions {
    * Absent: today's level check.
    */
   roleGate?: RoleGate;
+  /** How long the owner's own signed-in stop waits on the role read before it falls back (ms; default 5000). */
+  ownerStopRoleWaitMs?: number;
 }
 
 /** Sign-in plan item 7: the decisions whose handlers read the role table while `access.fromGitHub` is on. */
@@ -293,6 +295,24 @@ export const ROLE_GATED_DECISIONS: readonly HttpActionName[] = OWNER_DECISION_AC
 export type DoorAuthorization =
   | { ok: true; person: ActingPerson | null }
   | { ok: false; rule: 'not-a-member' | 'level-too-low' | 'level-unreadable' };
+
+/** Sign-in plan item 8: how long the owner's own signed-in stop waits on GitHub's role read. */
+const OWNER_STOP_ROLE_WAIT_MS = 5_000;
+
+/** `p`'s value, or `timeout` when it has not settled within `ms` (the late result is dropped). */
+async function withinWait<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), ms);
+  });
+  // A rejection after the wait is dropped, never unhandled.
+  p.catch(() => {});
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Stop actions the owner's door token may always take, whatever the forge says (v0.1 §12: stopping
@@ -534,18 +554,16 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       o.rolesOn?.() === true &&
       isRunReadRoleAction(role.action)
     ) {
-      const g = await o.roleGate.check(user.id, role.action, role.input);
-      // The owner's own stop never waits on GitHub (§5.5): roles unreadable, it goes as the door token's.
-      if (
-        !g.ok &&
-        g.refusal.rule === 'role-unreadable' &&
-        user.id === o.owner.id &&
-        STOP_ACTIONS.includes(name) &&
-        door !== 'console'
-      ) {
+      // The owner's own stop never waits on GitHub (§5.5): roles unreadable, or not read within a
+      // short wait (a GitHub that hangs), it goes as the door token's.
+      const ownerStop = user.id === o.owner.id && STOP_ACTIONS.includes(name) && door !== 'console';
+      const checked = o.roleGate.check(user.id, role.action, role.input);
+      const g = ownerStop ? await withinWait(checked, o.ownerStopRoleWaitMs ?? OWNER_STOP_ROLE_WAIT_MS) : await checked;
+      if (ownerStop && (g === 'timeout' || (!g.ok && g.refusal.rule === 'role-unreadable'))) {
         o.log.warn('http.role_unreadable_stop', { action: name });
         return base;
       }
+      if (g === 'timeout') throw new ApiError('unavailable', 'GitHub roles could not be read; nothing was done');
       if (!g.ok) {
         o.log.info('http.person_refused', { action: role.action, door, rule: g.refusal.rule });
         throw new ApiError('refused', g.refusal.message, g.refusal.rule);
