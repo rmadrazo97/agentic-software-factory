@@ -6,7 +6,7 @@ import { ApiError } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PERSON_DECISIONS, withPersonDecisions } from './connect.js';
 import { makeTestEnv, type TestEnv, type TestEnvOptions } from './testing/env.js';
-import { RUN_ID } from './testing/fixtures.js';
+import { configView, RUN_ID } from './testing/fixtures.js';
 import { readCachedUserToken, writeCachedUserToken } from './user-token.js';
 
 let t: TestEnv;
@@ -92,5 +92,55 @@ describe('signin 0.2: a CLI decision names the signed-in person', () => {
     }
     // One sign-in for the whole command.
     expect(seen).toEqual(['ghu_cached']);
+  });
+
+  it('factory start: a takeover with no sign-in (no terminal) is refused, printed with the fix, and never sent', async () => {
+    let recorded: unknown = 'not asked';
+    await env({
+      interactive: false,
+      launcher: async (_opts, d) => {
+        recorded = await d.api.takeover({ key: 'ASF-2', runId: RUN_ID }).then(
+          (m) => m,
+          () => null,
+        );
+        return {
+          ok: true,
+          worktree: '/tmp/my-app-ASF-2',
+          branch: 'session/ASF-2',
+          created: false,
+          from: 'base' as const,
+          exitCode: 0,
+          signal: null,
+        };
+      },
+    });
+    t.server.on('config', () => configView());
+    expect(await t.run('start', 'ASF-2', '--agent', 'claude')).toBe(0);
+    expect(recorded).toBeNull();
+    expect(t.stderr()).toContain('factory: the takeover was not recorded:');
+    expect(t.stderr()).toContain('run `factory login` in your terminal, then try again');
+    expect(t.server.callsOf('takeover')).toHaveLength(0);
+  });
+
+  it('factory start: with a cached sign-in the takeover marker carries it', async () => {
+    await env({
+      launcher: async (_opts, d) => {
+        await d.api.takeover({ key: 'ASF-2', runId: RUN_ID });
+        return {
+          ok: true,
+          worktree: '/tmp/my-app-ASF-2',
+          branch: 'session/ASF-2',
+          created: false,
+          from: 'base' as const,
+          exitCode: 0,
+          signal: null,
+        };
+      },
+    });
+    await signIn();
+    t.server.on('config', () => configView());
+    t.server.on('takeover', (i) => ({ key: i.key, runId: i.runId, expiresAt: '2026-11-30T11:00:00.000Z' }));
+    expect(await t.run('start', 'ASF-2', '--agent', 'claude')).toBe(0);
+    expect(t.server.callsOf('takeover').map((c) => c.userToken)).toEqual(['ghu_cached']);
   });
 });
