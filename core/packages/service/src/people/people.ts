@@ -1,39 +1,39 @@
-// `ServiceContext.people` (plan-v0.8 §5, 3.5; identity 8; inv-78; decision 60). Reads the roster
-// and the repository permission from the forge on every call: no cache, so a person removed from a
-// team, or whose write access is taken away, loses the level at the next action or step start. A
-// forge error, an unapplied Policy or a forgotten person is never a level.
+// `ServiceContext.people` (plan-v0.8 §5, 3.5; identity 8; inv-78; decision 60). Reads the
+// repository permission from the forge on every call: no cache, so a person whose write access is
+// taken away loses the level at the next action or step start. A forge error or an unapplied
+// configuration is never a level.
+//
+// Sign-in plan item 9 (decision github-signin §5.5): GitHub's repo roles replace `policy.levels`, so
+// the levels read from host teams are gone. Only decision 60's built-in rule is left, for while
+// `access.fromGitHub` is off: the configured owner Ship (no forge read), the control repository's
+// writers Build, its readers Propose. With an old configuration that still sets the removed `levels`,
+// nobody but the configured owner acts (`ownerOnly`); the owner is Ship whatever the old team lists
+// said.
 
-import { type EffectiveLevels, isRepoWriter, type OrgRoster, type PersonLevel, type Repo } from '@asf/api';
+import { isRepoWriter, type Repo } from '@asf/api';
 import type { LevelReading, People } from '../launch-context.js';
 import type { PersonAction } from './levels.js';
-import {
-  ACCOUNTABLE_LEVEL,
-  atLeast,
-  levelFromFacts,
-  namedSlugs,
-  needsRoster,
-  needsWriters,
-  requiredLevel,
-} from './levels.js';
+import { ACCOUNTABLE_LEVEL, atLeast, requiredLevel } from './levels.js';
 import type { ForgePeople, PersonStore } from './types.js';
 
 export interface PeopleDeps {
-  /** `teams` always; `permission` for `writers` and decision 60's default (absent: unreadable). */
-  forge: ForgePeople;
+  /** `permission` for decision 60's writers (absent: unreadable for anyone but the owner). */
+  forge: Pick<ForgePeople, 'permission'>;
   store: Pick<PersonStore, 'personId' | 'forgeIdOf'>;
-  /** The linked organisation: the control repo's owner (DeployConfig holds one, inv-84). */
-  org: string;
-  /** `EffectivePolicy.levels` of the applied configuration; null when none is applied or it sets none. */
-  levels: () => EffectiveLevels | null;
   /**
-   * Decision 60 (the built-in default; was v0.7's single-owner rule): the configured owner's forge
-   * ID when a configuration is applied whose Policy sets no `levels`, else null. That owner then
-   * holds Ship (no forge read: stopping never waits on the forge); repository writers of
-   * `writersRepo` hold Build, anyone else who can read it Propose, everyone else is a non-member.
-   * Absent: no default (every reading needs `levels`).
+   * Decision 60: the configured owner's forge ID while a configuration is applied, else null (with
+   * none applied nobody acts). That owner holds Ship (no forge read: stopping never waits on the
+   * forge); repository writers of `writersRepo` hold Build, anyone else who can read it Propose,
+   * everyone else is a non-member.
    */
-  builtIn?: () => number | null;
-  /** The repository whose writers `writers` names: the control repository. Absent: nobody writes. */
+  builtIn: () => number | null;
+  /**
+   * True while the applied configuration still sets the removed `policy.levels` (an old config,
+   * loaded with `access.fromGitHub` off): the configured owner alone acts, everyone else is a
+   * non-member; the owner is Ship whatever the old team lists said. Absent: false.
+   */
+  ownerOnly?: () => boolean;
+  /** The repository whose writers hold Build: the control repository. Absent: nobody writes. */
   writersRepo?: Repo;
   /** Fixed-text warnings only: never a forge ID, login or team name. */
   warn?: (event: 'people.forge-unreadable') => void;
@@ -52,41 +52,16 @@ export function createPeople(deps: PeopleDeps): People {
     }
   }
 
-  async function builtInLevel(forgeId: number, owner: number): Promise<LevelReading> {
+  async function levelOf(forgeId: number): Promise<LevelReading> {
+    const owner = deps.builtIn();
+    if (owner === null) return { kind: 'unreadable', why: 'policy' };
     if (!Number.isSafeInteger(forgeId) || forgeId <= 0) return { kind: 'non-member' };
     if (forgeId === owner) return { kind: 'level', level: 'ship' };
+    if (deps.ownerOnly?.() === true) return { kind: 'non-member' };
     const p = await permissionOf(forgeId);
     if (p === null) return { kind: 'unreadable', why: 'forge' };
     if (isRepoWriter(p)) return { kind: 'level', level: 'build' };
     return p === 'read' ? { kind: 'level', level: 'propose' } : { kind: 'non-member' };
-  }
-
-  async function levelOf(forgeId: number): Promise<LevelReading> {
-    const levels = deps.levels();
-    if (!levels) {
-      const owner = deps.builtIn?.() ?? null;
-      if (owner === null) return { kind: 'unreadable', why: 'policy' };
-      return builtInLevel(forgeId, owner);
-    }
-    let roster: OrgRoster | null = null;
-    if (needsRoster(levels, deps.org)) {
-      try {
-        roster = await deps.forge.teams(deps.org, namedSlugs(levels, deps.org));
-      } catch {
-        deps.warn?.('people.forge-unreadable');
-        return { kind: 'unreadable', why: 'forge' };
-      }
-      // A roster for another organisation is not this one's (a misrouted adapter): unreadable.
-      if (roster.org.toLowerCase() !== deps.org.toLowerCase()) return { kind: 'unreadable', why: 'forge' };
-    }
-    let writer = false;
-    if (needsWriters(levels) && Number.isSafeInteger(forgeId) && forgeId > 0) {
-      const p = await permissionOf(forgeId);
-      if (p === null) return { kind: 'unreadable', why: 'forge' };
-      writer = isRepoWriter(p);
-    }
-    const level: PersonLevel | null = levelFromFacts(forgeId, levels, deps.org, { roster, writer });
-    return level ? { kind: 'level', level } : { kind: 'non-member' };
   }
 
   return {

@@ -392,14 +392,13 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
     ...notWiredFullLineParts(),
     ...notWiredObservationParts(),
     programs,
-    // v0.8: the real people module as `main.ts` wires it (decision 60's default without `levels`:
+    // v0.8: the real people module as `main.ts` wires it (decision 60's default:
     // the owner Ship with no forge read, the control repo's writers Build).
     people: createPeople({
       forge,
       store,
-      org: repo.owner,
-      levels: () => factory.current()?.policy.levels ?? null,
       builtIn: () => (factory.current() ? forge.owner.id : null),
+      ownerOnly: () => Boolean(factory.current()?.policy.levels),
       writersRepo: repo,
     }),
   };

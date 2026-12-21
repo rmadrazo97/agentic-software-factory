@@ -37,10 +37,11 @@ async function queuedRunOf(
   app: string,
   brief: DraftBrief = BRIEF,
   requester?: string,
+  requesterId: number = OWNER.id,
 ): Promise<{ item: WorkItem; run: Run }> {
   const item = await doorItem(world.store, {
     app: app,
-    requesterId: OWNER.id,
+    requesterId,
     actor: OWNER_ACTOR,
     ...(requester ? { requester } : {}),
   });
@@ -182,12 +183,10 @@ describe.skipIf(!hasDatabase)('inv-83: kill --app', () => {
 });
 
 describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
-  function withLevels(world: World): void {
+  /** Sign-in plan item 9: `access.fromGitHub` on (in place of the removed host-team `levels`). */
+  function rolesOn(world: World): void {
     const cfg = world.applied.config as EffectiveConfig;
-    world.applied.config = {
-      ...cfg,
-      policy: { ...cfg.policy, levels: { ship: ['@acme/leads'], build: ['@acme/devs'], propose: [] } },
-    };
+    world.applied.config = { ...cfg, policy: { ...cfg.policy, access: { fromGitHub: true } } };
   }
 
   /** A `People` whose `stepStart` answers `go` while `holds` is true; records who was asked. */
@@ -211,7 +210,6 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
 
   it('a level that is gone parks the run before any step; it starts once the level is back', async () => {
     w = await makeWorld('level');
-    withLevels(w);
     const state = { holds: false, asked: [] as string[] };
     people(w, state);
     const { item, run } = await queuedRun(w);
@@ -238,7 +236,6 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
 
   it('a level wait past its deadline is cancelled `expired`', async () => {
     w = await makeWorld('levelexpiry');
-    withLevels(w);
     people(w, { holds: false, asked: [] });
     const { item, run } = await queuedRun(w);
     await requesterOf(w, item);
@@ -250,13 +247,9 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
     expect((await w.store.getWorkItem(item.id))?.state).toBe('cancelled');
   }, 30_000);
 
-  it('no accountable person, or a people part that fails: the run waits (fail closed)', async () => {
+  it('a people part that fails: the run waits (fail closed)', async () => {
     w = await makeWorld('levelnone');
-    withLevels(w);
-    // The item has no accountable person (`requester` null, not the configured owner's path).
     const { item, run } = await queuedRun(w);
-    await w.run.worker.tick();
-    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
     await requesterOf(w, item);
     Object.assign(w.ctx, {
       people: {
@@ -266,8 +259,9 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
         },
       },
     });
-    await w.run.module.tick?.(w.ctx);
+    await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
   }, 30_000);
 
   it('decision 60: without `policy.levels` the level is still read at each step; gone, the run waits', async () => {
@@ -299,6 +293,91 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
     w.forge.failReads(new Set());
+    await w.run.module.tick?.(w.ctx);
+    await w.run.worker.whenIdle();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+  }, 30_000);
+
+  // Sign-in plan item 9: the host-team `levels` are gone. A person's own item (not the configured
+  // owner's) starts only with `access.fromGitHub` on, and each step reads the accountable person's
+  // role on the item's app's repository live: `write` or above goes, anything else parks.
+  const PERSON = 4402;
+
+  async function personRun(world: World): Promise<{ item: WorkItem; run: Run }> {
+    const requester = (await world.store.personId(PERSON)).id;
+    return queuedRunOf(world, 'my-app', BRIEF, requester, PERSON);
+  }
+
+  it("switch off: a person's own item does not start (owner-mismatch), whatever their permission", async () => {
+    w = await makeWorld('levelpersonoff');
+    w.forge.setPermission(w.repo, PERSON, 'write');
+    const { run } = await personRun(w);
+    await w.run.worker.tick();
+    expect((await w.store.getRun(run.id))?.state).not.toBe('running');
+    expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
+    const refused = (await w.store.listLog({ runId: run.id, limit: 100 })).filter(
+      (e) => e.event === 'run.start_refused',
+    );
+    expect(refused.map((e) => (e.data as { check?: unknown }).check)).toContain('owner-mismatch');
+  }, 30_000);
+
+  it("switch on: a person's own item runs while they hold write on the app's repo; lose it, the run waits", async () => {
+    w = await makeWorld('levelpersonon');
+    rolesOn(w);
+    w.forge.setPermission(w.repo, PERSON, 'read');
+    const { run } = await personRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
+    // Write on the app's repo: the tick reads it live and the run goes.
+    w.forge.setPermission(w.repo, PERSON, 'write');
+    await w.run.module.tick?.(w.ctx);
+    await w.run.worker.whenIdle();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    expect(await w.store.listSteps({ runId: run.id })).toHaveLength(1);
+  }, 30_000);
+
+  it('switch on: GitHub unreadable, no role, or no accountable person: the run waits (fail closed)', async () => {
+    w = await makeWorld('levelpersonfail');
+    rolesOn(w);
+    w.forge.setPermission(w.repo, PERSON, 'write');
+    w.forge.failReads(new Set(['permission']));
+    const down = await personRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(down.run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    w.forge.failReads(new Set());
+    // A public repository's answer for an account with no role (`roleName: null`) is no role.
+    w.forge.setAccess(w.repo, PERSON, { permission: 'read', roleName: null });
+    await w.run.module.tick?.(w.ctx);
+    expect(await w.store.getRun(down.run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    expect(await w.store.listSteps({ runId: down.run.id })).toEqual([]);
+  }, 30_000);
+
+  it("switch on: an item with no accountable person that is not the owner's waits; the owner's goes", async () => {
+    w = await makeWorld('levelpersonnone');
+    rolesOn(w);
+    const { item, run } = await personRun(w);
+    await w.db.admin('UPDATE work_items SET requester = NULL WHERE id = $1', [item.id]);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    // The configured owner's item made before v0.8 (no opaque requester) goes, with no role read.
+    const mine = await queuedRun(w);
+    await w.db.admin('UPDATE work_items SET requester = NULL WHERE id = $1', [mine.item.id]);
+    w.forge.failReads(new Set(['permission']));
+    await w.run.worker.tick();
+    await w.run.worker.whenIdle();
+    expect(await w.store.getRun(mine.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+  }, 30_000);
+
+  it("switch on: the owner's ordinary run reads their own role on the app's repo: write goes, else it waits", async () => {
+    w = await makeWorld('levelowneron');
+    rolesOn(w);
+    w.forge.setPermission(w.repo, OWNER.id, 'read');
+    const { run } = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
+    w.forge.setPermission(w.repo, OWNER.id, 'admin');
     await w.run.module.tick?.(w.ctx);
     await w.run.worker.whenIdle();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });

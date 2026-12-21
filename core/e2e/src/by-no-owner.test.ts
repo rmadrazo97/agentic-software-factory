@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { DIFF_COVERAGE_STATUS } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { OWNER } from './support/repo.js';
+import { REPO } from './support/repo.js';
 import { World } from './support/world.js';
 
 const BUILDER = { login: 'b-builder', id: 3201 };
@@ -18,20 +18,11 @@ describe.skipIf(!hasDatabase)('(by) the no-owner rule', () => {
   afterAll(dropTemplates);
 
   it('a silent owner: no-owner; the owner merges; the next green docs change would auto-merge', async () => {
-    const org = OWNER.login;
     w = await World.create('by', {
       tracker: true,
       autoMerge: { paths: ['docs/**'], maxLines: 50, require: ['ci'] },
-      levels: { ship: [`@${org}/leads`], build: [`@${org}/devs`], propose: ['*'] },
-      prepare: (forge) =>
-        forge.setRoster({
-          org,
-          members: [OWNER.id, BUILDER.id],
-          teams: [
-            { slug: 'leads', memberIds: [OWNER.id] },
-            { slug: 'devs', memberIds: [BUILDER.id] },
-          ],
-        }),
+      // Decision 60: a writer of the control repository holds Build (sign-in plan item 9 removed `levels`).
+      prepare: (forge) => forge.setPermission(REPO, BUILDER.id, 'write'),
     });
     const token = `ghu_${randomBytes(18).toString('hex')}`;
     w.forge.addUser(token, BUILDER);

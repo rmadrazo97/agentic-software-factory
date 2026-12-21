@@ -25,7 +25,7 @@ import { runSlackTeamDoor } from '@asf/slack/team';
 import { rawLogger } from '@asf/slack/testing';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { OWNER } from './support/repo.js';
+import { OWNER, REPO } from './support/repo.js';
 import { freePort, World } from './support/world.js';
 
 const ACCEPT_CLIENT = { clientId: 'Iv1.teamchatpage01', clientSecret: 'team-chat-page-client-secret' };
@@ -112,23 +112,19 @@ async function teamSetup(o: { history: boolean }): Promise<Team> {
   };
 }
 
-/** Levels: the owner ships; Alice and Bob are organisation members (Propose `*`, Build `devs`). */
+/**
+ * Levels (decision 60; sign-in plan item 9 removed the host-team `levels`): the owner ships; Alice and
+ * Bob write on the control repository (Build).
+ */
 function teamWorld(t: Team, o: { history: boolean; local?: boolean }) {
-  const org = OWNER.login;
   return {
     tracker: true,
     chatHistory: o.history,
     ...(o.local ? { local: true, route: 'seat' as const } : {}),
-    levels: { ship: [`@${org}/leads`], build: [`@${org}/devs`], propose: ['*'] },
-    prepare: (forge: World['forge']) =>
-      forge.setRoster({
-        org,
-        members: [OWNER.id, ALICE.forge.id, BOB.forge.id],
-        teams: [
-          { slug: 'leads', memberIds: [OWNER.id] },
-          { slug: 'devs', memberIds: [ALICE.forge.id, BOB.forge.id] },
-        ],
-      }),
+    prepare: (forge: World['forge']) => {
+      forge.setPermission(REPO, ALICE.forge.id, 'write');
+      forge.setPermission(REPO, BOB.forge.id, 'write');
+    },
     deployExtra: t.deployExtra,
     startOptions: t.startOptions,
   };

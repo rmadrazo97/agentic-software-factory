@@ -321,13 +321,12 @@ export function makeCtx(i: {
     // is a `FakeTracker` (V8-14: `request` needs one).
     ...notWiredLaunchParts(),
     tracker,
-    // v0.8: the real people module as `main.ts` wires it (decision 60's default without `levels`).
+    // v0.8: the real people module as `main.ts` wires it (decision 60's default).
     people: createPeople({
       forge: i.forge,
       store: i.store,
-      org: i.controlRepo.owner,
-      levels: () => state.config?.policy.levels ?? null,
       builtIn: () => (state.config ? OWNER.id : null),
+      ownerOnly: () => Boolean(state.config?.policy.levels),
       writersRepo: i.controlRepo,
     }),
     config: serviceConfig(i.controlRepo),

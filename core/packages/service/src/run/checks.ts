@@ -22,7 +22,7 @@ import { installGate } from '../ops/rules.js';
 import { packsAllowOf } from '../packs/allow.js';
 import { meterModeFor, routeChanged, runBudgetUsd } from './key-route.js';
 import { checkedModelKey, LeaseRefused, type ModelKeyReader, readModelKey } from './lease.js';
-import { levelsOn } from './level.js';
+import { personItemsOn } from './level.js';
 import { dailyRunCapOf, laneOpenPrLimit, utcDayStart } from './limits.js';
 
 export type StartCheckResult =
@@ -113,11 +113,12 @@ export async function runStartChecks(
   if (ctx.config.deploy?.dump && installGate(run.lane, state.restoreCheckedAt ?? null))
     return refuse('install-incomplete', ['install-incomplete']);
 
-  // Invariant 1: only the owner's items, on repos in the owner's account, start anything. v0.8
-  // (3.5, inv-78): with `policy.levels`, a level-holder's item starts too; the worker reads the
-  // accountable person's level again at each step start and parks the run when it is gone.
+  // Invariant 1: only the owner's items, on repos in the owner's account, start anything. Sign-in
+  // plan item 9: with `access.fromGitHub` on (in place of v0.8's removed `policy.levels`), a
+  // person's item starts too; the worker reads the accountable person's role again at each step
+  // start and parks the run when it is gone.
   // v0.8 (3.6): an event item has no person behind it (its brief is the service's own fixed fields).
-  if (item.app !== run.app || (!item.eventKind && !levelsOn(config) && item.requesterId !== ctx.config.owner.id))
+  if (item.app !== run.app || (!item.eventKind && !personItemsOn(config) && item.requesterId !== ctx.config.owner.id))
     return refuse('owner-mismatch', ['not-owner'], true);
   // v0.8 (correctness review 1): on a client organisation the repo is the organisation's.
   if (!inLinkedAccount(ctx.config, repo)) return refuse('owner-mismatch', ['repo-not-owned'], true);

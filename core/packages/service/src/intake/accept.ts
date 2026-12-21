@@ -327,8 +327,8 @@ export async function handleAccept(
     caller = { ...rest, actor: await roleActor(ctx, user.id, caller.door) };
   } else if (config) {
     // v0.8 (3.5, inv-78): any level-holder may accept, at the level read just now from the forge
-    // (host teams with `levels`; without them decision 60's default: the configured owner Ship, the
-    // control repository's writers Build); a non-member, a level too low or an unreadable read
+    // (decision 60: the configured owner Ship, the control repository's writers Build; sign-in plan
+    // item 9 removed the host-team `levels`); a non-member, a level too low or an unreadable read
     // refuses (nothing created).
     const a = await ctx.people.authorize(user.id, 'accept');
     if (!a.ok) throw await refuse(ctx, caller, item.id, { ...R.notOwner, rule: a.rule, message: PEOPLE_LINES[a.rule] });

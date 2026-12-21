@@ -5,7 +5,7 @@
 // Where each part comes from (v0.8, wired in wave C):
 //   ServiceContext.tracker: `@asf/tracker-github` from `deploy.tracker` (wiring.ts); `FakeTracker` in tests
 //   ServiceContext.dumpStore: `@asf/dump-s3` from `deploy.dump` (wiring.ts); `FakeDumpStore` in tests
-//   ServiceContext.people: `people/createPeople` (main.ts), levels from host teams, read on every call
+//   ServiceContext.people: `people/createPeople` (main.ts), decision 60's levels, read on every call
 //   ServiceContext.heartbeat: the `@asf/heartbeat` module itself (main.ts)
 //   StepExecutor.runStep's replay form (`ReplayStepRequest`): `run/executor.ts`
 //   the `replay` module and action: `replay/`
@@ -29,7 +29,7 @@ export interface ActingPerson {
 
 /**
  * People and their levels (3.5, identity 8, inv-78; request ahead-v08-people 6, V8-8's shape). Every
- * answer is read again from the forge (`Forge.teams` over `policy.levels`): no cache, so a level
+ * answer is read again from the forge (decision 60: the control repository's permission): no cache, so a level
  * removed on the forge takes effect at the next call or step start. Missing data is never a level.
  * - `levelOf`: the level `forgeId` holds now.
  * - `authorize`: may `forgeId` invoke `action`? On yes, the opaque ID (created on first use) and the

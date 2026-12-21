@@ -1,4 +1,4 @@
-// V8-8 People (plan-v0.8 3.1, 3.5; inv-78): levels from host teams, the listener rule and
+// V8-8 People (plan-v0.8 3.1, 3.5; inv-78): decision 60's levels, the listener rule and
 // `factory-admin forget`. Registers no HTTP action: doors call `people.authorize` before a
 // handler runs, `run/**` calls `people.stepStart` before each step (V8-9), and `main.ts` checks
 // `DeployConfig.listen` with `checkListen` / `boundMatches` and each request with `checkRequest`.
@@ -11,20 +11,9 @@ export {
   ACCOUNTABLE_LEVEL,
   ACTION_LEVELS,
   atLeast,
-  type HostTeam,
-  type LevelFacts,
-  levelFromFacts,
-  levelFromRoster,
   mergeReach,
-  namedSlugs,
-  needsRoster,
-  needsWriters,
-  type ParsedTeam,
   type PersonAction,
-  parseHostTeam,
   requiredLevel,
-  type TeamMiss,
-  WRITERS,
 } from './levels.js';
 export {
   type AddressClass,

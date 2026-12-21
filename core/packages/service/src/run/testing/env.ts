@@ -584,14 +584,13 @@ export async function makeWorld(
     ...notWiredRaiseParts(),
     // v0.8: the tracker, dump store and heartbeat placeholders (V8-0; wave B replaces).
     ...notWiredLaunchParts(),
-    // v0.8: the real people module as `main.ts` wires it (decision 60's default without `levels`:
+    // v0.8: the real people module as `main.ts` wires it (decision 60's default:
     // the owner Ship with no forge read, the control repo's writers Build).
     people: createPeople({
       forge,
       store: db.store,
-      org: repo.owner,
-      levels: () => applied.current()?.policy.levels ?? null,
       builtIn: () => (applied.current() ? OWNER.id : null),
+      ownerOnly: () => Boolean(applied.current()?.policy.levels),
       writersRepo: repo,
     }),
     // v0.6: the run proxy, the seat-box host, V6-8's egress module and the reaper.

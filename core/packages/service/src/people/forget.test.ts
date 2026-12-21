@@ -6,12 +6,13 @@ import { FakeTeams, MemoryPersonStore } from './testing/fakes.js';
 describe('forget', () => {
   it('drops the link row; the opaque ID then names no one; a second forget finds nothing', async () => {
     const store = new MemoryPersonStore();
-    const forge = new FakeTeams('acme').addTeam('devs', 4242);
+    const forge = new FakeTeams('acme');
+    forge.perms.set(4242, 'write');
     const people = createPeople({
       forge,
       store,
-      org: 'acme',
-      levels: () => ({ ship: [], build: ['@acme/devs'], propose: [] }),
+      builtIn: () => 1,
+      writersRepo: { owner: 'acme', name: 'control' },
     });
     const r = await people.authorize(4242, 'accept');
     const id = r.ok ? r.person.opaqueId : '';
