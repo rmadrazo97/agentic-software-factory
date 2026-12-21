@@ -586,7 +586,7 @@ function levelsRemovedProblems(v: AsfView): FactoryDiagnostic[] {
       FACTORY,
       v.factory.locate([...P, 'levels']),
       `${FROM}.levels was removed: with access.fromGitHub true, GitHub's repo roles decide who may act`,
-      `Delete levels from ${FROM}, and give each person a role on the app's repo (or the control repo) on GitHub.`,
+      `Delete levels from ${FROM}, and give each person a role on the app's repo (or the control repo) on GitHub. Until the role gates ship (sign-in plan items 6 to 9), only the owner may act with access.fromGitHub true, so leave it off until then.`,
     ),
   ];
 }
