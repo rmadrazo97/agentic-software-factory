@@ -1,8 +1,9 @@
 // AU-19 (plan-autonomy §3): the Postgres `VisualStore`. A visual's body is masked run text
 // (`run_text`, kind `report`) and its row points at it, so both expire together (`TEXT_TTL_DAYS`).
 // `put` replaces a name on the item in one transaction and keeps at most `VISUAL_LIMITS.perItem`
-// names per item (a step adds at most `perStep`).
+// names per item (a step adds at most `perStep`). NP-D2: the requester's `design` is never evicted.
 import {
+  DESIGN_VISUAL_NAME, // NP-D2
   EXPLAIN_LIMITS, // AU-20
   EXPLAIN_VISUAL_NAME, // AU-20 review L3
   STORED_VISUAL_KINDS, // AU-20
@@ -60,12 +61,14 @@ export function visualStore(db: Db): VisualStore {
           [workItemId, visual.name, visual.kind, stepKind, stepId, text[0]?.id, bytes],
         );
         // The oldest names beyond the per-item cap go (their text expires on its own). AU-20 review
-        // L3: the explain record is outside the cap; it neither counts nor goes.
+        // L3: the explain record is outside the cap; it neither counts nor goes. NP-D2: the
+        // requester's `design` counts but never goes (sorted first), so the agents' visuals keep
+        // to the cap less one beside it and the served list stays within `perItem`.
         await t.query(
           `DELETE FROM item_visuals WHERE work_item_id = $1 AND name IN (
              SELECT name FROM item_visuals WHERE work_item_id = $1 AND kind <> 'explain'
-              ORDER BY created_at DESC, name OFFSET $2)`,
-          [workItemId, VISUAL_LIMITS.perItem],
+              ORDER BY (name = $3) DESC, created_at DESC, name OFFSET $2)`,
+          [workItemId, VISUAL_LIMITS.perItem, DESIGN_VISUAL_NAME],
         );
       });
     },

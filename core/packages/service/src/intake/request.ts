@@ -8,13 +8,23 @@
 // rule `no-tracker`) before it reads or writes anything (fail closed).
 // R-M4: the item's request origin (AU-1's `requesters`) comes from the verified caller
 // (`requestOriginFor`): a member asking through a door is `level:<x>`, never `owner`.
+// NP-D2 (new-product spec §2.2): an optional `design`, the person's own HTML mock, is checked
+// before and after masking and refuses the whole request when it breaks a rule (nothing is
+// created, no `request.refused` row). A kept design is stored masked as the item's visual
+// `design` (`stepKind: 'triage'`, no step), as run text that expires; the tracker gets one fixed
+// line and never the body. A deliberate exception to "the service stores no request text".
 import {
   type ActionInput,
   type ActionOutput,
   ApiError,
   briefSha256,
   type ClassifiedDraft,
+  DESIGN_UNAVAILABLE_RULE, // NP-D2
+  DESIGN_VISUAL_NAME, // NP-D2
+  type Design, // NP-D2
   DRAFT_BRIEF_EXPIRY_DAYS,
+  designActionError, // NP-D2
+  designProblem, // NP-D2
   levelOrigin,
   maskLine,
   PERSON_LEVELS,
@@ -22,6 +32,7 @@ import {
   type Repo,
   type RequestOrigin,
   type StoreQueries,
+  TEXT_TTL_DAYS, // NP-D2
 } from '@asf/api';
 import { inLinkedAccount } from '../account.js';
 import type { Caller, ServiceContext } from '../context.js';
@@ -34,8 +45,15 @@ export async function handleRequest(
   caller: Caller,
 ): Promise<ActionOutput<'request'>> {
   await requestRepo(ctx, input.app, caller);
+  // NP-D2: the design is checked before anything is written; a refusal creates nothing.
+  const design = input.design ? checkedDesign(ctx, input.design) : undefined;
   const masked = ctx.mask(input.text);
-  const { key } = await requestInTracker(ctx, { app: input.app, title: requestTitle(masked), body: masked }, caller);
+  const body = design === undefined ? masked : `${masked}\n\n${DESIGN_TRACKER_LINE}`;
+  const { key } = await requestInTracker(
+    ctx,
+    { app: input.app, title: requestTitle(masked), body, ...(design === undefined ? {} : { design }) },
+    caller,
+  );
   ctx.log.info('intake.request.created', { key, door: caller.door, tracker: true });
   let url: string | undefined;
   try {
@@ -45,6 +63,63 @@ export async function handleRequest(
   }
   return { key, state: 'created', ...(url ? { url } : {}) };
 }
+
+// ---- NP-D2 (new-product spec §2.2): the design a person sends with `request` ----
+
+/** The one line the tracker item gets for a design (fixed; the body never goes to the tracker). */
+export const DESIGN_TRACKER_LINE = 'A design is attached; see the console.';
+
+/**
+ * The design's masked body, or the refusal thrown: `design-unavailable` while the `visual` pack is
+ * not pinned or no visual store is wired (fail closed, never a silent drop); else the first rule
+ * `designProblem` finds before or after masking. Throws a plain `ApiError`: no `request.refused`
+ * row, no event. The body is never logged, only the rule.
+ */
+export function checkedDesign(ctx: Pick<ServiceContext, 'factory' | 'visuals' | 'mask' | 'log'>, d: Design): string {
+  const refuse = (rule: Parameters<typeof designActionError>[0], message: string): never => {
+    ctx.log.warn('intake.request.design_refused', { rule });
+    throw new ApiError(designActionError(rule), message, rule);
+  };
+  if (!ctx.factory.current()?.addOnPacks?.visual || !ctx.visuals) {
+    refuse(DESIGN_UNAVAILABLE_RULE, 'a design needs the visual pack pinned; nothing was created');
+  }
+  const before = designProblem(d.body);
+  if (before) refuse(before, `the design breaks rule ${before}; nothing was created`);
+  const masked = ctx.mask(d.body);
+  const after = designProblem(masked);
+  if (after) refuse(after, `the design breaks rule ${after} once masked; nothing was created`);
+  return masked;
+}
+
+/**
+ * Stores the checked design as the item's visual `design`, expiring with run text. The tracker
+ * item exists already, so a store failure is logged and the request still answers created (the
+ * item has no design; a retry would make a second item).
+ */
+async function putDesign(
+  ctx: Pick<ServiceContext, 'visuals' | 'clock' | 'log'>,
+  item: { workItemId: string; key: string },
+  body: string,
+): Promise<void> {
+  const expiresAt = new Date(ctx.clock.now().getTime() + TEXT_TTL_DAYS * DAY_MS);
+  try {
+    if (!ctx.visuals) throw new Error('no visual store');
+    await ctx.visuals.put({
+      workItemId: item.workItemId,
+      stepId: null,
+      stepKind: 'triage',
+      visual: { kind: 'html', name: DESIGN_VISUAL_NAME, body },
+      expiresAt,
+    });
+    ctx.log.info('intake.request.design_stored', { key: item.key, bytes: Buffer.byteLength(body, 'utf8') });
+  } catch (e) {
+    ctx.log.error('intake.request.design_store_failed', {
+      key: item.key,
+      error: e instanceof Error ? e.name : 'unknown',
+    });
+  }
+}
+// ---- end NP-D2 ----
 
 /** The repo of an app this caller may make a request for now; else the refusal, logged and thrown. */
 export async function requestRepo(ctx: ServiceContext, app: string, caller: Caller): Promise<Repo> {
@@ -142,7 +217,7 @@ export async function requestOriginFor(
  */
 export async function requestInTracker(
   ctx: ServiceContext,
-  i: { app: string; title: string; body: string; draft?: ClassifiedDraft },
+  i: { app: string; title: string; body: string; draft?: ClassifiedDraft; design?: string },
   caller: Caller,
 ): Promise<{ key: string; version: number }> {
   // The requester's opaque ID first: a store failure leaves no orphan issue behind.
@@ -184,7 +259,12 @@ export async function requestInTracker(
         actor: caller.actor,
       });
     const body = i.draft;
-    if (!body) return { key: (await put(ctx.store)).ref.key, version: 0 };
+    if (!body) {
+      const { ref } = await put(ctx.store);
+      // NP-D2: stored straight after the item row, before the answer; triage reads it later (D3).
+      if (i.design !== undefined) await putDesign(ctx, ref, i.design);
+      return { key: ref.key, version: 0 };
+    }
     return ctx.store.tx(async (q) => {
       const { ref } = await put(q);
       const { version } = await q.insertDraftBrief(draftOf(ref.workItemId, body));
