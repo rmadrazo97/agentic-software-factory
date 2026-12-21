@@ -51,6 +51,7 @@ beforeEach(async () => {
     owner: OWNER,
     log: quiet,
     verifyUser: async (t) => {
+      if (t === 'ghu_hang') return new Promise(() => {});
       if (t === 'ghu_alice') return ALICE;
       if (t === 'ghu_owner') return OWNER;
       throw Object.assign(new Error('bad'), { code: 'bad-token' });
@@ -190,7 +191,9 @@ describe('sign-in plan item 8: run control and reads read the role table', () =>
     roles = { control: 'hang', web: 'hang', api: 'hang' };
     expect((await send('pause', {}, 'ghu_owner')).status).toBe(200);
     expect((await send('kill', { key: 'WEB-1' }, 'ghu_owner')).status).toBe(200);
-    expect(calls.map((c) => c.name)).toEqual(['pause', 'kill']);
+    // The user check hangs too: the stop goes as the door token's.
+    expect((await send('pause', {}, 'ghu_hang')).status).toBe(200);
+    expect(calls.map((c) => c.name)).toEqual(['pause', 'kill', 'pause']);
     expect(calls[0]?.caller.person).toBeUndefined();
   });
 });

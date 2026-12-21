@@ -284,7 +284,7 @@ export interface HttpApiOptions {
    * Absent: today's level check.
    */
   roleGate?: RoleGate;
-  /** How long the owner's own signed-in stop waits on the role read before it falls back (ms; default 5000). */
+  /** How long a stop waits on the forge (user check, then the owner's role read) before it falls back (ms; default 5000). */
   ownerStopRoleWaitMs?: number;
 }
 
@@ -490,7 +490,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     if (token === undefined) return null;
     if (!o.verifyUser) throw new ApiError('unavailable', 'person sign-in is not wired on this door', 'user-token');
     try {
-      const u = await o.verifyUser(token);
+      // A stop waits on the forge at most a short while (a GitHub that hangs): then as an outage.
+      const stop = STOP_ACTIONS.includes(name) && door !== 'console';
+      const verified = o.verifyUser(token);
+      const u = stop ? await withinWait(verified, o.ownerStopRoleWaitMs ?? OWNER_STOP_ROLE_WAIT_MS) : await verified;
+      if (u === 'timeout') throw new Error('the forge did not answer in time');
       if (!Number.isSafeInteger(u.id) || u.id <= 0)
         throw new ApiError('unauthorized', 'the user token was refused', 'user-token');
       return { login: String(u.login), id: u.id };
