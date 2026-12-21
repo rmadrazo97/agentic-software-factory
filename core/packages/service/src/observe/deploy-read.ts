@@ -66,7 +66,10 @@ function checksOf(ctx: DeployReadCtx, repo: Repo, sha: string, key: string): Pro
     if (oldest.done) break;
     cache.delete(oldest.value);
   }
-  const read: Promise<Read> = withTimeout(ctx.forge.checks(repo, sha), DEPLOY_READ_TIMEOUT_MS).then(
+  const read: Promise<Read> = withTimeout(
+    Promise.resolve().then(() => ctx.forge.checks(repo, sha)),
+    DEPLOY_READ_TIMEOUT_MS,
+  ).then(
     (rows) => rows.map((r) => ({ name: r.name, status: r.status })),
     () => {
       ctx.log.warn('status.deploy_unreadable', { key });

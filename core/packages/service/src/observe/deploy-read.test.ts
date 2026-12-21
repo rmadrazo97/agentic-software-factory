@@ -74,6 +74,19 @@ describe('Ship v1 (F3): deployOf', () => {
     expect(w.warns).toEqual(['status.deploy_unreadable']);
   });
 
+  it('a forge that throws at once is unknown too', async () => {
+    const w = world();
+    const ctx = {
+      ...w.ctx,
+      forge: {
+        checks: () => {
+          throw new Error('no forge');
+        },
+      },
+    } as unknown as DeployReadCtx;
+    expect(await deployOf(ctx, item())).toEqual({ deploy: { state: 'unknown', sha: SHA } });
+  });
+
   it('a read slower than the bound is unknown', async () => {
     vi.useFakeTimers();
     try {
