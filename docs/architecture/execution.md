@@ -1,5 +1,7 @@
 # How the factory runs agents
 
+> Design record. For the system as built, see [docs/architecture.md](../architecture.md).
+
 Design phase: nothing is built; *(spike)* marks what is unproven. Diagrams: [11](diagrams/11-run-execution.html), [12](diagrams/12-three-ways-to-run.html), [13](diagrams/13-laptop-install.html).
 
 ## How a run executes
