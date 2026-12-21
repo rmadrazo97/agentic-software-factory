@@ -9,7 +9,9 @@
 //   reading refreshes the cache, so a removal a change has seen is seen by reads at once.
 // - Fail closed: a forge error, a forge with no `permission`, or an answer off its shape is
 //   `unreadable`, never a role, and is never cached. An expired entry is never served when GitHub is
-//   down.
+//   down. Known gap: the GitHub adapter's collaborator check still answers "not a collaborator" on
+//   any error, so that failure reads as `none` (still refused, but cached for reads) until the
+//   adapter throws on anything but 404. Fix that before plan item 8.
 // - Only `roleName` counts, never the legacy `permission` (a public repository answers `read` for any
 //   account; `roleName` is `read` only for a confirmed collaborator, spike §1).
 //
