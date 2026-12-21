@@ -97,7 +97,7 @@ export async function handleAnswer(
     ).caller;
   } else if (caller.door === 'cli') {
     // The configured owner, by the CLI API token, may answer any parked run.
-    await cliOwnerOnly(ctx, 'answer', caller, item.id);
+    caller = await cliOwnerOnly(ctx, 'answer', caller, item);
   } else if (!chat && (caller.owner.id !== item.requesterId || caller.owner.id !== ctx.config.owner.id)) {
     // MCP and Slack: the requester only (and v0.1's one requester is the configured owner, decision 47).
     // GH-115 part 5: a chat owner (checked by the chat decision route) may answer any parked run.

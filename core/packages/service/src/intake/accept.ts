@@ -12,6 +12,7 @@
 import {
   type AcceptHandover,
   AcceptHandoverSchema,
+  type AccessData,
   type ActionInput,
   type ActionOutput,
   type Actor,
@@ -43,6 +44,7 @@ import { type Caller, HandoverRefused, type HandoverStart, NotWired, type Servic
 import { newRunRoute } from '../run/key-route.js';
 import { type BriefRefusalCheck, DAY_MS, displayLine, REQUEST_TEXT_DAYS, refuseAccept, requestApp } from './common.js';
 import { decisionNoncesOf } from './decision-nonce.js';
+import { decisionRole, type RoleRefusal, refusedActor, roleActor, rolesOn } from './decision-role.js';
 import { suggestedAnswers } from './parked.js';
 import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
 
@@ -149,7 +151,7 @@ export interface AcceptAs {
     actor: Actor,
     workItemId: string | null,
     r: { check: DecisionRefusalCheck; code: ApiError['code']; rule: string; message: string },
-    extra: { unverified?: true; door?: DoorKind },
+    extra: { unverified?: true; door?: DoorKind; access?: AccessData },
   ): Promise<ApiError>;
   ownerOnly: true;
   answers(questions: readonly string[]): AcceptAnswers | null;
@@ -315,7 +317,15 @@ export async function handleAccept(
     if (e instanceof ForgeError && e.code !== 'bad-token') ctx.log.warn('intake.accept.forge-error', { code: e.code });
     throw await refuse(ctx, caller, item.id, R.badToken);
   }
-  if (config) {
+  if (rolesOn(ctx)) {
+    // Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
+    // item's repository decides (the table's `write`), read live, in place of levels and the owner
+    // check. On a pass their rows name them (the owner keeps `owner:<id>@<door>`).
+    const r = await decisionRole(ctx, caller.as ? 'adjust' : 'accept', user.id, item);
+    if (!r.ok) throw await refuseRole(ctx, caller, refusedActor(ctx, user.id, caller.door), item.id, r);
+    const { person: _levelPerson, ...rest } = caller;
+    caller = { ...rest, actor: await roleActor(ctx, user.id, caller.door) };
+  } else if (config) {
     // v0.8 (3.5, inv-78): any level-holder may accept, at the level read just now from the forge
     // (host teams with `levels`; without them decision 60's default: the configured owner Ship, the
     // control repository's writers Build); a non-member, a level too low or an unreadable read
@@ -350,8 +360,10 @@ export async function handleAccept(
 async function handleConsoleAccept(
   ctx: ServiceContext,
   input: ActionInput<'accept'>,
-  caller: AcceptCaller,
+  callerIn: AcceptCaller,
 ): Promise<ActionOutput<'accept'>> {
+  // Sign-in plan item 7: a collaborator's rows name them once their role passes (step 7).
+  let caller = callerIn;
   const unverified = (workItemId: string | null, r: Refusal) =>
     caller.as
       ? caller.as.refuse('service', workItemId, r, { unverified: true, door: 'console' })
@@ -409,9 +421,32 @@ async function handleConsoleAccept(
     if (e instanceof ForgeError && e.code !== 'bad-token') ctx.log.warn('intake.accept.forge-error', { code: e.code });
     throw await unverified(item.id, R.badToken);
   }
-  // 7. The verified forge ID is the configured owner's (owner only on the console).
   const owner = ctx.config.owner;
-  if (user.id !== owner.id || !mayAccept(item, owner.id)) {
+  if (rolesOn(ctx)) {
+    // 7. Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
+    // item's repository decides (the table's `write`), read live, in place of the owner check. The
+    // item must still be one the owner may accept (`mayAccept`: a requester-coupled rule kept).
+    if (!mayAccept(item, owner.id)) {
+      const actor = refusedActor(ctx, user.id, 'console');
+      throw caller.as
+        ? await caller.as.refuse(actor, item.id, R.notOwner, actor === 'service' ? { door: 'console' } : {})
+        : await refuseAccept(
+            ctx,
+            actor,
+            item.id,
+            R.notOwner.check,
+            { code: R.notOwner.code, rule: R.notOwner.rule, message: R.notOwner.message },
+            actor === 'service' ? { door: 'console' } : {},
+          );
+    }
+    const r = await decisionRole(ctx, caller.as ? 'adjust' : 'accept', user.id, item);
+    if (!r.ok) throw await refuseRole(ctx, caller, refusedActor(ctx, user.id, 'console'), item.id, r);
+    if (user.id !== owner.id) {
+      const { person: _levelPerson, ...rest } = caller;
+      caller = { ...rest, actor: await roleActor(ctx, user.id, 'console') };
+    }
+  } else if (user.id !== owner.id || !mayAccept(item, owner.id)) {
+    // 7. The verified forge ID is the configured owner's (owner only on the console).
     const actor = user.id === owner.id ? caller.actor : await verifiedActor(ctx, user.id);
     throw caller.as
       ? await caller.as.refuse(actor, item.id, R.notOwner, actor === 'service' ? { door: 'console' } : {})
@@ -735,6 +770,20 @@ export async function resolveStart(
     ctx.log.warn('intake.accept.refused', { check: refused.check, rule });
     throw new ApiError('refused', HANDOVER_MESSAGES[refused.check], rule);
   }
+}
+
+/** Sign-in plan item 7: a role refusal, its row carrying `access` (and the door when it is the service's). */
+function refuseRole(
+  ctx: ServiceContext,
+  caller: AcceptCaller,
+  actor: Actor,
+  workItemId: string,
+  r: { refusal: RoleRefusal; access: AccessData },
+): Promise<ApiError> {
+  const extra = { access: r.access, ...(actor === 'service' ? { door: caller.door } : {}) };
+  const { check, code, rule, message } = r.refusal;
+  if (caller.as) return caller.as.refuse(actor, workItemId, { check, code, rule, message }, extra);
+  return refuseAccept(ctx, actor, workItemId, check, { code, rule, message }, extra);
 }
 
 async function refuse(

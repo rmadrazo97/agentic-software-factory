@@ -142,7 +142,7 @@ async function adjustTriage(
   const refuse = (r: DecisionRefusal) =>
     onConsole ? refuseUnverified(ctx, 'adjust', item.id, r) : refuseDecision(ctx, 'adjust', caller.actor, item.id, r);
   // 2. CLI: the owner, by the CLI API token.
-  if (!onConsole) await cliOwnerOnly(ctx, 'adjust', caller, item.id);
+  if (!onConsole) caller = await cliOwnerOnly(ctx, 'adjust', caller, item);
   // 3. The item is `triaged` on draft `version`.
   const brief = await ctx.store.getLatestBrief(item.id);
   if (item.state !== 'triaged' || brief?.status !== 'draft' || brief.version !== input.version || brief.redactedAt) {

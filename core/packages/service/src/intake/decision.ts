@@ -24,6 +24,7 @@ import {
 import { ForgeError } from '@asf/seams';
 import type { Caller, ServiceContext } from '../context.js';
 import { decisionNoncesOf, type NonceBinding } from './decision-nonce.js';
+import { decisionRole, refusedActor, roleActor, rolesOn } from './decision-role.js';
 
 /** One refusal: its check (the log row's), the error code, rule and fixed text. */
 export interface DecisionRefusal {
@@ -136,14 +137,49 @@ export async function cliOwnerOnly(
   ctx: ServiceContext,
   action: OwnerDecisionAction,
   caller: Caller,
-  workItemId: string | null,
-): Promise<void> {
+  item: DecisionItem,
+): Promise<Caller> {
+  const workItemId = item.id;
+  // Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
+  // item's repository decides (the table's `write`), read live. Off: the owner check below, unchanged.
+  if (rolesOn(ctx)) return cliRoleGate(ctx, action, caller, item);
   const owner = ctx.config.owner;
   let isOwner = caller.owner.id === owner.id;
   if (isOwner && caller.person) {
     isOwner = caller.person.opaqueId === (await ctx.store.personId(owner.id)).id;
   }
   if (!isOwner) throw await refuseDecision(ctx, action, caller.actor, workItemId, DECISION_REFUSALS.notOwner);
+  return caller;
+}
+
+/** The item a decision gate judges: its ID for the rows, its app (and onboarding repo) for the role. */
+export type DecisionItem = { id: string } & Parameters<typeof decisionRole>[3];
+
+/**
+ * CLI, `access.fromGitHub` on: the person is the CLI's verified user token (`caller.user`; the HTTP
+ * API refused the door token alone, `sign-in-again`). Their role on the item's repository must meet
+ * the table's need. On a pass the caller's rows name that person (the owner keeps `owner:<id>@cli`).
+ */
+async function cliRoleGate(
+  ctx: ServiceContext,
+  action: OwnerDecisionAction,
+  caller: Caller,
+  item: DecisionItem,
+): Promise<Caller> {
+  const forgeId = caller.user?.id ?? null;
+  if (forgeId === null) {
+    throw await refuseDecision(ctx, action, 'service', item.id, DECISION_REFUSALS.notOwner, { door: caller.door });
+  }
+  const r = await decisionRole(ctx, action, forgeId, item);
+  if (!r.ok) {
+    const actor = refusedActor(ctx, forgeId, caller.door);
+    throw await refuseDecision(ctx, action, actor, item.id, r.refusal, {
+      access: r.access,
+      ...(actor === 'service' ? { door: caller.door } : {}),
+    });
+  }
+  const { person: _levelPerson, ...rest } = caller;
+  return { ...rest, actor: await roleActor(ctx, forgeId, caller.door) };
 }
 
 /** The console fields of a decision's input. */
@@ -163,7 +199,7 @@ export async function consoleOwnerProof(
   ctx: ServiceContext,
   action: OwnerDecisionAction,
   caller: Caller,
-  item: { id: string; key: string },
+  item: DecisionItem & { key: string },
   input: ConsoleProofInput,
   fits: (b: Readonly<NonceBinding>) => boolean,
 ): Promise<{ caller: Caller; signedInAt: Date }> {
@@ -189,8 +225,23 @@ export async function consoleOwnerProof(
       ctx.log.warn('intake.decision.forge-error', { code: e.code });
     throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.badToken);
   }
-  // The verified forge ID is the configured owner's (owner only on the console).
   const owner = ctx.config.owner;
+  // Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
+  // item's repository decides (the table's `write`), read live, in place of the owner check.
+  if (rolesOn(ctx)) {
+    const r = await decisionRole(ctx, action, user.id, item);
+    if (!r.ok) {
+      const actor = refusedActor(ctx, user.id, 'console');
+      throw await refuseDecision(ctx, action, actor, item.id, r.refusal, {
+        access: r.access,
+        ...(actor === 'service' ? { door: 'console' as const } : {}),
+      });
+    }
+    if (user.id === owner.id) return { caller, signedInAt };
+    const { person: _levelPerson, ...rest } = caller;
+    return { caller: { ...rest, actor: await roleActor(ctx, user.id, 'console') }, signedInAt };
+  }
+  // The verified forge ID is the configured owner's (owner only on the console).
   if (user.id !== owner.id) {
     const actor = await verifiedActor(ctx, user.id);
     throw await refuseDecision(

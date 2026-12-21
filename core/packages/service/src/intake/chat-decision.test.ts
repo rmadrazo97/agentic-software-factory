@@ -33,6 +33,8 @@ const SHA = 'a'.repeat(64);
 
 interface World {
   ctx: ServiceContext;
+  /** Sign-in plan item 7: `access.fromGitHub` on, and each forge ID's role (absent: none; `down`: unreadable). */
+  roles: { on: boolean; byId: Map<number, string>; down: boolean; asked: number };
   items: Map<string, WorkItem>;
   briefs: Map<string, Brief>;
   log: LogEntryInput[];
@@ -87,7 +89,8 @@ function world(): World {
   const briefs = new Map<string, Brief>();
   const log: LogEntryInput[] = [];
   const moved: string[] = [];
-  const w = { items, briefs, log, moved, doors: ['cli', 'console', 'chat'] } as Omit<World, 'ctx'> & {
+  const roles = { on: false, byId: new Map<number, string>(), down: false, asked: 0 };
+  const w = { items, briefs, log, moved, roles, doors: ['cli', 'console', 'chat'] } as Omit<World, 'ctx'> & {
     doors: string[];
   };
   const store = {
@@ -112,7 +115,20 @@ function world(): World {
   const ctx = {
     config: { owner: { ...OWNER } },
     store,
-    factory: { current: () => ({ policy: { decisionDoors: w.doors } }) },
+    factory: {
+      current: () => ({
+        policy: { decisionDoors: w.doors, ...(roles.on ? { access: { fromGitHub: true } } : {}) },
+        apps: { 'my-app': { repo: { owner: 'acme', name: 'my-app' } } },
+      }),
+    },
+    forge: {
+      permission: async (_repo: unknown, id: number) => {
+        roles.asked += 1;
+        if (roles.down) throw new Error('forge down');
+        const r = roles.byId.get(id) ?? null;
+        return { permission: r === null ? 'none' : 'read', roleName: r };
+      },
+    },
     clock: { now: () => NOW },
     log: { info() {}, warn() {}, error() {} },
     mask: (s: string) => s,
@@ -455,5 +471,66 @@ describe('GH-115 part 5: accept in two messages', () => {
       actor: ownerActor,
       data: { mode: 'triage', version: 3, sha256: SHA },
     });
+  });
+});
+
+describe('sign-in plan item 7: chat decisions read the role table', () => {
+  it('off: the forge is never asked; a linked member is refused not-owner', async () => {
+    w.roles.byId.set(MEMBER_CHAT.forgeId, 'admin');
+    const i = add(w);
+    const e = await refusal(chatCancel(w.ctx, MEMBER_CHAT, { chatUser: MEMBER_CHAT.chatUser, key: i.key }));
+    expect(e.rule).toBe('not-owner');
+    expect(w.roles.asked).toBe(0);
+    expect(w.moved).toEqual([]);
+  });
+
+  it('on: a linked member with write cancels; the row names them @slack', async () => {
+    w.roles.on = true;
+    w.roles.byId.set(MEMBER_CHAT.forgeId, 'write');
+    const i = add(w);
+    expect(await chatCancel(w.ctx, MEMBER_CHAT, { chatUser: MEMBER_CHAT.chatUser, key: i.key })).toMatchObject({
+      key: i.key,
+    });
+    expect(w.moved).toEqual([i.id]);
+    expect(w.roles.asked).toBe(1);
+    expect(w.log.find((r) => r.event === 'item.cancelled')).toMatchObject({ actor: memberActor });
+  });
+
+  it('on: read is refused role-too-low with access on the row; nothing changes; accept hands over to the page', async () => {
+    w.roles.on = true;
+    w.roles.byId.set(MEMBER_CHAT.forgeId, 'read');
+    const i = add(w);
+    const e = await refusal(chatCancel(w.ctx, MEMBER_CHAT, { chatUser: MEMBER_CHAT.chatUser, key: i.key }));
+    expect([e.code, e.rule]).toEqual(['refused', 'role-too-low']);
+    expect(w.log.at(-1)).toMatchObject({
+      event: 'decision.refused',
+      actor: memberActor,
+      data: { action: 'cancel', check: 'not-owner', access: { scope: 'app', app: 'my-app', role: 'read' } },
+    });
+    expect(await chatAccept(w.ctx, MEMBER_CHAT, { chatUser: MEMBER_CHAT.chatUser, key: i.key })).toEqual({
+      kind: 'handover',
+      key: i.key,
+      to: 'page',
+    });
+    expect(w.log.at(-1)).toMatchObject({
+      event: 'brief.refused',
+      data: { check: 'not-owner', access: { role: 'read' } },
+    });
+    expect(w.moved).toEqual([]);
+  });
+
+  it('on: an unreadable role refuses the owner too (fail closed); a link naming another person is refused', async () => {
+    w.roles.on = true;
+    w.roles.down = true;
+    const i = add(w);
+    const e = await refusal(chatCancel(w.ctx, OWNER_CHAT, { chatUser: OWNER_CHAT.chatUser, key: i.key }));
+    expect(e.rule).toBe('role-unreadable');
+    w.roles.down = false;
+    w.roles.byId.set(OWNER.id, 'admin');
+    const forged = { ...MEMBER_CHAT, forgeId: OWNER.id };
+    expect((await refusal(chatCancel(w.ctx, forged, { chatUser: forged.chatUser, key: i.key }))).rule).toBe(
+      'not-owner',
+    );
+    expect(w.moved).toEqual([]);
   });
 });

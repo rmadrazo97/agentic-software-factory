@@ -267,7 +267,17 @@ export interface HttpApiOptions {
    * call is the owner's (v0.7; tests).
    */
   authorizeCall?: (who: { forgeId: number; ownerToken: boolean }, action: HttpActionName) => Promise<DoorAuthorization>;
+  /**
+   * Sign-in plan item 7: `access.fromGitHub` of the applied configuration. While true, a CLI
+   * decision that names its verified person (`ROLE_GATED_DECISIONS`) skips the door's level check:
+   * its handler reads the person's GitHub role on the item's repository (`intake/decision-role.ts`).
+   * Absent or false: today's level check.
+   */
+  rolesOn?: () => boolean;
 }
+
+/** Sign-in plan item 7: the decisions whose handlers read the role table while `access.fromGitHub` is on. */
+export const ROLE_GATED_DECISIONS: readonly HttpActionName[] = OWNER_DECISION_ACTIONS;
 
 /** What `authorizeCall` answers: the acting person (null: the configured owner), or a person rule. */
 export type DoorAuthorization =
@@ -490,6 +500,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // (`intake/decision.ts`); the console's token is no person's credential.
     if (door === 'console' && (OWNER_DECISION_ACTIONS as readonly string[]).includes(name)) return base;
     if (user === null && STOP_ACTIONS.includes(name)) return base;
+    // Sign-in plan item 7: with `access.fromGitHub` on, a CLI decision by a verified person is gated
+    // by that person's GitHub role in its handler, not by a level on the control repository.
+    if (door === 'cli' && user !== null && ROLE_GATED_DECISIONS.includes(name) && o.rolesOn?.() === true) return base;
     const a = await o.authorizeCall({ forgeId: user?.id ?? o.owner.id, ownerToken: user === null }, name);
     if (!a.ok) {
       o.log.info('http.person_refused', { action: name, door, rule: a.rule });

@@ -87,7 +87,7 @@ export async function handleCancel(
     caller = p.caller;
     signedInAt = p.signedInAt;
   } else if (!chat) {
-    await cliOwnerOnly(ctx, 'cancel', caller, item.id);
+    caller = await cliOwnerOnly(ctx, 'cancel', caller, item);
   }
   // GH-115 part 5: a chat owner was checked by the chat decision route (link book → owner's person).
   const proof = signedInAt ? { signedInAt: signedInAt.toISOString() } : {};
