@@ -477,6 +477,36 @@ describe('the machines read', () => {
     expect(probes).toBe(1);
   });
 
+  it('a VM read while stopped reads afresh once it runs again, inside the 60 s stats cache', async () => {
+    let probes = 0;
+    let up = false;
+    const stats = {
+      count: 1,
+      stats: async (): Promise<SlotStats> => {
+        probes++;
+        if (!up) throw new Error('ssh: connect refused');
+        return { ...NO_STATS, os: 'Example Linux 1', uptimeSeconds: 30 };
+      },
+    };
+    const h = harness({ list: { ok: true, text: lines(workspaceVm('asf', 'Stopped')) }, stats });
+    expect((await h.read({})).machines[0]).toMatchObject({ state: 'stopped', os: null });
+    expect(probes).toBe(1);
+    // Started inside the 60 s that keep the failed read: it is dropped and a fresh read is waited for.
+    up = true;
+    h.setList({ ok: true, text: lines(workspaceVm('asf')) });
+    h.advance(16_000);
+    expect((await h.read({})).machines[0]).toMatchObject({
+      state: 'running',
+      os: 'Example Linux 1',
+      uptimeSeconds: 30,
+    });
+    expect(probes).toBe(2);
+    // Then the usual 60 s cache again: no probe per request.
+    h.advance(16_000);
+    await h.read({});
+    expect(probes).toBe(2);
+  });
+
   it('a stopped VM does not hold the answer for its probe', async () => {
     const stats = { count: 1, stats: () => new Promise<SlotStats>(() => {}) };
     const h = harness({ list: { ok: true, text: lines(workspaceVm('asf', 'Stopped')) }, stats });
