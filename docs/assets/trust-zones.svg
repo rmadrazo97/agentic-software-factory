@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 620" width="960" height="620" role="img" aria-labelledby="t d">
+  <title id="t">Trust zones</title>
+  <desc id="d">The host holds the service, Postgres and every secret. The sandbox, nested in the host's care, holds the agent and the worktree and no forge credential. Only the service talks to GitHub, through a GitHub App limited to factory branches. In cloud mode the run proxy is the sandbox's only exit; in local mode egress is open.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .zone { font-size: 15px; font-weight: 700; }
+    .box { font-size: 14px; font-weight: 600; }
+    .sub { font-size: 12px; fill: #475569; }
+    .lbl { font-size: 12px; fill: #334155; }
+  </style>
+  <rect x="0" y="0" width="960" height="620" fill="#ffffff"/>
+
+  <!-- Host zone -->
+  <rect x="20" y="20" width="580" height="520" rx="14" fill="#eef2f7" stroke="#64748b" stroke-width="2"/>
+  <text x="40" y="48" class="zone">Host: trusted</text>
+  <text x="40" y="66" class="sub">your Mac in local mode, the install's host in cloud mode</text>
+
+  <rect x="40" y="90" width="180" height="150" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+  <text x="56" y="116" class="box">Service</text>
+  <text x="56" y="138" class="sub">runs steps, checks</text>
+  <text x="56" y="154" class="sub">and publishes</text>
+  <text x="56" y="176" class="sub">doors on loopback only</text>
+
+  <rect x="40" y="280" width="180" height="60" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+  <text x="56" y="305" class="box">Postgres</text>
+  <text x="56" y="325" class="sub">run log is append-only</text>
+
+  <rect x="40" y="360" width="180" height="80" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+  <text x="56" y="385" class="box">Secrets</text>
+  <text x="56" y="405" class="sub">GitHub App key,</text>
+  <text x="56" y="421" class="sub">door tokens: 0600 files</text>
+
+  <!-- Sandbox zone -->
+  <rect x="310" y="150" width="270" height="250" rx="12" fill="#fdecec" stroke="#b91c1c" stroke-width="2"/>
+  <text x="326" y="176" class="zone">Sandbox: untrusted</text>
+  <text x="326" y="194" class="sub">fresh per step, destroyed after</text>
+  <rect x="326" y="208" width="238" height="52" rx="8" fill="#ffffff" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="340" y="231" class="box">Agent (claude CLI)</text>
+  <text x="340" y="249" class="sub">holds a run token for one step</text>
+  <rect x="326" y="270" width="238" height="44" rx="8" fill="#ffffff" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="340" y="297" class="box">Worktree (checkout)</text>
+  <rect x="326" y="324" width="238" height="60" rx="8" fill="#ffffff" stroke="#c2410c" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="340" y="348" class="box">Claude login</text>
+  <text x="340" y="367" class="sub">local mode only: same VM as the agent</text>
+
+  <!-- Proxy -->
+  <rect x="326" y="440" width="238" height="70" rx="8" fill="#e8efff" stroke="#1d4ed8" stroke-width="1.5"/>
+  <text x="340" y="465" class="box">Run proxy (Envoy)</text>
+  <text x="340" y="484" class="sub">cloud mode: the only exit,</text>
+  <text x="340" y="500" class="sub">allowed hosts only</text>
+
+  <!-- GitHub zone -->
+  <rect x="660" y="20" width="280" height="230" rx="14" fill="#f1f5f1" stroke="#15803d" stroke-width="2"/>
+  <text x="680" y="48" class="zone">GitHub</text>
+  <text x="680" y="76" class="lbl">factory/** branches only</text>
+  <text x="680" y="98" class="lbl">pull requests and checks</text>
+  <text x="680" y="120" class="lbl">a person approves the head</text>
+  <text x="680" y="142" class="lbl">.factory, .github, CODEOWNERS:</text>
+  <text x="680" y="160" class="lbl">always merged by a person</text>
+
+  <!-- Internet zone -->
+  <rect x="660" y="300" width="280" height="240" rx="14" fill="#fafafa" stroke="#94a3b8" stroke-width="2"/>
+  <text x="680" y="328" class="zone">Internet</text>
+  <text x="680" y="352" class="lbl">model API, package registries</text>
+
+  <!-- Service to GitHub -->
+  <path d="M220,110 L640,110" stroke="#334155" stroke-width="2" fill="none" marker-end="url(#a)"/>
+  <text x="252" y="102" class="lbl">GitHub App: push, open pull request, merge</text>
+
+  <!-- Service <-> sandbox -->
+  <path d="M220,180 L306,180" stroke="#334155" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="228" y="172" class="lbl">files in, out</text>
+  <path d="M220,225 L306,225" stroke="#334155" stroke-width="2" fill="none" marker-end="url(#a)"/>
+  <text x="228" y="245" class="sub">plan, only via</text>
+  <text x="228" y="261" class="sub">get_step_input</text>
+
+  <!-- Blocked: sandbox to GitHub -->
+  <path d="M580,230 L656,180" stroke="#b91c1c" stroke-width="2.5" fill="none"/>
+  <path d="M608,196 L628,216 M628,196 L608,216" stroke="#b91c1c" stroke-width="3"/>
+  <text x="604" y="262" class="lbl" style="fill:#b91c1c;font-weight:700">no forge credential</text>
+
+  <!-- Local mode: open egress -->
+  <path d="M580,350 L656,390" stroke="#c2410c" stroke-width="2" stroke-dasharray="7 5" fill="none" marker-end="url(#ao)"/>
+  <text x="680" y="388" class="lbl" style="fill:#c2410c;font-weight:600">local mode: open egress</text>
+  <text x="680" y="406" class="sub">the VM blocks the host and private ranges</text>
+
+  <!-- Cloud mode: through the proxy -->
+  <path d="M445,400 L445,436" stroke="#1d4ed8" stroke-width="2" fill="none" marker-end="url(#ab)"/>
+  <path d="M564,475 L656,475" stroke="#1d4ed8" stroke-width="2" fill="none" marker-end="url(#ab)"/>
+  <text x="680" y="470" class="lbl" style="fill:#1d4ed8;font-weight:600">cloud mode: allowed hosts</text>
+  <text x="680" y="488" class="sub">key route: the proxy adds the model key</text>
+
+  <!-- Legend -->
+  <line x1="30" y1="575" x2="80" y2="575" stroke="#c2410c" stroke-width="2" stroke-dasharray="7 5"/>
+  <text x="90" y="579" class="lbl">local mode: works today</text>
+  <line x1="290" y1="575" x2="340" y2="575" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="350" y="579" class="lbl">cloud mode: built, not proven</text>
+  <path d="M580,567 L596,583 M596,567 L580,583" stroke="#b91c1c" stroke-width="3"/>
+  <text x="606" y="579" class="lbl">refused by design</text>
+</svg>
