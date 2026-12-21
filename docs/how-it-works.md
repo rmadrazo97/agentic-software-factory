@@ -15,7 +15,7 @@ sequenceDiagram
     P->>D: request "add a CSV export"
     D->>S: request
     S->>T: create the issue
-    S->>X: triage step, request text only
+    S->>X: triage step, no tools
     X-->>S: draft plan
     P->>D: accept the plan (first yes)
     D->>S: accept
@@ -37,9 +37,9 @@ sequenceDiagram
 The **service** is one Node process with one Postgres database. It owns every decision in the loop.
 
 1. **Request.** A person asks in plain words through a door. The service creates an **item**: an issue in the tracker (GitHub Issues). It keeps the key and the requester, not the text.
-2. **Triage.** An agent reads only the request text, with no tools and no checkout. It returns a draft **plan** (the brief): a route, acceptance criteria, questions and assumptions. A malformed plan fails the item; the service never repairs it.
+2. **Triage.** An agent reads the request text, with no tools and no checkout. It returns a draft **plan** (the brief): a route, acceptance criteria, questions and assumptions. A malformed plan fails the item; the service never repairs it.
 3. **Accept.** A person reads the plan and accepts it. This is the first yes. It approves the plan, not the code.
-4. **Run.** The worker claims the oldest queued **run** and executes its **steps**. Each step gets a fresh **sandbox** that is destroyed when the step ends.
+4. **Run.** The service claims the oldest queued **run**, one attempt at the item, and executes its **steps**. Each step gets a fresh **sandbox** that is destroyed when the step ends.
 5. **Publish.** The service, never the agent, reads the step's files, runs the publish checks, commits, pushes a `factory/<key>` branch and opens the pull request.
 6. **Checks and verify.** The service waits for CI. When CI is green, a read-only verify step compares the diff with the plan. The service posts the result and sets the `factory/verify` status.
 7. **Approve.** The configured owner approves the pull request on GitHub. This is the second yes. It counts only on the head commit: a later push voids it.
@@ -56,7 +56,7 @@ Triage picks a route. The route decides which steps run.
 | `program` | spec only, writing 1 to 5 specs | a specs pull request; merging it creates one item per spec |
 | `onboard` (set by the service, never by triage) | onboard | two pull requests, control repo and app repo, both merged by a person |
 
-A pull request from a `program` or `onboard` run always gets full review.
+The **control repo** holds the factory's own settings in `.factory/`. An **app repo** is a repo the factory changes. A pull request from a `program` or `onboard` run always gets full review.
 
 ## Doors
 
@@ -69,7 +69,7 @@ A **door** is a thin client. Every door calls the same **action catalogue**: one
 | MCP | loopback MCP endpoint | no: accept returns the CLI command to run |
 | Slack (owner DM) | loopback HTTP API | no: accept returns the CLI command to run |
 
-The owner can narrow decision doors in the control repo; the CLI can never be removed. Every door may request, answer a question, read status and retry. [Using it](using-it.md) covers each door.
+The owner sets the decision doors in the control repo; the CLI can never be removed. Every door may request, answer a question, read status and retry. [Using it](using-it.md) covers each door.
 
 ## Agents
 
@@ -98,7 +98,7 @@ The [Security model](security-model.md) lists what is trusted and what is off.
 
 ## When things go wrong
 
-- **Red CI** starts a fix step. Fix steps share a budget of 2 per run, for red checks and change requests together. After that, the owner decides.
+- **Red CI** starts a fix step. By default, fix steps share a budget of 2 per run, for red checks and change requests together. After that, the owner decides.
 - **Questions** from a spec step park the run until a person answers.
 - **A blocker** reported by a build or fix step parks the run for the owner.
 - **Failed or cancelled** work can be retried. A retry is a new run on the same item.
@@ -134,7 +134,7 @@ stateDiagram-v2
     merged --> [*]
 ```
 
-A run is one attempt at an item. A waiting run names why it waits.
+A waiting run names why it waits.
 
 ```mermaid
 stateDiagram-v2

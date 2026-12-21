@@ -1,6 +1,6 @@
 # Security model
 
-This page says what the factory trusts, what it does not, and which protections are off today. The rules agents and contributors must follow live in [the security rules](../context/security.md).
+This page says what the factory trusts, what it does not, and which protections are off today. The rules agents must follow live in [the security rules](../context/security.md).
 
 **The threat:** the agent, and everything it reads (request text, repo files, web pages, packages), is untrusted.
 
@@ -9,7 +9,7 @@ This page says what the factory trusts, what it does not, and which protections 
 ## Trust zones
 
 - **Host.** The service, Postgres and every secret: the GitHub App key and the door tokens. Trusted.
-- **Sandbox.** The worktree and the agent. Fresh for each step, destroyed after it. It holds no GitHub credential. Untrusted.
+- **Sandbox.** The worktree and the agent. Destroyed after each step. It holds no GitHub credential. Untrusted.
 - **GitHub.** The service pushes only `factory/**` branches, through a GitHub App, and merges only after a person approves the head commit.
 
 ## Standing rules
@@ -53,7 +53,7 @@ flowchart LR
 
 - **Budget:** the factory records spend and stops no run. Enforcement is planned; your model provider's spend limit is the hard stop.
 - **Credential injection:** the proxy adds no app secret to a run. Planned; until then an app that lists a credential cannot run.
-- **GitHub roles:** off by default. Until the owner turns them on, only the configured owner's approval merges a pull request.
+- **GitHub roles:** off by default. When on, a person's GitHub role decides what they may request and decide. Either way, only the configured owner's approval merges a pull request.
 
 ## Remote access
 

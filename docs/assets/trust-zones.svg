@@ -74,7 +74,7 @@
 
   <!-- Service <-> sandbox -->
   <path d="M220,180 L306,180" stroke="#334155" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
-  <text x="228" y="172" class="lbl">files in, out</text>
+  <text x="232" y="166" class="lbl">files in, out</text>
   <path d="M220,225 L306,225" stroke="#334155" stroke-width="2" fill="none" marker-end="url(#a)"/>
   <text x="228" y="245" class="sub">plan, only via</text>
   <text x="228" y="261" class="sub">get_step_input</text>
