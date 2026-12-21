@@ -59,7 +59,7 @@ export async function levelGate(
     return { go: false, why: 'not-a-member' };
   }
   try {
-    if (personItemsOn(config)) return await roleGate(ctx, config, item.app, accountable);
+    if (personItemsOn(config)) return await roleGate(ctx, config, item.app, accountable, ctx.config?.owner.id);
     const r = await ctx.people.stepStart(accountable);
     return r.go ? { go: true } : { go: false, why: r.why };
   } catch {
@@ -67,17 +67,23 @@ export async function levelGate(
   }
 }
 
-/** The switch-on gate: `write` on the item's app's repository, read live. */
+/**
+ * The switch-on gate: `write` on the item's app's repository, read live. An app outside the
+ * configuration (an onboarding's proposed name) has no repository to judge: as for its decision
+ * (`intake/decision-role.ts`, owner-only until the owner decides the `onboard` row), only the
+ * configured owner's run goes.
+ */
 async function roleGate(
   ctx: Pick<ServiceContext, 'store' | 'forge' | 'log'>,
   config: Pick<EffectiveConfig, 'apps'>,
   app: string,
   accountable: string,
+  ownerId: number | undefined,
 ): Promise<LevelGate> {
   const forgeId = await ctx.store.forgeIdOf(accountable);
   if (forgeId === null) return { go: false, why: 'not-a-member' };
   const repo = Object.hasOwn(config.apps, app) ? config.apps[app]?.repo : undefined;
-  if (repo === undefined) return { go: false, why: 'not-a-member' };
+  if (repo === undefined) return forgeId === ownerId ? { go: true } : { go: false, why: 'not-a-member' };
   const r = await roleReaderOf(ctx).roleFor(forgeId, repo);
   if (r.kind === 'role') return roleAtLeast(r.role, 'write') ? { go: true } : { go: false, why: 'level-too-low' };
   if (r.kind === 'none') return { go: false, why: 'not-a-member' };

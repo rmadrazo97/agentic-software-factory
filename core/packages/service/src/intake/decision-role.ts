@@ -15,7 +15,9 @@
 // - Owner-only until the owner decides (review of #277, findings 1 and 2): an onboarding item (the
 //   table's `onboard` row needs the control repo's role, not `write` on the new repo) and an item with
 //   no requester (agent, tracker and gated items: a collaborator's accept would make them its
-//   requester, and the run's start still reads levels) stay the configured owner's alone.
+//   requester) stay the configured owner's alone. A run's steps read the accountable person's role
+//   (plan item 9, `run/level.ts`); an onboarding run's app has no repository yet, so only the
+//   owner's goes there too.
 import {
   type AccessData,
   type Actor,

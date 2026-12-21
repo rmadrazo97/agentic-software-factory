@@ -25,7 +25,8 @@
 // Handlers still read `Caller.person.level`: the configured owner acts at `ship`, anyone else at
 // `build` (write and above) or `propose`, never `ship`. So `replay` (its handler needs Ship) stays
 // the owner's end to end; `takeover` and `undo` record against the configured owner, so this gate
-// refuses them to anyone else until item 9 attributes them to the person. An app outside the
+// refuses them to anyone else until a later change attributes them to the person (item 9 did not:
+// it deleted the host-team levels only). An app outside the
 // configuration (an onboarding's proposed name) is judged on the control repository's admin.
 import {
   type GitHubRole,
@@ -164,7 +165,7 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
       });
       if (need.scope === 'person') return pass(null, { kind: 'all' });
       // `takeover` and `undo` record against the configured owner (the takeover marker is bound to
-      // them) until item 9 attributes them to the person: until then they stay the owner's, whatever
+      // them) until a later change attributes them to the person: until then they stay the owner's, whatever
       // the table allows. The owner still needs the role below.
       if ((action === 'takeover' || action === 'undo') && forgeId !== deps.ownerId) {
         return { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
