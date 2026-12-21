@@ -54,8 +54,6 @@ and the service tells doors apart by the token, never by what the client claims.
 | takeover (`factory start`) | yes | no | no | no | yes |
 | undo | yes | no | no | no | yes |
 
-Console writes work only on the computer that runs the console.
-
 ## CLI
 
 The `factory` command is the main door. It runs on the factory's computer, with the API token
@@ -106,7 +104,7 @@ Configuration stays code: the console shows a command to copy, never a settings 
 ## MCP
 
 Point your own agent at the MCP door, and it calls the catalogue as tools. Prerequisite: `oauth`
-is set in the service configuration (setup step 5). Without it the door refuses your agent. With it, only the configured owner's GitHub account gets in. This sign-in is
+is set in the service configuration (the MCP OAuth step of setup). Without it the door refuses your agent. With it, only the configured owner's GitHub account gets in. This sign-in is
 built, not proven.
 
 ```sh
@@ -134,7 +132,7 @@ project hooks run.
 
 The Slack owner door is a direct message between you and the factory's Slack app. It uses Socket
 Mode, so it needs no public URL, and it answers one pinned workspace and user. Each message runs at
-most one action. It is off by default: setup step 8 turns it on.
+most one action. It is off by default: the Slack step of setup turns it on.
 
 The team door lets workspace members request work, ask and see status, each in their own DM. It is
 off by default. A member links their GitHub account with `/factory link` before anything else, and
@@ -143,9 +141,9 @@ Microsoft Teams is planned.
 
 ## Who may do what
 
-By default, the configured owner holds every right. People with write access to the control repo
-may accept, retry and stop runs. People with read access may read and request. Adjust, cancel,
-answer and replay stay with the owner.
+By default, the configured owner holds every right, and only the owner's items run. People with
+write access to the control repo may accept, retry and stop runs. People with read access may read.
+Adjust, cancel, answer and replay stay with the owner.
 
 With `x-asf.policy.access.fromGitHub: true` merged in the control repo (off by default), each
 person's GitHub role decides:
@@ -155,12 +153,14 @@ person's GitHub role decides:
 | read | app repo | status, needs-you, history and ask for that app |
 | triage | app repo | request |
 | write | app repo | accept, adjust, cancel, answer, retry, close, kill one item |
-| maintain | control repo | pause, resume, replay, machines and slots; stop one app |
+| maintain | control repo | pause, resume, replay, machines and slots |
+| maintain | app repo | stop one app (admin on the control repo also may) |
 | admin | app repo or control repo | takeover and undo |
 | admin | control repo | kill everything |
-| write, plus admin on the new repo | control repo | onboard |
+| write | control repo, plus admin on the repo to onboard | onboard |
 
-Merging still waits for the configured owner's approval, with the switch on or off.
+On a personal account, GitHub has only two roles: write for collaborators and admin for the
+owner. Merging still waits for the configured owner's approval, with the switch on or off.
 
 ## Stopping things
 
