@@ -10,7 +10,7 @@ Read `docs/getting-started/troubleshooting.md` first; `core/README.md` §10 (fil
 ## Rules (always)
 
 - **Read-only until the owner says yes.** Phase 1 changes nothing. Every fix in phase 3 is shown, explained and run only after a clear yes, one at a time.
-- **No secrets.** Never open `~/.config/asf/github-app.pem`, `api-token*`, `user-token`, `slack.yaml`, `otlp-headers`, `otlp-endpoint`, `vm_ed25519`, `seat_ed25519`, `model-key`, `e2b-key`, `shadow-take.key`, any file a `deploy.credentials` entry names, anything under `~/.config/asf/setup/`, or `/home/asf-run/.claude/` in the VM. Names and modes only (`ls -l`). `service.yaml` and `host.yaml` hold no secret values (they name files, env variables or secret refs); you may read them. If a log line seems to hold a secret, do not repeat it: tell the owner the file and line number and to rotate the value.
+- **No secrets.** Never open `~/.config/asf/github-app.pem`, `api-token*`, `user-token`, `signin-client-secret`, `slack.yaml`, `otlp-headers`, `otlp-endpoint`, `vm_ed25519`, `seat_ed25519`, `model-key`, `e2b-key`, `shadow-take.key`, any file a `deploy.credentials` entry names, anything under `~/.config/asf/setup/`, or `/home/asf-run/.claude/` in the VM. Names and modes only (`ls -l`). `service.yaml` and `host.yaml` hold no secret values (they name files, env variables or secret refs); you may read them. If a log line seems to hold a secret, do not repeat it: tell the owner the file and line number and to rotate the value.
 - **Never** run `factory accept`, `factory kill --all`, `scripts/poc.sh down --all`, `limactl delete`, `limactl stop`, `rm` on anything under `~/.config/asf` or `~/.local/share/asf`, or setup with `--redo`, without the owner's explicit yes for that exact command. Prefer telling the owner to run interactive setup steps in their own terminal.
 - No `bypassPermissions`, no shared logins, no API keys in the environment.
 
@@ -28,6 +28,7 @@ Run and keep the output short (tail logs, do not dump them):
 5. Health: `factory status` (the first line should be `mode  LOCAL MODE …`), and `factory config` if the service answers.
 6. VM: `limactl list`; if `asf` runs, `limactl shell asf sudo systemctl is-active asf-nftables` and `limactl shell asf sudo test -f /home/asf-run/.claude/.credentials.json && echo login-present` (checks presence only, never content).
 7. Files: `ls -l ~/.config/asf` (every file 0600, the folder 0700).
+7a. Sign-in App: `factory doctor` (read-only; it asks GitHub once whether device flow is on, `--offline` skips that). It checks `identityApp.clientId` is set and is not the factory App's, that `signin-client-secret` is 0600 and yours (it never reads it) and was saved for that client ID, that `host.yaml` and `service.yaml` name the same App, and that device flow is on. Its `look` row lists the callback URLs to check by hand on the App's page, with wildcard matching off. A missing secret or one for another App: the owner runs `factory setup signin` in their own terminal (it keeps the App and asks for the secret, hidden); `--replace` only to switch to a new App.
 8. Logs: `tail -n 40 ~/.local/share/asf/logs/service.log`; if relevant `slack.log`, `~/.local/share/asf/pg/postgres.log`, `~/.local/share/asf/run/limactl-create.log`, `~/.local/share/asf/run/provision.log`.
 
 ## Phase 2: diagnose

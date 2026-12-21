@@ -5,6 +5,7 @@ import { access } from 'node:fs/promises';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { factoryStart } from '@asf/launcher';
 import { spec, validateFactory } from '@asf/spec';
@@ -89,6 +90,38 @@ export async function prompt(
   }
 }
 
+/**
+ * Sign-in item 25: one line typed at the terminal and not echoed (a client secret). The question is
+ * shown; the keys typed after it are swallowed. Never reads piped input.
+ */
+export async function promptSecret(
+  question: string,
+  stdin: NodeJS.ReadableStream & { isTTY?: boolean } = process.stdin,
+  stdout: { isTTY?: boolean } = process.stdout,
+): Promise<string | null> {
+  if (!isInteractive(stdin, stdout)) return null;
+  let muted = false;
+  const sink = new Writable({
+    write(chunk, _enc, cb) {
+      if (!muted) process.stderr.write(chunk);
+      cb();
+    },
+  });
+  const rl = createInterface({ input: stdin, output: sink, terminal: true });
+  try {
+    const answer = new Promise<string | null>((res) => {
+      rl.once('close', () => res(null));
+      rl.question(question).then(res, () => res(null));
+    });
+    muted = true;
+    return await answer;
+  } finally {
+    muted = false;
+    rl.close();
+    process.stderr.write('\n');
+  }
+}
+
 async function upScriptPath(env: Readonly<Record<string, string | undefined>>): Promise<string | null> {
   // dist/real-deps.js → packages/cli/dist → core/scripts/poc.sh
   const candidates = [env[UP_SCRIPT_ENV], fileURLToPath(new URL('../../../scripts/poc.sh', import.meta.url))];
@@ -137,6 +170,7 @@ export function realDeps(): CliDeps {
       out: (t) => process.stdout.write(`${t}\n`),
       err: (t) => process.stderr.write(`${t}\n`),
       prompt: (q) => prompt(q),
+      promptSecret: (q) => promptSecret(q),
       isInteractive: () => isInteractive(),
     },
     env,

@@ -534,6 +534,9 @@ describe('one catalogue (inv-28)', () => {
       // plan-ofs WP8b: `github rulesets check|apply` compares the committed rulesets with a repo's,
       // through the person's own gh (no service action).
       'github',
+      // Sign-in item 25: `setup signin` makes the sign-in App; `doctor` checks this host's files (no service action).
+      'setup',
+      'doctor',
     ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), shown in the help.
     // V1 plan, item 7: `undo` (`UNDO_ACTION`), the CLI's only, on no list of the catalogue.

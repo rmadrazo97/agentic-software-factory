@@ -14,6 +14,11 @@ export interface Io {
    * or there is no terminal. The real one never reads piped input (review M2).
    */
   prompt(question: string): Promise<string | null>;
+  /**
+   * Sign-in item 25: as `prompt`, but what is typed is not shown (a client secret). Absent: this
+   * terminal cannot hide input, and nothing secret is asked for.
+   */
+  promptSecret?(question: string): Promise<string | null>;
   /** True only when both stdin and stdout are terminals (a person, not a pipe or an agent's tool). */
   isInteractive(): boolean;
 }
