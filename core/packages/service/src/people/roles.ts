@@ -94,15 +94,18 @@ export function createRoleReader(deps: RoleReaderDeps): RoleReader {
 
   async function read(forgeId: number, repo: Repo): Promise<Held | { kind: 'unreadable' }> {
     const permission = deps.forge.permission;
-    if (!permission) return { kind: 'unreadable' };
+    const unreadable = (): { kind: 'unreadable' } => {
+      deps.warn?.('people.forge-unreadable');
+      return { kind: 'unreadable' };
+    };
+    if (!permission) return unreadable();
     try {
       const { roleName } = await permission.call(deps.forge, repo, forgeId);
       if (roleName === null) return { kind: 'none' };
       if (typeof roleName === 'string' && ROLES.has(roleName)) return { kind: 'role', role: roleName };
-      return { kind: 'unreadable' };
+      return unreadable();
     } catch {
-      deps.warn?.('people.forge-unreadable');
-      return { kind: 'unreadable' };
+      return unreadable();
     }
   }
 

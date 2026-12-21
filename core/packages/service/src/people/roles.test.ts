@@ -84,6 +84,7 @@ describe('roleFor: GitHub role, roleName only', () => {
     const w = world();
     w.forge.access.set(key(APP, ALICE), { permission: 'write', roleName: 'owner' as never });
     expect(await w.roles.roleFor(ALICE, APP, { cached: true })).toEqual({ kind: 'unreadable' });
+    expect(w.warnings).toEqual(['people.forge-unreadable']);
     w.forge.access.set(key(APP, ALICE), { permission: 'write', roleName: 'write' });
     expect(await w.roles.roleFor(ALICE, APP, { cached: true })).toEqual({ kind: 'role', role: 'write' });
   });
@@ -97,6 +98,7 @@ describe('roleFor: GitHub role, roleName only', () => {
   it('a forge with no permission is unreadable', async () => {
     const w = world({ forge: {} });
     expect(await w.roles.roleFor(ALICE, APP)).toEqual({ kind: 'unreadable' });
+    expect(w.warnings).toEqual(['people.forge-unreadable']);
   });
 
   it('the role is per repository: the app repo and the control repo are read apart', async () => {
