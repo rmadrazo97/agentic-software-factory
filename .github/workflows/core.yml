@@ -214,14 +214,16 @@ jobs:
       # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
       - name: Unprivileged user namespaces for the fake E2B server
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: CPU sampling (experiment)
+        run: nproc; cat /proc/loadavg; nohup vmstat -t 15 > "$RUNNER_TEMP/vmstat.txt" 2>&1 &
       - name: Tests
-        run: pnpm test
+        run: pnpm test --maxWorkers=4
       # plan-ofs WP4 (§6.5, §8.6): the tests that take `@asf/pack-core`'s corePack (the executor
       # harness `run/testing/env.ts`, the replay world and the direct importers) again, unchanged, with
       # a corePack built by packFromVendored from the packs' committed OFS output.
       - name: Executor tests on a corePack from packFromVendored
         run: >-
-          pnpm run test:ofs-packs packages/service/src/run packages/service/src/skills packages/service/src/budget
+          pnpm run test:ofs-packs --maxWorkers=4 packages/service/src/run packages/service/src/skills packages/service/src/budget
           packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes
           packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals
           packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts
@@ -229,3 +231,6 @@ jobs:
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included
         run: node --test '../packs/kit/test/*.test.mjs'
+      - name: CPU samples (experiment)
+        if: always()
+        run: cat "$RUNNER_TEMP/vmstat.txt"
