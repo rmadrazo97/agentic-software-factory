@@ -8,6 +8,7 @@ import {
   HostConfigSchema,
   hostMovedKeys,
   LEGACY_DEPLOY_KEYS,
+  reviewAppClashes,
   SECRET_USES,
   SERVICE_SECRET_USES,
   SecretBindingSchema,
@@ -174,6 +175,17 @@ describe('SA/RV H-1: reviewApp and identityApp.slug', () => {
       'reviewApp.clientId: must not be oauth.clientId',
     ]);
     expect(errs({ ...HOST, oauth: github, reviewApp: REVIEW })).toEqual([]);
+  });
+
+  it('refuses a review client that is the remote MCP door App (mcp.public.clientId)', () => {
+    const peers = { githubApp: HOST.githubApp, identityApp: HOST.identityApp };
+    const mcp = { public: { clientId: 'Iv23liMCPDOOR' } };
+    expect(reviewAppClashes({ clientId: 'Iv23liMCPDOOR' }, { ...peers, mcp })).toEqual([
+      'must not be mcp.public.clientId',
+    ]);
+    expect(reviewAppClashes(REVIEW, { ...peers, mcp })).toEqual([]);
+    expect(reviewAppClashes({ clientId: 'Iv23liMCPDOOR' }, { ...peers, mcp: {} })).toEqual([]);
+    expect(reviewAppClashes({ clientId: 'Iv23liMCPDOOR' }, peers)).toEqual([]);
   });
 
   it('reviewApp is a host key, not a moved one', () => {

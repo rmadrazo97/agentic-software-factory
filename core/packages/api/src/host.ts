@@ -128,6 +128,11 @@ export interface ReviewAppPeers {
   readonly githubApp: { readonly clientId: string };
   readonly identityApp?: { readonly clientId: string } | undefined;
   readonly oauth?: { readonly clientId: string } | undefined;
+  /**
+   * The remote MCP door's own App (`mcp.public`, spec 3.1). Not in this schema yet: the check is
+   * here so it switches on the day that key lands, with no one having to remember it.
+   */
+  readonly mcp?: { readonly public?: { readonly clientId: string } | undefined } | undefined;
 }
 
 /**
@@ -139,6 +144,7 @@ export function reviewAppClashes(reviewApp: ReviewApp, peers: ReviewAppPeers): s
   if (reviewApp.clientId === peers.githubApp.clientId) out.push('must not be the factory App');
   if (reviewApp.clientId === peers.identityApp?.clientId) out.push('must not be identityApp.clientId');
   if (reviewApp.clientId === peers.oauth?.clientId) out.push('must not be oauth.clientId');
+  if (reviewApp.clientId === peers.mcp?.public?.clientId) out.push('must not be mcp.public.clientId');
   return out;
 }
 
