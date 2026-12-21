@@ -2,7 +2,7 @@
 import type { Review } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import type { RoleReading } from '../people/roles.js';
-import { classify, judgeApprovals, latestByAuthor, ownedFiles } from './approvals.js';
+import { classify, judgeApprovals, latestByAuthor, ownedFiles, type Requester, requesterOf } from './approvals.js';
 
 const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -25,7 +25,32 @@ const ROLES = new Map<number, RoleReading>([
   [MAINTAINER, role('maintain')],
 ]);
 const none = new Set<number>();
-const base = { roles: ROLES, headSha: HEAD, handled: none, requester: OWNER as number | null | 'unknown' };
+const base = { roles: ROLES, headSha: HEAD, handled: none, requester: new Set([OWNER]) as Requester };
+
+describe('requesterOf (plan item 11, guard 1)', () => {
+  const store = (links: Record<string, number>, fails = false) => ({
+    forgeIdOf: async (opaque: string) => {
+      if (fails) throw new Error('down');
+      return links[opaque] ?? null;
+    },
+  });
+  const ctx = (s: ReturnType<typeof store>) => ({ store: s }) as unknown as Parameters<typeof requesterOf>[0];
+  const door = { requesterId: OWNER, requester: 'p-writer', eventKind: null };
+
+  it("a door's item: both the owner in requesterId and the person who asked are the requester", async () => {
+    expect(await requesterOf(ctx(store({ 'p-writer': WRITER })), door)).toEqual(new Set([OWNER, WRITER]));
+  });
+
+  it('a requester that cannot be resolved, or a store that fails, is unknown', async () => {
+    expect(await requesterOf(ctx(store({})), door)).toBe('unknown');
+    expect(await requesterOf(ctx(store({ 'p-writer': WRITER }, true)), door)).toBe('unknown');
+  });
+
+  it('an event item has no requester; an item with only requesterId has that one', async () => {
+    expect(await requesterOf(ctx(store({})), { ...door, eventKind: 'dependency' as never })).toEqual(new Set());
+    expect(await requesterOf(ctx(store({})), { ...door, requester: null })).toEqual(new Set([OWNER]));
+  });
+});
 
 describe('classify (plan item 11)', () => {
   it("each person's latest approve or request-changes review is theirs; comments never count", () => {
@@ -55,14 +80,18 @@ describe('classify (plan item 11)', () => {
   });
 
   it('guard 1: the requester may not approve their own item, unless admin', () => {
-    const mine = { ...base, requester: WRITER };
+    const mine = { ...base, requester: new Set([WRITER]) };
     expect(classify({ ...mine, reviews: [review(WRITER, 'approved')] })).toEqual({ kind: 'none', why: 'own-item' });
-    expect(classify({ ...mine, requester: MAINTAINER, reviews: [review(MAINTAINER, 'approved')] })).toEqual({
+    expect(classify({ ...mine, requester: new Set([MAINTAINER]), reviews: [review(MAINTAINER, 'approved')] })).toEqual({
       kind: 'none',
       why: 'own-item',
     });
     // The one-person install: the owner (admin) approves the item they asked for.
     expect(classify({ ...base, reviews: [review(OWNER, 'approved')] })).toMatchObject({ kind: 'approvals' });
+    // A door's item names the owner in `requesterId` and the person who asked in `requester`: either one is the requester.
+    const both = { ...base, requester: new Set([OWNER, WRITER]) };
+    expect(classify({ ...both, reviews: [review(WRITER, 'approved')] })).toEqual({ kind: 'none', why: 'own-item' });
+    expect(classify({ ...both, reviews: [review(OWNER, 'approved')] })).toMatchObject({ kind: 'approvals' });
     // Another person's approval of the requester's item counts.
     expect(classify({ ...mine, reviews: [review(WRITER, 'approved'), review(MAINTAINER, 'approved')] })).toMatchObject({
       kind: 'approvals',
@@ -75,7 +104,7 @@ describe('classify (plan item 11)', () => {
     expect(classify({ ...unknown, reviews: [review(WRITER, 'approved')] })).toEqual({ kind: 'none', why: 'own-item' });
     expect(classify({ ...unknown, reviews: [review(OWNER, 'approved')] })).toMatchObject({ kind: 'approvals' });
     // An item with no requester (an event or agent item): nobody is the requester.
-    expect(classify({ ...base, requester: null, reviews: [review(WRITER, 'approved')] })).toMatchObject({
+    expect(classify({ ...base, requester: new Set<number>(), reviews: [review(WRITER, 'approved')] })).toMatchObject({
       kind: 'approvals',
     });
   });

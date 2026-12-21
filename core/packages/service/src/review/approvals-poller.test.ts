@@ -10,6 +10,7 @@ import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
 
 const d = baseUrl ? describe : describe.skip;
 const WRITER = 4242;
+const WRITER_2 = 4343;
 const READER = 5151;
 
 /** The ruleset of this install's console repo: code owner review, no count. */
@@ -41,6 +42,7 @@ d('sign-in plan item 11: the poller counts ruleset-valid approvals', { timeout: 
     h = await makeHarness(db.store);
     mem = newPollerMemory();
     h.forge.setPermission(h.repo, WRITER, 'write');
+    h.forge.setPermission(h.repo, WRITER_2, 'write');
     h.forge.setPermission(h.repo, READER, 'read');
   });
   afterEach(async () => {
@@ -58,8 +60,8 @@ d('sign-in plan item 11: the poller counts ruleset-valid approvals', { timeout: 
     h.forge.mergeGuard = false;
   }
 
-  async function inReview(rules: BranchRules = NO_REVIEW) {
-    const w = await waitingRun(h);
+  async function inReview(rules: BranchRules = NO_REVIEW, opts: { requester?: string } = {}) {
+    const w = await waitingRun(h, opts);
     h.forge.setBranchRules(h.repo, 'main', rules);
     h.forge.setCheck(h.repo, w.run.headSha as string, 'ci/test', 'success');
     h.steps.push({ result: { structured: reviewBrief('pass') } });
@@ -193,6 +195,47 @@ d('sign-in plan item 11: the poller counts ruleset-valid approvals', { timeout: 
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
       const [merge] = await named(run.id, 'merge.decision');
       expect(merge?.data).toMatchObject({ approverId: (await db.store.personId(WRITER)).id });
+    });
+
+    it("guard 1 reads who asked: a door's item names the owner as requesterId, yet its asker's approval merges nothing", async () => {
+      // As every door stores an item: `requesterId` the configured owner, `requester` the person who asked.
+      const { run, item } = await inReview(NO_REVIEW, { requester: (await db.store.personId(WRITER)).id });
+      expect(item.requesterId).toBe(h.forge.owner.id);
+      const n = run.prNumber as number;
+      approve(n, WRITER, run.headSha as string);
+      await tick();
+      await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+      // Another person's approval (the owner, admin) merges it.
+      approve(n, h.forge.owner.id, run.headSha as string);
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+    });
+
+    it('two requests for changes read in one tick: each gets its own fix', async () => {
+      const { run } = await inReview();
+      const n = run.prNumber as number;
+      const ask = (authorId: number, body: string) =>
+        h.forge.addReview(h.repo, n, { authorId, state: 'changes_requested', commitSha: run.headSha as string, body });
+      const first = ask(WRITER, 'Please also handle --pretty.');
+      const second = ask(WRITER_2, 'Please add a test.');
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'fix']);
+      // Only the request the fix acted on (the newest) is recorded with it.
+      const received = async () =>
+        (await named(run.id, 'review.received')).map((e) => (e.data as { reviewId?: number }).reviewId);
+      expect(await received()).toEqual([second.id]);
+      const cur = await db.store.getRun(run.id);
+      h.forge.setCheck(h.repo, cur?.headSha as string, 'ci/test', 'success');
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'fix', 'verify', 'fix']);
+      const fixes = (await named(run.id, 'fix.started')).map((e) => (e.data as { reviewId?: number }).reviewId);
+      expect(fixes).toEqual([second.id, first.id]);
     });
 
     it("a write collaborator's request for changes starts one fix; while it stands nothing merges", async () => {

@@ -12,8 +12,10 @@
 //   tick, and the poller records no review then, so the request is read again on the next.
 // - An approval counts only on the head, and (guard 1, PRD §5.3 kept in §5.5) never by the person
 //   who asked for the item, unless they are an admin of the repository, so a one-person install
-//   works. A requester who cannot be resolved counts as possibly the approver: only an admin's
-//   approval then counts.
+//   works. The person who asked is the item's `requester` (a door's item names the configured
+//   owner in `requesterId` whoever asked); both are read, and either one names the requester. A
+//   `requester` that cannot be resolved counts as possibly the approver: only an admin's approval
+//   then counts.
 // - The ruleset of the base branch is read (`branchRules`), never trusted to GitHub at merge time:
 //   at least `max(1, required approvals)` counted approvals, and where it asks for code owner review,
 //   every changed file that CODEOWNERS (at the default branch head, never the pull request's own)
@@ -62,8 +64,11 @@ export type PersonAction =
         | 'no-code-owner';
     };
 
-/** The item's requester as a forge ID: none (an event or agent item), or one that cannot be resolved. */
-export type Requester = number | null | 'unknown';
+/**
+ * The forge IDs that name the item's requester (empty: an event or agent item, nobody), or `unknown`
+ * when the person who asked cannot be resolved.
+ */
+export type Requester = ReadonlySet<number> | 'unknown';
 
 /** The ruleset facts an approval is counted against (null: unreadable). */
 export interface RulesFacts {
@@ -142,7 +147,7 @@ export function classify(i: {
   if (standing) return { kind: 'none', why: 'handled' };
   // Guard 1: the requester's own approval counts only when they are an admin.
   const counted = approvals.filter(
-    (a) => a.role === 'admin' || (i.requester !== 'unknown' && a.review.authorId !== i.requester),
+    (a) => a.role === 'admin' || (i.requester !== 'unknown' && !i.requester.has(a.review.authorId)),
   );
   if (counted.length > 0) return { kind: 'approvals', counted };
   if (approvals.length > 0) return { kind: 'none', why: 'own-item' };
@@ -190,16 +195,24 @@ export function ownedFiles(text: string, files: readonly string[]): string[][] {
 
 type Ctx = Pick<ServiceContext, 'forge' | 'store' | 'config' | 'log'>;
 
-/** The item's requester as a forge ID (`Requester`). */
+/**
+ * The item's requester (`Requester`): the forge ID in `requesterId` and the one the opaque
+ * `requester` resolves to. A door's item holds the configured owner's forge ID in `requesterId`
+ * whoever asked, so the person who asked is read from `requester`.
+ */
 export async function requesterOf(
   ctx: Pick<ServiceContext, 'store'>,
   item: Pick<WorkItem, 'requesterId' | 'requester' | 'eventKind'>,
 ): Promise<Requester> {
-  if (item.eventKind) return null;
-  if (typeof item.requesterId === 'number') return item.requesterId;
-  if (!item.requester) return null;
+  if (item.eventKind) return new Set();
+  const ids = new Set<number>();
+  if (typeof item.requesterId === 'number') ids.add(item.requesterId);
+  if (!item.requester) return ids;
   try {
-    return (await ctx.store.forgeIdOf(item.requester)) ?? 'unknown';
+    const id = await ctx.store.forgeIdOf(item.requester);
+    if (id === null) return 'unknown';
+    ids.add(id);
+    return ids;
   } catch {
     return 'unknown';
   }

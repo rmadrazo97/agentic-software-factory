@@ -419,6 +419,8 @@ export interface WaitingRunOptions {
   files?: Record<string, string>;
   /** Autonomy review fixes (S-M1): the run starts from a pull request's head (`session-head`). */
   startFrom?: { sessionPr: number };
+  /** Sign-in plan item 11: the item's `requester` opaque ID (default the owner's), as a door stores who asked. */
+  requester?: string;
 }
 
 /** An item through accept, claim and build: run `waiting (ci)` with an open factory PR. */
@@ -445,7 +447,12 @@ export async function waitingRun(
       actor: owner,
     }));
   } else {
-    item = await doorItem(store, { app, requesterId: h.forge.owner.id, actor: owner });
+    item = await doorItem(store, {
+      app,
+      requesterId: h.forge.owner.id,
+      actor: owner,
+      ...(opts.requester !== undefined ? { requester: opts.requester } : {}),
+    });
     draft = await store.insertDraftBrief({
       workItemId: item.id,
       body,

@@ -244,7 +244,11 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   if (action.kind === 'none' && action.why === 'role-unreadable') return;
   if (action.kind === 'fix') {
     if (await ctx.control.paused()) return;
-    const review = { review: action.review, extraLog: fresh };
+    // Plan item 11: with the switch on, only the row of the request this fix acts on is recorded with
+    // it; another person's request read in the same tick stays unrecorded, so a later tick starts its
+    // own fix (each write person's request starts one). Off: every new row, as before.
+    const extraLog = rolesOnIn(f.config) ? fresh.filter((row) => !otherRequest(row, action.review.id)) : fresh;
+    const review = { review: action.review, extraLog };
     await startFix(notingApproval(ctx, f), { ...f, cause: 'review', failedChecks: [], ...review });
     return;
   }
@@ -284,6 +288,12 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   else if (outcome === 'not-mergeable') seen.refusal = 'rules';
   else if (outcome === 'waiting') seen.refusal = null;
   noteMergeWait(ctx, f.run, f.pr.headSha, seen);
+}
+
+/** Plan item 11: whether `row` records a request for changes other than review `reviewId`. */
+function otherRequest(row: LogEntryInput, reviewId: number): boolean {
+  if (row.event !== 'review.received') return false;
+  return row.data.state === 'changes_requested' && row.data.reviewId !== reviewId;
 }
 
 /** Plan item 11: `access.fromGitHub` of the applied configuration the tick read. */
