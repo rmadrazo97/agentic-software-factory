@@ -360,6 +360,27 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
     await w.db.admin('UPDATE work_items SET requester = NULL WHERE id = $1', [item.id]);
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    // The configured owner's item made before v0.8 (no opaque requester) goes, with no role read.
+    const mine = await queuedRun(w);
+    await w.db.admin('UPDATE work_items SET requester = NULL WHERE id = $1', [mine.item.id]);
+    w.forge.failReads(new Set(['permission']));
+    await w.run.worker.tick();
+    await w.run.worker.whenIdle();
+    expect(await w.store.getRun(mine.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+  }, 30_000);
+
+  it("switch on: the owner's ordinary run reads their own role on the app's repo: write goes, else it waits", async () => {
+    w = await makeWorld('levelowneron');
+    rolesOn(w);
+    w.forge.setPermission(w.repo, OWNER.id, 'read');
+    const { run } = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
+    expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
+    w.forge.setPermission(w.repo, OWNER.id, 'admin');
+    await w.run.module.tick?.(w.ctx);
+    await w.run.worker.whenIdle();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
   }, 30_000);
 });
 

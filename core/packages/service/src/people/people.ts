@@ -6,8 +6,9 @@
 // Sign-in plan item 9 (decision github-signin §5.5): GitHub's repo roles replace `policy.levels`, so
 // the levels read from host teams are gone. Only decision 60's built-in rule is left, for while
 // `access.fromGitHub` is off: the configured owner Ship (no forge read), the control repository's
-// writers Build, its readers Propose. An old configuration that still sets the removed `levels` is
-// never read wider than before: the configured owner alone acts (`ownerOnly`).
+// writers Build, its readers Propose. With an old configuration that still sets the removed `levels`,
+// nobody but the configured owner acts (`ownerOnly`); the owner is Ship whatever the old team lists
+// said.
 
 import { isRepoWriter, type Repo } from '@asf/api';
 import type { LevelReading, People } from '../launch-context.js';
@@ -29,7 +30,7 @@ export interface PeopleDeps {
   /**
    * True while the applied configuration still sets the removed `policy.levels` (an old config,
    * loaded with `access.fromGitHub` off): the configured owner alone acts, everyone else is a
-   * non-member. Never wider than the host-team levels it replaces. Absent: false.
+   * non-member; the owner is Ship whatever the old team lists said. Absent: false.
    */
   ownerOnly?: () => boolean;
   /** The repository whose writers hold Build: the control repository. Absent: nobody writes. */

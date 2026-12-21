@@ -131,7 +131,7 @@ describe('decision 60: the control repository permission, read from the forge', 
 });
 
 describe('sign-in plan item 9: an old config that still sets the removed `levels`', () => {
-  it('the configured owner alone acts; nobody else is read wider than the levels were', async () => {
+  it('the configured owner alone acts (Ship, whatever the old team lists said); nobody else is a member', async () => {
     const { people, forge, store } = world({ ownerOnly: true });
     expect(await people.levelOf(OWNER_ID)).toEqual({ kind: 'level', level: 'ship' });
     for (const id of [WRITER, ADMIN, READER, STRANGER]) {

@@ -44,13 +44,19 @@ describe('levelGate, sign-in plan item 9', () => {
     expect(w.forge.permissionCalls).toHaveLength(0);
   });
 
-  it("switch on: write or above on the app's repository goes; read, none or unreadable waits", async () => {
+  it("switch on: write or above on the app's repository goes; triage, read, none or unreadable waits", async () => {
     const w = world(true);
     const gate = () => levelGate(w.ctx, w.config, w.item('person'));
     w.forge.perms.set(PERSON, 'write');
     expect(await gate()).toEqual({ go: true });
     w.forge.perms.set(PERSON, 'admin');
     expect(await gate()).toEqual({ go: true });
+    // The roles the legacy permission cannot say: maintain goes, triage waits.
+    w.forge.access.set('acme/my-app#4402', { permission: 'write', roleName: 'maintain' });
+    expect(await gate()).toEqual({ go: true });
+    w.forge.access.set('acme/my-app#4402', { permission: 'read', roleName: 'triage' });
+    expect(await gate()).toEqual({ go: false, why: 'level-too-low' });
+    w.forge.access.clear();
     w.forge.perms.set(PERSON, 'read');
     expect(await gate()).toEqual({ go: false, why: 'level-too-low' });
     w.forge.perms.delete(PERSON);
