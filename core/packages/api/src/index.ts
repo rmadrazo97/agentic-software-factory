@@ -66,6 +66,8 @@ export * from './records.js';
 export * from './redactor.js';
 // autonomy AU-4, AU-6
 export * from './review-agent.js';
+// GitHub sign-in, plan item 3: GitHub's five roles and the action-to-role table.
+export * from './roles.js';
 export * from './script-monitor.js';
 export * from './secret-fixtures.js';
 // plan-ofs WP7c: the settings writer's served half (`settingsPropose`).
