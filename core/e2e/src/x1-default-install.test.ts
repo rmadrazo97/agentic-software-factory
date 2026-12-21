@@ -279,6 +279,11 @@
 // Context auto-merge setting (PR #241): the `config` output gains an optional `context {autoMerge}`.
 // Only the `config` output schema's hash moved; every input, every other output and every MCP tool's
 // listed schema are unchanged. Re-recorded for that output only, on the owner's yes (2026-12-20).
+//
+// Ship v1 F2 (deploy state on a merged item): `status` output (single item) gains an optional
+// `deploy {state, sha}`, the check named `deploy` on the merge commit. Only the `status` output
+// schema's hash moved; every input, every other output and every MCP tool's listed schema are
+// unchanged. Re-recorded for that output only, on the owner's yes (2026-12-21).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

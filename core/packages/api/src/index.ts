@@ -24,6 +24,7 @@ export * from './context-review.js';
 // GH-115 part 1: the owner's decision-doors setting.
 export * from './decision-doors.js';
 export * from './deploy.js';
+export * from './deploy-check.js';
 export * from './door.js';
 export * from './dump.js';
 export * from './errors.js';
