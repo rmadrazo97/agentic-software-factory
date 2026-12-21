@@ -4,7 +4,7 @@
 import { ForgeError } from '@asf/seams';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeEnv, OWNER, type TestEnv } from './testing/setup.js';
-import { advisoryOf, checkEventOf, PULL_FILES_MAX, pullEventOf, reviewEventsOf } from './v08.js';
+import { advisoryOf, checkEventOf, PULL_FILES_MAX, pullEventOf, reviewEventsOf, roleOfBooleans } from './v08.js';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -405,6 +405,17 @@ describe('the mapping, on hostile shapes', () => {
     expect(event).toMatchObject({ state: 'merged', authorId: null, title: '', body: '', changedPathsTruncated: true });
     expect(() => pullEventOf(repo, { ...row, updated_at: 'x' }, [])).toThrow(ForgeError);
     expect(() => pullEventOf(repo, row, [{ filename: 7 }])).toThrow(ForgeError);
+  });
+
+  it('role booleans: missing, off-shape or not true gives no role; a custom role_name is ignored', () => {
+    expect(roleOfBooleans(undefined)).toBeNull();
+    expect(roleOfBooleans(null)).toBeNull();
+    expect(roleOfBooleans([true])).toBeNull();
+    expect(roleOfBooleans({})).toBeNull();
+    expect(roleOfBooleans({ admin: 'true', push: 1, pull: 'yes' })).toBeNull();
+    expect(roleOfBooleans({ admin: false, maintain: false, push: false, triage: false, pull: false })).toBeNull();
+    expect(roleOfBooleans({ pull: true, triage: true, push: false, role_name: 'admin' })).toBe('triage');
+    expect(roleOfBooleans({ pull: true, push: true, maintain: true })).toBe('maintain');
   });
 
   it('alerts: an unknown state or a missing advisory fails the read', () => {
