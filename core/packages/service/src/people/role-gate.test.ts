@@ -1,5 +1,5 @@
 // Sign-in plan item 8: the run-control and read gates read the role table, per app.
-import { ACTION_ROLES, type GitHubRole, type Repo, type RoleAction } from '@asf/api';
+import { ACTION_ROLES, ACTIONS, type GitHubRole, OPTIONAL_ACTIONS, type Repo, type RoleAction } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import {
   type AppVisibility,
@@ -22,7 +22,7 @@ const ITEMS: Record<string, string> = { 'WEB-1': 'web', 'API-1': 'api' };
 
 type Roles = Record<string, GitHubRole | null | 'unreadable'>;
 
-function gate(roles: Roles, opts: { forgeId?: number } = {}) {
+function gate(roles: Roles, opts: { forgeId?: number; apps?: RoleGateDeps['apps'] } = {}) {
   const reads: { repo: string; cached: boolean }[] = [];
   const minted: number[] = [];
   const deps: RoleGateDeps = {
@@ -36,7 +36,7 @@ function gate(roles: Roles, opts: { forgeId?: number } = {}) {
         return { kind: 'role', role: r };
       },
     },
-    apps: () => APPS,
+    apps: opts.apps ?? (() => APPS),
     controlRepo: CONTROL,
     ownerId: OWNER,
     itemApp: async (key) => ITEMS[key] ?? null,
@@ -153,12 +153,37 @@ describe('createRoleGate: reads across apps', () => {
     expect(reads.every((x) => x.cached)).toBe(true);
   });
 
-  it('a person who reads every app sees everything; one who reads none is refused', async () => {
-    expect(await gate({ web: 'read', api: 'admin' }).g.check(ALICE, 'history', {})).toMatchObject({
+  it('a person who reads every app sees every configured app (rows of an app outside the config still go); one who reads none is refused', async () => {
+    const r = await gate({ web: 'read', api: 'admin' }).g.check(ALICE, 'history', {});
+    expect(r.ok && r.visible.kind === 'some' && [...r.visible.apps].sort()).toEqual(['api', 'web']);
+    expect(await gate({}).g.check(ALICE, 'history', {})).toMatchObject({ ok: false, refusal: { rule: 'role-none' } });
+    // The configured owner, holding every app, sees everything (an onboarding in flight included).
+    const owner = await gate({ web: 'admin', api: 'admin' }, { forgeId: OWNER }).g.check(OWNER, 'history', {});
+    expect(owner).toMatchObject({ ok: true, visible: { kind: 'all' } });
+    // Holding every app passes an answer that cannot be cut.
+    expect(await gate({ web: 'read', api: 'read' }).g.check(ALICE, 'ask', { question: 'q' })).toMatchObject({
       ok: true,
       visible: { kind: 'all' },
     });
-    expect(await gate({}).g.check(ALICE, 'history', {})).toMatchObject({ ok: false, refusal: { rule: 'role-none' } });
+  });
+
+  it('no app configured: nobody passes a read across apps, and replay is refused (never vacuously all)', async () => {
+    const none = { apps: () => ({}) };
+    for (const forgeId of [ALICE, OWNER]) {
+      const { g } = gate({ control: 'admin' }, { forgeId, ...none });
+      expect(await g.check(forgeId, 'status', {}), String(forgeId)).toMatchObject({
+        ok: false,
+        refusal: { rule: 'role-none' },
+      });
+      expect(await g.check(forgeId, 'ask', { question: 'q' })).toMatchObject({ ok: false });
+      expect(await g.check(forgeId, 'replay', { runner: 'r' })).toMatchObject({
+        ok: false,
+        refusal: { rule: 'role-too-low' },
+      });
+      // A factory read with rows: passes, with no app's rows.
+      const d = await g.check(forgeId, 'digest', {});
+      expect(d.ok && d.visible.kind === 'some' && d.visible.apps.size).toBe(0);
+    }
   });
 
   it('an answer that cannot be cut per app (ask, the chat views) is refused on a partial view', async () => {
@@ -325,6 +350,135 @@ describe('filterRoleRows', () => {
         { slot: 1, liveStep: null },
         { slot: 2, liveStep: { key: 'WEB-1', kind: 'build' } },
         { slot: 3, liveStep: null },
+      ],
+    });
+  });
+});
+
+describe('filterRoleRows: the cut answers still parse', () => {
+  const some: AppVisibility = { kind: 'some', apps: new Set(['web']) };
+  const itemApp = async (k: string) => ITEMS[k] ?? null;
+  const T = '2026-12-21T10:00:00.000Z';
+  const item = (key: string, app: string) => ({
+    key,
+    app,
+    state: 'running',
+    reason: null,
+    title: null,
+    runState: null,
+    waitKind: null,
+    tier: null,
+    prNumber: null,
+    prUrl: null,
+    updatedAt: T,
+  });
+  const brief = (key: string, app: string) => ({
+    kind: 'brief',
+    id: `brief:${key}:1`,
+    key,
+    app,
+    title: 'x',
+    route: 'brief',
+    acceptable: true,
+    version: 1,
+    acceptanceCount: 1,
+    questionCount: 0,
+    expiresAt: T,
+  });
+
+  it('status (factory)', async () => {
+    const out = {
+      kind: 'factory',
+      health: {
+        postgres: { status: 'ok' },
+        vm: { status: 'ok' },
+        harnessPin: { status: 'ok', pinned: null, found: null },
+        config: { status: 'ok', appliedCommit: null, lastFailedCommit: null },
+        ciCheck: [],
+        extraUsageOffConfirmedAt: null,
+      },
+      paused: false,
+      pauseReason: null,
+      dailyRuns: { used: 0, cap: 1 },
+      liveStep: { key: 'API-1', kind: 'build', startedAt: T },
+      items: [item('WEB-1', 'web'), item('API-1', 'api'), item('NEW-1', 'onboarding')],
+    };
+    expect(ACTIONS.status.output.safeParse(out).success).toBe(true);
+    const cut = (await filterRoleRows('status', out, some, itemApp)) as typeof out;
+    expect(ACTIONS.status.output.safeParse(cut).success).toBe(true);
+    expect(cut.items.map((i) => i.key)).toEqual(['WEB-1']);
+    expect(cut.liveStep).toBeNull();
+  });
+
+  it('needsYou', async () => {
+    const out = {
+      rows: [brief('WEB-1', 'web'), brief('API-1', 'api')],
+      briefsTotal: 2,
+      openSessionPrs: 0,
+      forgeUnavailable: false,
+      raisedTotal: 0,
+      raisedUnverified: 0,
+      raisedPending: 0,
+      raisedPrivate: 0,
+    };
+    expect(ACTIONS.needsYou.output.safeParse(out).success).toBe(true);
+    const cut = await filterRoleRows('needsYou', out, some, itemApp);
+    expect(ACTIONS.needsYou.output.safeParse(cut).success).toBe(true);
+    expect(cut).toMatchObject({ briefsTotal: 1, rows: [{ key: 'WEB-1' }] });
+  });
+
+  it('slots and operations', async () => {
+    const slots = {
+      slots: [{ slot: 1, vm: 'ok', toolchains: null, login: 'ok', liveStep: { key: 'API-1', kind: 'build' } }],
+    };
+    expect(OPTIONAL_ACTIONS.slots.output.safeParse(slots).success).toBe(true);
+    const cutSlots = await filterRoleRows('slots', slots, some, itemApp);
+    expect(OPTIONAL_ACTIONS.slots.output.safeParse(cutSlots).success).toBe(true);
+    expect(cutSlots).toMatchObject({ slots: [{ slot: 1, liveStep: null }] });
+    const ops = {
+      appliedCommit: null,
+      operations: {
+        paused: false,
+        pauseReason: '',
+        pausedApps: ['api', 'web'],
+        dailyRunCap: 1,
+        liveSteps: 1,
+        sessionPollSeconds: 60,
+      },
+      code: { pausedApps: ['api'] },
+      scopes: [
+        {
+          scope: { kind: 'app', app: 'api' },
+          paused: true,
+          emergency: true,
+          codePaused: false,
+          stopPr: null,
+          resumePr: null,
+          stopPrPending: true,
+          notInCode: false,
+        },
+      ],
+      restartNeeded: [],
+      drift: { checkedAt: null, items: [{ check: 'c', level: 'notice', app: 'api', reason: 'r' }] },
+    };
+    expect(OPTIONAL_ACTIONS.operations.output.safeParse(ops).success).toBe(true);
+    const cut = await filterRoleRows('operations', ops, some, itemApp);
+    expect(OPTIONAL_ACTIONS.operations.output.safeParse(cut).success).toBe(true);
+    expect(cut).toMatchObject({ operations: { pausedApps: ['web'] }, scopes: [], drift: { items: [] } });
+  });
+
+  it('a row with no app (app: null) is factory-wide and stays', async () => {
+    const out = {
+      steps: [
+        { app: null, n: 1 },
+        { app: 'api', n: 2 },
+        { app: 'web', n: 3 },
+      ],
+    };
+    expect(await filterRoleRows('digest', out, some, itemApp)).toEqual({
+      steps: [
+        { app: null, n: 1 },
+        { app: 'web', n: 3 },
       ],
     });
   });

@@ -535,6 +535,17 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       isRunReadRoleAction(role.action)
     ) {
       const g = await o.roleGate.check(user.id, role.action, role.input);
+      // The owner's own stop never waits on GitHub (§5.5): roles unreadable, it goes as the door token's.
+      if (
+        !g.ok &&
+        g.refusal.rule === 'role-unreadable' &&
+        user.id === o.owner.id &&
+        STOP_ACTIONS.includes(name) &&
+        door !== 'console'
+      ) {
+        o.log.warn('http.role_unreadable_stop', { action: name });
+        return base;
+      }
       if (!g.ok) {
         o.log.info('http.person_refused', { action: role.action, door, rule: g.refusal.rule });
         throw new ApiError('refused', g.refusal.message, g.refusal.rule);

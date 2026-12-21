@@ -21,6 +21,9 @@
 //
 // The decisions (`accept`, `adjust`, `cancel`, `answer`) are item 7's (`intake/decision-role.ts`);
 // `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` keep the level check here.
+// Handlers still read `Caller.person.level`: the configured owner acts at `ship`, anyone else at
+// `build` (write and above) or `propose`, never `ship`. So `replay` (its handler needs Ship) stays
+// the owner's end to end, and `takeover` and `undo` record against the configured owner as before.
 import {
   type GitHubRole,
   type Repo,
@@ -171,13 +174,21 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
       };
       const repoOf = (app: string): Repo | undefined => (Object.hasOwn(apps, app) ? apps[app]?.repo : undefined);
 
-      /** The apps on whose repository the person holds `role`; `unreadable` when any read failed. */
-      const visibleFor = async (role: GitHubRole): Promise<AppVisibility | 'unreadable'> => {
+      /**
+       * The apps on whose repository the person holds `role` (`unreadable` when any read failed), and
+       * whether that is every configured app (never with none configured). Rows are always cut to
+       * these apps, so a row of an app outside the configuration (an onboarding in flight, a removed
+       * app's history) is shown to nobody but the configured owner, who holds every app.
+       */
+      const visibleFor = async (
+        role: GitHubRole,
+      ): Promise<{ visible: AppVisibility; every: boolean } | 'unreadable'> => {
         const names = Object.keys(apps);
         const held = await Promise.all(names.map((a) => roleOn(repoOf(a))));
         if (held.includes('unreadable')) return 'unreadable';
         const seen = new Set(names.filter((_, i) => roleAtLeast(held[i] as GitHubRole | null, role)));
-        return seen.size === names.length ? { kind: 'all' } : { kind: 'some', apps: seen };
+        const every = names.length > 0 && seen.size === names.length;
+        return { visible: every && forgeId === deps.ownerId ? { kind: 'all' } : { kind: 'some', apps: seen }, every };
       };
 
       const appNeed = async (app: string, n: Extract<RoleNeed, { role: GitHubRole }>): Promise<RoleGateResult> => {
@@ -203,13 +214,15 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
 
       if (need.scope === 'apps') {
         if (named.kind === 'app') return appNeed(named.app, need);
-        const visible = await visibleFor(need.role);
-        if (visible === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
-        if (visible.kind === 'some') {
-          if (visible.apps.size === 0) return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
-          if (opts.whole === true || !ROWS_CUT.has(action)) return { ok: false, refusal: ROLE_GATE_REFUSALS.someApps };
+        const v = await visibleFor(need.role);
+        if (v === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+        if (v.visible.kind === 'some' && v.visible.apps.size === 0)
+          return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
+        if (opts.whole === true || !ROWS_CUT.has(action)) {
+          // An answer that cannot be cut: only for a person who holds the role on every app.
+          return v.every ? pass(null, { kind: 'all' }) : { ok: false, refusal: ROLE_GATE_REFUSALS.someApps };
         }
-        return pass(null, visible);
+        return pass(null, v.visible);
       }
 
       // `factory`: the control repository's role, and the named app's for `andApp`.
@@ -232,13 +245,13 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
         };
       }
       if (need.rowsByApp === undefined) return pass(factoryRole, { kind: 'all' });
-      const visible = await visibleFor(need.rowsByApp);
-      if (visible === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
-      if (visible.kind === 'some' && (opts.whole === true || !ROWS_CUT.has(action))) {
+      const v = await visibleFor(need.rowsByApp);
+      if (v === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+      if (opts.whole === true || !ROWS_CUT.has(action)) {
         // `replay` re-runs several apps: only for a person who holds the role on every one.
-        return { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
+        return v.every ? pass(factoryRole, { kind: 'all' }) : { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
       }
-      return pass(factoryRole, visible);
+      return pass(factoryRole, v.visible);
     },
 
     filter: (action, out, visible) => filterRoleRows(action, out, visible, deps.itemApp),
@@ -302,7 +315,8 @@ export async function filterRoleRows(
 function isAppRow(v: unknown, sees: (app: unknown) => boolean): boolean {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return true;
   const r = v as Record<string, unknown>;
-  if (Object.hasOwn(r, 'app') && !sees(r.app)) return false;
+  // A row with `app: null` (a digest step of no app) is factory-wide and stays.
+  if (Object.hasOwn(r, 'app') && r.app !== null && !sees(r.app)) return false;
   const scope = r.scope as { kind?: unknown; app?: unknown } | undefined;
   if (typeof scope === 'object' && scope !== null && scope.kind === 'app' && !sees(scope.app)) return false;
   return true;

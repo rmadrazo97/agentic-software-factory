@@ -23,7 +23,7 @@ const T = '2026-12-21T10:00:00.000Z';
 let api: HttpApi;
 let url: string;
 let rolesOn: boolean;
-let roles: Record<string, GitHubRole | null>;
+let roles: Record<string, GitHubRole | null | 'unreadable'>;
 let roleReads: string[];
 let asked: { forgeId: number; action: string }[];
 let calls: { name: string; caller: Caller }[];
@@ -65,6 +65,7 @@ beforeEach(async () => {
         async roleFor(_id, repo) {
           roleReads.push(repo.name);
           const r = roles[repo.name];
+          if (r === 'unreadable') return { kind: 'unreadable' };
           return r ? { kind: 'role', role: r } : { kind: 'none' };
         },
       },
@@ -152,5 +153,18 @@ describe('sign-in plan item 8: run control and reads read the role table', () =>
     await expect(api.invoker.call('history', {}, { door: 'mcp', user: ALICE })).rejects.toMatchObject({
       rule: 'role-none',
     });
+  });
+
+  it('switch on, GitHub roles unreadable: the owner’s own signed-in stop still goes; anyone else’s is refused', async () => {
+    rolesOn = true;
+    roles = { control: 'unreadable', web: 'unreadable', api: 'unreadable' };
+    expect((await send('pause', {}, 'ghu_owner')).status).toBe(200);
+    expect((await send('kill', { key: 'WEB-1' }, 'ghu_owner')).status).toBe(200);
+    const r = await send('pause', {}, 'ghu_alice');
+    expect(r.status).toBe(422);
+    expect(r.json.error?.rule).toBe('role-unreadable');
+    // Not a stop: refused for the owner too (fail closed).
+    expect((await send('history', {}, 'ghu_owner')).json.error?.rule).toBe('role-unreadable');
+    expect(calls.map((c) => c.name)).toEqual(['pause', 'kill']);
   });
 });
