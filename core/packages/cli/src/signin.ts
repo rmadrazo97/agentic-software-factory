@@ -5,8 +5,8 @@
 // (a device-flow refresh needs no secret). The token comes from the identity-only client
 // (review M1): it proves who signed in and holds no permission on GitHub.
 //
-// Nothing here is wired into a command yet: today's `factory login` and `accept` keep the 8-hour
-// file of `user-token.ts` unchanged. Item 13 calls this behind `access.fromGitHub`.
+// Item 13 (`person.ts`) calls this behind `access.fromGitHub`; with the switch off `factory login`
+// and `accept` keep the 8-hour file of `user-token.ts` unchanged.
 import { mkdir, open, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -321,6 +321,28 @@ async function refreshLock(deps: CliDeps): Promise<() => Promise<void>> {
     }
     await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
   }
+}
+
+/** What `factory whoami` may show of the sign-in: where it is kept and until when, never a token. */
+export interface SignInInfo {
+  store: SecretStore['kind'];
+  expiresAt: string | null;
+  /** When the refresh token ends; null: no refresh, the sign-in ends with the access token. */
+  refreshUntil: string | null;
+}
+
+/** The kept sign-in's facts, or null when there is none for this sign-in client. Never refreshes. */
+export async function signInInfo(deps: CliDeps): Promise<SignInInfo | null> {
+  if (!deps.secretStore) return null;
+  const rec = await readRecord(deps.secretStore, signInKey(deps.instance));
+  if (!rec) return null;
+  const client = await identityClient(deps.homeDir, deps.env, deps.instance);
+  if (rec.clientId !== client.clientId) return null;
+  return {
+    store: deps.secretStore.kind,
+    expiresAt: rec.expiresAt,
+    refreshUntil: rec.refreshToken ? rec.refreshExpiresAt : null,
+  };
 }
 
 /** Forgets this computer's sign-in. True when there was one. */

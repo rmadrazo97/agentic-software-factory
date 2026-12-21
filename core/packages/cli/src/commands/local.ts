@@ -4,6 +4,7 @@ import { type ApiClient, ApiError, DEFAULT_INSTANCE } from '@asf/api';
 import { connect, withPersonDecisions } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
+import { carriedToken, fromGitHubOn, signedOutLines, signInNow, signOutHere } from '../person.js';
 import { line, renderFactoryStatus } from '../render.js';
 import { dropUserToken, getUserToken, markActAsPerson } from '../user-token.js';
 
@@ -114,14 +115,46 @@ export async function upCommand(deps: CliDeps, extra: readonly string[]): Promis
  * level their host teams give them now (not as the owner whose API token the host holds).
  */
 export async function loginCommand(deps: CliDeps): Promise<ExitCode> {
+  // Sign-in [13]: with `access.fromGitHub` on, the GitHub sign-in of this computer (keychain,
+  // refreshed while used). The switch is read from the service; unreachable reads as off.
+  if (await loginSwitch(deps)) {
+    if (await carriedToken(deps)) {
+      deps.io.out('Already signed in with GitHub on this computer. `factory logout` signs out.');
+      return EXIT.ok;
+    }
+    await signInNow(deps);
+    deps.io.out('Signed in: this CLI now acts as you, with your GitHub role on each repo, until `factory logout`.');
+    return EXIT.ok;
+  }
   await getUserToken(deps);
   await markActAsPerson(deps.homeDir, deps.instance);
   deps.io.out('Signed in: this CLI now acts as you, at your level, until the token expires or `factory logout`.');
   return EXIT.ok;
 }
 
+async function loginSwitch(deps: CliDeps): Promise<boolean> {
+  let client: ApiClient;
+  try {
+    client = (await connect(deps)).client;
+  } catch {
+    return false;
+  }
+  return fromGitHubOn(deps, client);
+}
+
+/**
+ * Drops the 8-hour file and, when this computer signed in with GitHub (item 12's keychain
+ * sign-in), deletes that too. Needs no service. It cannot revoke at GitHub: that needs the sign-in
+ * app's client secret, which the CLI never holds, so it says so and names where to revoke.
+ */
 export async function logoutCommand(deps: CliDeps): Promise<ExitCode> {
   const dropped = await dropUserToken(deps.homeDir, deps.instance);
+  const signedOut = await signOutHere(deps);
+  if (signedOut) {
+    for (const l of signedOutLines(signedOut.store)) deps.io.out(l);
+    if (dropped) deps.io.out('Dropped the cached GitHub token as well.');
+    return EXIT.ok;
+  }
   deps.io.out(dropped ? 'Dropped the cached GitHub token.' : 'No cached GitHub token.');
   return EXIT.ok;
 }

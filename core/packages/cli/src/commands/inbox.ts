@@ -4,6 +4,7 @@ import { type ActionOutput, type ApiClient, HISTORY_STATES, type HistoryState } 
 import { InvalidArgumentError } from 'commander';
 import type { CliDeps } from '../deps.js';
 import { EXIT, type ExitCode } from '../errors.js';
+import { fromGitHubOn, whoamiSignInLines } from '../person.js';
 import { line } from '../render.js';
 
 export function renderWhoami(w: ActionOutput<'whoami'>): string {
@@ -20,7 +21,14 @@ export function renderWhoami(w: ActionOutput<'whoami'>): string {
 
 export async function whoamiCommand(deps: CliDeps, client: ApiClient, o: { json?: boolean }): Promise<ExitCode> {
   const w = await client.whoami({});
-  deps.io.out(o.json ? JSON.stringify(w, null, 2) : renderWhoami(w));
+  if (o.json) {
+    deps.io.out(JSON.stringify(w, null, 2));
+    return EXIT.ok;
+  }
+  // Sign-in [13]: with `access.fromGitHub` on, also the GitHub sign-in on this computer. The
+  // service's answer names no repo role yet, so the lines say roles are not read here.
+  const extra = (await fromGitHubOn(deps, client)) ? await whoamiSignInLines(deps) : [];
+  deps.io.out([renderWhoami(w), ...extra].join('\n'));
   return EXIT.ok;
 }
 
