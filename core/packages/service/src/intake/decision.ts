@@ -144,7 +144,9 @@ export async function cliOwnerOnly(
   // item's repository decides (the table's `write`), read live. Off: the owner check below, unchanged.
   if (rolesOn(ctx)) return cliRoleGate(ctx, action, caller, item);
   const owner = ctx.config.owner;
-  let isOwner = caller.owner.id === owner.id;
+  // A verified person who is not the owner is never the owner, whatever the door's level check gave
+  // (sign-in plan item 7: a call the door let through while the switch was on, if it went off since).
+  let isOwner = caller.owner.id === owner.id && (caller.user === undefined || caller.user.id === owner.id);
   if (isOwner && caller.person) {
     isOwner = caller.person.opaqueId === (await ctx.store.personId(owner.id)).id;
   }

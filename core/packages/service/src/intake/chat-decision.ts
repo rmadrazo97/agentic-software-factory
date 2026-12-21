@@ -343,7 +343,14 @@ export async function chatConfirm(
         answers: (questions) => adjustAnswers(questions, answers, ctx.mask),
       }
     : undefined;
-  const out = await handleChatAccept(ctx, { key: item.key, version: live.version, sha256: live.sha256 }, g.caller, as);
+  // Sign-in plan item 7: with `access.fromGitHub` on, the accept is the linked decider's whose role passed.
+  const out = await handleChatAccept(
+    ctx,
+    { key: item.key, version: live.version, sha256: live.sha256 },
+    g.caller,
+    as,
+    rolesOn(ctx) ? who.forgeId : undefined,
+  );
   ctx.log.info('intake.chat.accepted', { key: item.key, version: live.version, adjust: answers !== null });
   return { kind: 'decided', key: out.key, runId: out.runId, state: 'queued' };
 }

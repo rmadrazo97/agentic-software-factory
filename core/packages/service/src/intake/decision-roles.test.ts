@@ -77,6 +77,13 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
     }
   });
 
+  it('off: a CLI call naming a verified person who is not the owner is never the owner, even with no level person', async () => {
+    const d = await drafted(w);
+    const e = await refusal(w.http.call('cancel', { key: d.key }, cliAs(HOLDER)));
+    expect(e.rule).toBe('not-owner');
+    expect(await w.db.store.getWorkItem(d.item.id)).toMatchObject({ state: 'triaged' });
+  });
+
   it('on, CLI: a collaborator with write cancels; the row names their opaque ID @cli', async () => {
     holderRole('write');
     await withRoles(async () => {

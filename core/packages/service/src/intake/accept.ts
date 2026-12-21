@@ -459,11 +459,12 @@ async function handleConsoleAccept(
           actor === 'service' ? { door: 'console' } : {},
         );
   }
-  if (user.login.toLowerCase() !== owner.login.toLowerCase()) {
+  if (user.id === owner.id && user.login.toLowerCase() !== owner.login.toLowerCase()) {
     // R-L (owner rename): the forge ID is authoritative; the login is only checked for a warning.
     ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
   }
-  // From here the caller is the verified owner at `@console` (`caller.actor`), as on the CLI.
+  // From here the caller is the verified owner at `@console` (`caller.actor`), as on the CLI, or
+  // (`access.fromGitHub` on) a verified person whose role passed, named by their opaque ID.
   const onboarding = brief.body.route === 'onboard';
   if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
     throw await refuse(ctx, caller, item.id, R.route);
@@ -496,6 +497,11 @@ export async function handleChatAccept(
   input: { key: string; version: number; sha256: string },
   caller: Caller,
   as?: AcceptAs,
+  /**
+   * Sign-in plan item 7: the forge ID of the person who accepts, the linked decider whose role the
+   * chat route checked (`access.fromGitHub` on). Absent: the configured owner, as before.
+   */
+  acceptorId?: number,
 ): Promise<ActionOutput<'accept'>> {
   const withAs: AcceptCaller = as ? { ...caller, as } : caller;
   const owner = ctx.config.owner;
@@ -521,7 +527,13 @@ export async function handleChatAccept(
   const target = onboarding
     ? await onboardTarget(ctx, withAs, item, config)
     : await appTarget(ctx, withAs, item, config);
-  return completeAccept(ctx, withAs, { place: 'chat', item, brief, mode, target, onboarding, now }, input, owner.id);
+  return completeAccept(
+    ctx,
+    withAs,
+    { place: 'chat', item, brief, mode, target, onboarding, now },
+    input,
+    acceptorId ?? owner.id,
+  );
 }
 
 /**
