@@ -10,13 +10,15 @@
 // - Fail closed: a forge error, a forge with no `permission`, or an answer off its shape is
 //   `unreadable`, never a role, and is never cached. An expired entry is never served when GitHub is
 //   down. Known gap: the GitHub adapter's collaborator check still answers "not a collaborator" on
-//   any error, so that failure reads as `none` (still refused, but cached for reads) until the
-//   adapter throws on anything but 404. Fix that before plan item 8.
+//   any error, so that failure reads as `none` (still refused, but cached for reads up to 60 s)
+//   until the adapter throws on anything but 404 (left open by plan item 8: that change would also
+//   reach the levels' `permission` read while the switch is off).
 // - Only `roleName` counts, never the legacy `permission` (a public repository answers `read` for any
 //   account; `roleName` is `read` only for a confirmed collaborator, spike §1).
 //
 // Behind `access.fromGitHub`: with the switch off (the default) every reading is `off` and the forge
-// is never called, so the owner stays the only decider and nothing changes. Nothing calls this yet.
+// is never called, so the owner stays the only decider and nothing changes. Read by the decision
+// gates (plan item 7, `intake/decision-role.ts`) and the run-control and read gates (item 8, `role-gate.ts`).
 import { GITHUB_ROLES, type GitHubRole, type Repo } from '@asf/api';
 import type { ForgePeople } from './types.js';
 
