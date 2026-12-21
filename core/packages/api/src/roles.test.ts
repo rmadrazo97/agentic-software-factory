@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION_NAMES, OPTIONAL_ACTION_NAMES, UNDO_ACTION } from './actions.js';
+import { ACTION_NAMES, OPTIONAL_ACTION_NAMES, TEAM_CHAT_DECISION_NAMES, UNDO_ACTION } from './actions.js';
 import {
   ACTION_ROLES,
+  CHAT_DECISION_ROLE_AS,
   GITHUB_ROLES,
   GitHubRoleSchema,
   type RoleAction,
@@ -43,10 +44,10 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
 
   it('kill and resume need what their input reaches', () => {
     expect(roleNeedFor('kill', { key: 'ASF-1' })).toEqual({ scope: 'app', role: 'write' });
-    expect(roleNeedFor('kill', { app: 'shop' })).toEqual({ scope: 'app', role: 'maintain' });
+    expect(roleNeedFor('kill', { app: 'shop' })).toEqual({ scope: 'app', role: 'maintain', orFactory: 'admin' });
     expect(roleNeedFor('kill', { all: true })).toEqual({ scope: 'factory', role: 'admin' });
     expect(roleNeedFor('resume', {})).toEqual({ scope: 'factory', role: 'maintain' });
-    expect(roleNeedFor('resume', { app: 'shop' })).toEqual({ scope: 'app', role: 'maintain' });
+    expect(roleNeedFor('resume', { app: 'shop' })).toEqual({ scope: 'app', role: 'maintain', orFactory: 'maintain' });
   });
 
   it('an unknown input shape fails closed to the control repository admin', () => {
@@ -57,7 +58,11 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
 
   it('an input holding two kill shapes gets the wider need', () => {
     expect(roleNeedFor('kill', { key: 'ASF-1', all: true })).toEqual({ scope: 'factory', role: 'admin' });
-    expect(roleNeedFor('kill', { key: 'ASF-1', app: 'shop' })).toEqual({ scope: 'app', role: 'maintain' });
+    expect(roleNeedFor('kill', { key: 'ASF-1', app: 'shop' })).toEqual({
+      scope: 'app',
+      role: 'maintain',
+      orFactory: 'admin',
+    });
     expect(roleNeedFor('resume', { app: 'shop', extra: 1 })).toEqual({ scope: 'factory', role: 'maintain' });
   });
 
@@ -95,6 +100,30 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
     expect(roleMeets(roleNeedFor('undo'), f)).toBe(true);
     expect(roleMeets(roleNeedFor('takeover'), f)).toBe(true);
     expect(roleMeets(roleNeedFor('kill', { all: true }), f)).toBe(true);
+    expect(roleMeets(roleNeedFor('kill', { app: 'shop' }), f)).toBe(true);
+    expect(roleMeets(roleNeedFor('resume', { app: 'shop' }), f)).toBe(true);
+  });
+
+  it('factory reads that carry rows of several apps filter them by the app role', () => {
+    expect(roleNeedFor('digest')).toEqual({ scope: 'factory', role: 'read', rowsByApp: 'read' });
+    expect(roleNeedFor('operations')).toEqual({ scope: 'factory', role: 'read', rowsByApp: 'read' });
+    expect(roleNeedFor('slots')).toEqual({ scope: 'factory', role: 'maintain', rowsByApp: 'read' });
+    expect(roleNeedFor('replay')).toEqual({ scope: 'factory', role: 'maintain', rowsByApp: 'maintain' });
+  });
+
+  it('orFactory below admin does not reach admin-only actions', () => {
+    const m = { appRole: null, factoryRole: 'maintain' } as const;
+    expect(roleMeets(roleNeedFor('undo'), m)).toBe(false);
+    expect(roleMeets(roleNeedFor('takeover'), m)).toBe(false);
+    expect(roleMeets(roleNeedFor('kill', { app: 'shop' }), m)).toBe(false);
+    expect(roleMeets(roleNeedFor('resume', { app: 'shop' }), m)).toBe(true);
+    expect(roleMeets(roleNeedFor('resume', { app: 'shop' }), { factoryRole: 'write' })).toBe(false);
+  });
+
+  it('every team chat decision route counts as a catalogue action', () => {
+    expect(Object.keys(CHAT_DECISION_ROLE_AS).sort()).toEqual([...TEAM_CHAT_DECISION_NAMES].sort());
+    expect(roleNeedFor(CHAT_DECISION_ROLE_AS.confirm)).toEqual({ scope: 'app', role: 'write' });
+    expect(roleNeedFor(CHAT_DECISION_ROLE_AS.decisionDoor)).toEqual({ scope: 'person' });
   });
 
   it('onboard needs write on the control repository and admin on the repository it names', () => {
@@ -109,7 +138,13 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
     for (const a of Object.keys(ACTION_ROLES) as RoleAction[]) {
       const need = roleNeedFor(a, {});
       if (need.scope === 'person') expect(['whoami', 'chatWhoami', 'chatLinkCode', 'chatUnlink']).toContain(a);
-      else expect(GITHUB_ROLES).toContain(need.role);
+      else expect(['app', 'apps', 'factory']).toContain(need.scope);
+    }
+    const persons = (Object.keys(ACTION_ROLES) as RoleAction[]).filter((a) => roleNeedFor(a, {}).scope === 'person');
+    expect(persons.sort()).toEqual(['chatLinkCode', 'chatUnlink', 'chatWhoami', 'whoami']);
+    for (const a of Object.keys(ACTION_ROLES) as RoleAction[]) {
+      const need = roleNeedFor(a, {});
+      if (need.scope !== 'person') expect(roleMeets(need, {})).toBe(false);
     }
   });
 });

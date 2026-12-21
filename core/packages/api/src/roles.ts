@@ -5,7 +5,7 @@
 // type and the table of what each action needs. Nothing reads it until `access.fromGitHub` is on
 // (plan items 4 to 9); while it is off the owner stays the only decider and nothing changes.
 import { z } from 'zod';
-import type { ActionName, OptionalActionName } from './actions.js';
+import type { ActionName, OptionalActionName, TeamChatDecisionName } from './actions.js';
 
 /**
  * GitHub's repository roles, weakest first. A custom role counts as its base role. On a personal
@@ -28,6 +28,7 @@ export function roleAtLeast(held: GitHubRole | null, needed: GitHubRole): boolea
  * - `app`: the repository of the one app the input names, or the app of the item its `key` names.
  * - `apps`: a read across apps. Each row is shown only for an app on whose repository the person
  *   holds the role; the control repository opens no app (§5.5).
+ * An `app` action whose input names no app (`getStepInput` without `key`) is refused to a person.
  * - `factory`: the control repository.
  * - `person`: any signed-in person, no role (what they may do, and the "ask for access" page).
  */
@@ -40,6 +41,13 @@ export type RoleScope = (typeof ROLE_SCOPES)[number];
  * takeover anywhere"). `target`: a role the person must also hold on the repository the input
  * names (`onboard`: "a repo they admin"). `andApp`: a role the person must also hold on the
  * repository of the app the input names (a factory view of one app: the control repo opens no app).
+ * `rowsByApp`: a factory-scoped action whose answer carries rows of several apps (item keys, kinds,
+ * branches, paused apps) or acts on several apps (`replay`). The gate keeps only the rows, or acts
+ * only on the apps, on whose repository the person holds this role: the control repo opens no app.
+ *
+ * The table does not say whether a call changes state. A change reads the role live and a read may
+ * use a cache of at most 60 s (§5.6), but `mutates` is not that line (`config {refresh}` applies,
+ * `digest {claimPost}` writes a row): the gate decides per call, not per row.
  */
 export type RoleNeed =
   | { readonly scope: 'person' }
@@ -49,6 +57,7 @@ export type RoleNeed =
       readonly orFactory?: GitHubRole;
       readonly target?: GitHubRole;
       readonly andApp?: GitHubRole;
+      readonly rowsByApp?: GitHubRole;
     };
 
 /** An action whose need depends on which of its input shapes was sent (`kill`, `resume`). */
@@ -56,7 +65,7 @@ export interface RoleNeedByInput {
   readonly byInput: Readonly<Record<string, RoleNeed>>;
 }
 
-/** Every action a person invokes: the catalogue, the optional actions and `undo`. */
+/** The catalogue, the optional actions and `undo`; the team chat routes map onto these (below). */
 export type RoleAction = ActionName | OptionalActionName | 'undo';
 
 const person = { scope: 'person' } as const;
@@ -76,8 +85,13 @@ const factory = (role: GitHubRole) => ({ scope: 'factory', role }) as const;
  *   name an app, also that app's `read`.
  * - `machines`, `slots` and `vmToolchains` are the control repository's `maintain` (§5.5 lists
  *   machines there), reads included.
- * - `replay` names a runner, not an app, so it is the control repository's `maintain`.
- * - `digest` and `operations` are factory-wide, so they are the control repository's `read`.
+ * - `replay` names a runner, not an app, so it is the control repository's `maintain`, and it
+ *   re-runs only apps the person maintains (`rowsByApp`, §5.5 "replay the app").
+ * - `digest` and `operations` are factory-wide, so they are the control repository's `read`; their
+ *   per-app rows (and `slots`' live item keys) are shown only for apps the person reads (`rowsByApp`).
+ * - `config` lists every app's name and repository to a control-repository reader: names, not app data.
+ * - `kill {app}` and `resume {app}` also pass for the control repository's `admin` and `maintain`, so
+ *   an emergency on one app never needs the wider `kill {all}`.
  * - The chat-link actions are `person`: they link an account, and every action after them is checked.
  * A new action fails `tsc` here until it has a row.
  */
@@ -88,7 +102,7 @@ export const ACTION_ROLES = {
   history: apps('read'),
   getStepInput: app('read'),
   config: factory('read'),
-  digest: factory('read'),
+  digest: { ...factory('read'), rowsByApp: 'read' },
   whoami: person,
   // Asking for work.
   request: app('triage'),
@@ -103,7 +117,7 @@ export const ACTION_ROLES = {
   kill: {
     byInput: {
       key: app('write'),
-      app: app('maintain'),
+      app: { ...app('maintain'), orFactory: 'admin' },
       all: factory('admin'),
     },
   },
@@ -111,19 +125,19 @@ export const ACTION_ROLES = {
   resume: {
     byInput: {
       all: factory('maintain'),
-      app: app('maintain'),
+      app: { ...app('maintain'), orFactory: 'maintain' },
     },
   },
-  replay: factory('maintain'),
+  replay: { ...factory('maintain'), rowsByApp: 'maintain' },
   takeover: { ...app('admin'), orFactory: 'admin' },
   undo: { ...app('admin'), orFactory: 'admin' },
   // Factory-wide.
   onboard: { ...factory('write'), target: 'admin' },
   settingsPropose: factory('write'),
-  operations: factory('read'),
+  operations: { ...factory('read'), rowsByApp: 'read' },
   machines: factory('maintain'),
   vmToolchains: factory('maintain'),
-  slots: factory('maintain'),
+  slots: { ...factory('maintain'), rowsByApp: 'read' },
   // The factory's view of one app.
   pipeline: { ...factory('read'), andApp: 'read' },
   skills: { ...factory('read'), andApp: 'read' },
@@ -139,6 +153,22 @@ export const ACTION_ROLES = {
   chatLinkCode: person,
   chatUnlink: person,
 } as const satisfies Record<RoleAction, RoleNeed | RoleNeedByInput>;
+
+/**
+ * The team chat door's decision routes (`TEAM_CHAT_DECISION_ACTIONS`) have no `levelAs`: today the
+ * configured-owner check gates them. Each counts as the action it stands for, so the gate that
+ * replaces that check (plan item 7) has a row: `confirm` accepts, and `decisionDoor` only reads.
+ * (`TEAM_CHAT_ACTIONS` map through their own `levelAs`, and the raw item routes, `visuals` and
+ * `explain`, need `read` on the item's app.)
+ */
+export const CHAT_DECISION_ROLE_AS = {
+  decisionDoor: 'whoami',
+  accept: 'accept',
+  adjust: 'adjust',
+  confirm: 'accept',
+  cancel: 'cancel',
+  answer: 'answer',
+} as const satisfies Record<TeamChatDecisionName, RoleAction>;
 
 /**
  * The need of one call. `kill`: `{all}`, `{app}` or `{key}`, the widest key first, so an input
@@ -160,7 +190,7 @@ export function roleNeedFor(action: RoleAction, input?: unknown): RoleNeed {
 }
 
 /**
- * Whether the roles held meet a need. `appRole` is the role on the app's repository (`app`, each
+ * Whether the roles held meet a need. `rowsByApp` is not checked here: the gate filters rows per app. `appRole` is the role on the app's repository (`app`, each
  * app for `apps`, and `andApp`), `factoryRole` on the control repository, `targetRole` on the
  * repository an `onboard` names. `null` or absent holds nothing.
  */
