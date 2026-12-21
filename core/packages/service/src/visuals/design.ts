@@ -14,6 +14,7 @@
 // logged.
 import { DESIGN_VISUAL_NAME, designProblem, type RedactField } from '@asf/api';
 import type { ServiceContext } from '../context.js';
+import { TRIAGE_TEXT_MAX } from '../items/text.js';
 
 /** Where a step finds the design, under its kit folder. */
 export const DESIGN_KIT_PATH = 'design/design.html';
@@ -53,14 +54,15 @@ type DesignCtx = Pick<ServiceContext, 'visuals' | 'mask' | 'log'> & Partial<Pick
 export async function designForStep(
   ctx: DesignCtx,
   workItemId: string,
-  key: string | null,
+  /** What the log names when the design is left out: the item's key (triage) or the run (spec, build). */
+  about: { readonly key?: string; readonly run?: string },
   /** Wraps the store read only (triage: the tracker item queue); the checks and redactor run outside it. */
   around: <T>(read: () => Promise<T>) => Promise<T> = (read) => read(),
 ): Promise<string | null> {
   const visuals = ctx.visuals;
   if (!visuals) return null;
-  const drop = (why: string): null => {
-    ctx.log.warn('design.left_out', { ...(key ? { key } : {}), why });
+  const drop = (why: string, more: Record<string, string> = {}): null => {
+    ctx.log.warn('design.left_out', { ...about, why, ...more });
     return null;
   };
   let stored: { kind: string; stepKind: string; body: string } | undefined;
@@ -76,17 +78,53 @@ export async function designForStep(
   if (before) return drop(before);
   body = ctx.mask(body);
   if (ctx.redactor) {
-    try {
-      const r = await ctx.redactor.redact({ field: DESIGN_REDACT_FIELD, text: body });
-      if (r?.ok !== true || typeof r.text !== 'string') return drop('redactor');
-      body = ctx.mask(r.text);
-    } catch {
-      return drop('redactor');
+    // A design (up to 32 KiB) can be longer than the redactor takes at once (Presidio's `maxChars`,
+    // which wiring only holds at `TRIAGE_TEXT_MAX` or more), so it is redacted in pieces no longer
+    // than that, each cut after a line end or a tag; any piece that fails leaves the whole design out.
+    const out: string[] = [];
+    for (const piece of redactPieces(body)) {
+      try {
+        const r = await ctx.redactor.redact({ field: DESIGN_REDACT_FIELD, text: piece });
+        if (r?.ok !== true || typeof r.text !== 'string') {
+          const reason = r?.ok === false && /^[a-z0-9-]{1,40}$/u.test(String(r.reason)) ? String(r.reason) : 'unknown';
+          return drop('redactor', { reason });
+        }
+        out.push(r.text);
+      } catch {
+        return drop('redactor', { reason: 'threw' });
+      }
     }
+    body = ctx.mask(out.join(''));
   }
   const after = designProblem(body);
   if (after) return drop(after);
   return body;
+}
+
+/** The longest piece of a design sent to the redactor at once: the triage text cap wiring requires. */
+export const DESIGN_REDACT_PIECE = TRIAGE_TEXT_MAX;
+
+/**
+ * The design in pieces of at most `DESIGN_REDACT_PIECE` units that join back to it, each cut just
+ * after the last line end or `>` in its second half, else never inside a surrogate pair. Pure.
+ */
+export function redactPieces(body: string): string[] {
+  const out: string[] = [];
+  let at = 0;
+  while (body.length - at > DESIGN_REDACT_PIECE) {
+    let end = at + DESIGN_REDACT_PIECE;
+    const window = body.slice(at, end);
+    const soft = Math.max(window.lastIndexOf('\n'), window.lastIndexOf('>'));
+    if (soft >= DESIGN_REDACT_PIECE / 2) end = at + soft + 1;
+    else {
+      const c = body.charCodeAt(end - 1);
+      if (c >= 0xd800 && c <= 0xdbff) end -= 1;
+    }
+    out.push(body.slice(at, end));
+    at = end;
+  }
+  out.push(body.slice(at));
+  return out;
 }
 
 /**
@@ -105,11 +143,28 @@ export function withDesignKit(
   };
 }
 
-/** The request text with the tracker's design line taken out: the store, not the issue body, says whether there is a design. Pure. */
+/**
+ * The request text with the tracker's design line taken out: the store, not the issue body, says
+ * whether there is a design. Only the line `request` appends, at the very end after a blank line
+ * (trailing white space allowed); the same words anywhere else are the requester's and stay. Pure.
+ */
 export function withoutDesignLines(text: string, lines: readonly string[]): string {
-  let out = text;
-  for (const line of lines) out = out.split(`\n\n${line}`).join('').split(line).join('');
-  return out;
+  const trimmed = text.replace(/\s+$/u, '');
+  for (const line of lines) {
+    for (const sep of ['\n\n', '\r\n\r\n']) {
+      if (trimmed.endsWith(`${sep}${line}`)) return trimmed.slice(0, trimmed.length - sep.length - line.length);
+    }
+  }
+  return text;
+}
+
+/**
+ * The design as triage reads it: its `<head>` and `<style>` blocks left out, so a page with much
+ * CSS still shows triage what it shows a person within `DESIGN_TRIAGE_MAX`. Run it before any
+ * neutraliser (taking text out can join what was apart). Pure; never longer.
+ */
+export function triageViewOf(design: string): string {
+  return design.replace(/<head\b[\s\S]*?<\/head\s*>/giu, '').replace(/<style\b[\s\S]*?<\/style\s*>/giu, '');
 }
 
 /**

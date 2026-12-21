@@ -38,7 +38,7 @@ import { serialItems } from '../items/lock.js'; // NP-D3
 import { TRIAGE_TEXT_MAX, triageTextOf } from '../items/text.js';
 import { type NotesOff, neutraliseNoteFrames, notesOrWhyNot, type TriageNotes } from '../notes/index.js';
 import { StepDeferred } from '../run/places.js';
-import { designForStep, withoutDesignLines, withTriageDesign } from '../visuals/design.js'; // NP-D3
+import { designForStep, triageViewOf, withoutDesignLines, withTriageDesign } from '../visuals/design.js'; // NP-D3
 import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js';
 import { DAY_MS, requestApp } from './common.js';
@@ -705,10 +705,11 @@ export async function retriageWithAnswer(
  */
 async function withItemDesign(ctx: ServiceContext, item: WorkItem, text: string): Promise<string> {
   if (!ctx.factory.current()?.addOnPacks?.visual) return text;
-  const design = await designForStep(ctx, item.id, item.key, (read) => serialItems(ctx.tracker, read));
+  const design = await designForStep(ctx, item.id, { key: item.key }, (read) => serialItems(ctx.tracker, read));
   if (design === null) return text;
   ctx.log.info('intake.triage.design', { key: item.key });
-  // Issue #69: a settled-decisions heading or rounds footer in the design is not ours either.
-  return withTriageDesign(text, neutraliseMarkers(design), `\n\n---\n${SETTLED_HEADING}`);
+  // Issue #69: a settled-decisions heading or rounds footer in the design is not ours either. The
+  // head and styles go first (triage sees the page's content within its cap), then the neutralisers.
+  return withTriageDesign(text, neutraliseMarkers(triageViewOf(design)), `\n\n---\n${SETTLED_HEADING}`);
 }
 // ---- end NP-D3 ----

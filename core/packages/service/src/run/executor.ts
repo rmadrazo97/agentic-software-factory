@@ -537,7 +537,7 @@ export class Executor implements StepExecutor {
         // with one fixed line naming it as data, while the visual pack is pinned (the design's switch).
         // None, expired or failing a check: the step as before.
         if ((i.kind === 'spec' || i.kind === 'build') && replay === null && config.addOnPacks?.visual) {
-          const design = await designForStep(ctx, run.workItemId, null);
+          const design = await designForStep(ctx, run.workItemId, { run: run.id });
           if (design !== null) {
             const d = withDesignKit(kitText, design, KIT_DIR_FROM_CWD);
             kitText = d.kitText;
