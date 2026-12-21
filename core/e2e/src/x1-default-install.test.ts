@@ -284,6 +284,12 @@
 // `deploy {state, sha}`, the check named `deploy` on the merge commit. Only the `status` output
 // schema's hash moved; every input, every other output and every MCP tool's listed schema are
 // unchanged. Re-recorded for that output only, on the owner's yes (2026-12-21).
+//
+// A design with a request (NP-D1, new-product spec §2.2): `request` gains an optional
+// `design {kind: 'html', body}` (≤ 32 KiB, checked as an HTML visual plus hidden text; a bad one
+// refuses the request). Only the `request` input hash and the `request` MCP tool's listed schema
+// moved; every other input, every output and every other MCP tool's listed schema are unchanged.
+// Re-recorded for those two only, on the owner's yes (2026-12-21).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

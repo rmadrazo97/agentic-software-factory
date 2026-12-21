@@ -303,7 +303,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
       "output": "366a96da6b91be007f766899e456c36749b5717441769e9ad49ea7f2e337567e",
     },
     "request": {
-      "input": "34452571e28f5a542e148059c2c125c0cdff17ab120bc0a939fd5bd24a41844c",
+      "input": "11438fce852be46ffe89c5d2ea8febfb5c999f8e1226c3fd8834f677144c0f6e",
       "output": "53fce087ac5a326620f2a582ce025f222d6bea352f12795586957c99a9480c8a",
     },
     "resume": {
@@ -342,7 +342,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     "pause": "32062bdb9024160d3b9816f12ba2f337808ee107449f8bf08d55b0026944f51e",
     "raise": "9c6edee6334d052faad62c658080ec79e0261d87e4b3c4573fea460365ebbe11",
     "replay": "7a75b03a180f5eb6b259327f4ae8bf50f6dbbe958fb94e0f18ffeae57d639ccc",
-    "request": "34452571e28f5a542e148059c2c125c0cdff17ab120bc0a939fd5bd24a41844c",
+    "request": "11438fce852be46ffe89c5d2ea8febfb5c999f8e1226c3fd8834f677144c0f6e",
     "resume": "1554250c4dc3afa72fbaf6c74d0ca45109b170897d23a5e64e4b1780c7e94786",
     "retry": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
     "status": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
