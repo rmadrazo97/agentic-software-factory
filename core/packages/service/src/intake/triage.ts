@@ -34,13 +34,16 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
+import { serialItems } from '../items/lock.js'; // NP-D3
 import { TRIAGE_TEXT_MAX, triageTextOf } from '../items/text.js';
 import { type NotesOff, neutraliseNoteFrames, notesOrWhyNot, type TriageNotes } from '../notes/index.js';
 import { StepDeferred } from '../run/places.js';
+import { designForStep, withoutDesignLines, withTriageDesign } from '../visuals/design.js'; // NP-D3
 import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js';
 import { DAY_MS, requestApp } from './common.js';
 import { isAgentItem, isTrackerItem, mayTriage } from './raised.js';
+import { DESIGN_TRACKER_LINES } from './request.js'; // NP-D3
 
 /** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */
 export const TRIAGE_BUDGET_MS = 10 * 60 * 1000;
@@ -206,6 +209,7 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       text = ctx.mask(r.text);
     }
     // ---- end v1.x PRS ----
+    text = await withItemDesign(ctx, item, text); // NP-D3
     const ran = await runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));
     // A deferred triage started nothing: the next item may still start (at 80% the owner's own
     // request goes ahead of an agent-raised item that waits).
@@ -232,7 +236,9 @@ async function requestTextOf(
       return 'unavailable';
     }
     if (!read.ok) return { fail: read.why === 'hidden-text' ? 'hidden-text' : 'expired' };
-    return read.text;
+    // NP-D3: the issue's design line is not evidence of a design (a save can fail after the issue
+    // exists, and anyone can type it); the store says, `withItemDesign`.
+    return withoutDesignLines(read.text, DESIGN_TRACKER_LINES);
   }
   // v0.8 (inv-70): an agent item's words are its `raised` row (they expire as before); the
   // service holds no other item text, so any other untracked item has none to triage.
@@ -684,6 +690,21 @@ export async function retriageWithAnswer(
     if (!r.ok) return 'deferred';
     text = ctx.mask(r.text);
   }
+  text = await withItemDesign(ctx, item, text); // NP-D3
   return runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));
 }
 // ---- end AU-2 ----
+
+// ---- NP-D3 (new-product spec §2.2 "Steps"): triage reads the requester's design ----
+/**
+ * Triage's text with the item's design (`withTriageDesign`): before the answered rounds, after the
+ * request, framed by fixed lines and bounded. Triage has no tool, so the design comes on stdin,
+ * never as a file. The design is read under the tracker item queue (`serialItems`), so a request
+ * still storing its design (it is put right after the item row, under that queue) has finished.
+ */
+async function withItemDesign(ctx: ServiceContext, item: WorkItem, text: string): Promise<string> {
+  const design = await serialItems(ctx.tracker, () => designForStep(ctx, item.id, item.key));
+  if (design !== null) ctx.log.info('intake.triage.design', { key: item.key });
+  return withTriageDesign(text, design, `\n\n---\n${SETTLED_HEADING}`);
+}
+// ---- end NP-D3 ----

@@ -4,10 +4,14 @@
 // served raw with the sandbox CSP, a refused design creates nothing (no issue, no item, no log
 // row), the tracker gets one fixed line and never the body, an agent cannot replace it, and the
 // per-item cap never evicts it.
+// NP-D3: triage reads the stored design (masked, framed, after the request), never the issue's
+// line; a design not saved after the issue exists gets a fixed correction comment; a triage that
+// starts while the design is still being stored waits for it.
 import {
   ACTIONS,
   ApiError,
   DESIGN_LIMITS,
+  type DraftBrief,
   type EffectiveConfig,
   HTTP_ACTION_NAMES,
   type HttpActionName,
@@ -19,9 +23,10 @@ import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type ServiceLogger } from '../context.js';
 import { createHttpApi, type HttpApi } from '../http.js';
+import { DESIGN_DATA_LINE, DESIGN_END, DESIGN_START } from '../visuals/design.js';
 import { itemVisuals, recordVisuals } from '../visuals/index.js';
 import { intakeModule } from './index.js';
-import { checkedDesign, DESIGN_TRACKER_LINE, designLines } from './request.js';
+import { checkedDesign, DESIGN_NOT_SAVED_COMMENT, DESIGN_TRACKER_LINE, designLines } from './request.js';
 import {
   caller,
   clockOnDbDay,
@@ -33,6 +38,7 @@ import {
   type TestCtx,
   type TestDb,
 } from './testing/harness.js';
+import { triageNext } from './triage.js';
 
 const PAGE = '<!doctype html><html><head><style>p{color:#111}</style></head><body><p>My invoice page</p></body></html>';
 const SECRET = 'sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -288,5 +294,140 @@ describe.skipIf(!hasDatabase)('request with a design, on the store', () => {
     } finally {
       (t.ctx as { visuals?: VisualStore }).visuals = store;
     }
+  });
+});
+
+// ---- NP-D3: triage reads the design from the store, never from the issue's line ----
+describe.skipIf(!hasDatabase)('triage reads the design (NP-D3)', () => {
+  let db: TestDb;
+  let forge: FakeForge;
+  let t: TestCtx;
+  let http: RecordingHttp;
+  let store: VisualStore;
+  const BRIEF: DraftBrief = {
+    route: 'direct',
+    title: 'Add Pay now to invoices',
+    intent: 'Invoices get a Pay now button.',
+    acceptance: ['Each invoice shows Pay now'],
+    questions: [],
+  };
+
+  beforeAll(async () => {
+    db = await freshDatabase('design3');
+    forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'README.md': '# app\n' });
+    const config = effectiveConfig({ 'my-app': repo });
+    t = makeCtx({
+      store: db.store,
+      forge,
+      config: { ...config, addOnPacks: { visual: PIN } },
+      controlRepo: repo,
+      clock: clockOnDbDay(),
+    });
+    store = (db.store as unknown as { visuals: VisualStore }).visuals;
+    (t.ctx as { visuals?: VisualStore }).visuals = store;
+    http = new RecordingHttp();
+    intakeModule.register(t.ctx, http);
+  }, 60_000);
+  afterAll(async () => {
+    await db?.drop();
+    await forge?.cleanup();
+  });
+  afterEach(() => {
+    (t.ctx as { visuals?: VisualStore }).visuals = store;
+    t.tracker.commentsFail = false;
+  });
+
+  const request = (design?: { kind: 'html'; body: string }, text = 'Add Pay now to invoices') =>
+    http.call('request', { app: 'my-app', text, ...(design ? { design } : {}) }, caller('cli')) as Promise<{
+      key: string;
+    }>;
+  /** Triages every `created` item; the stdin of `key`'s triage step. */
+  const triagedStdin = async (key: string): Promise<string> => {
+    const id = (await db.store.getWorkItemByKey(key))?.id;
+    for (let n = 0; n < 20; n++) {
+      t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+      if ((await triageNext(t.ctx)) === null) break;
+    }
+    const req = t.steps.requests.filter((r) => r.workItemId === id).at(-1);
+    if (!req) throw new Error(`no triage step for ${key}`);
+    return req.stdinText;
+  };
+
+  it('the design reaches triage masked, between the fixed lines, after the request; the issue line does not', async () => {
+    const { key } = await request(html(`${PAGE}<p>${SECRET}</p>`));
+    expect(t.tracker.written.find((w) => w.key === key)?.text).toContain(DESIGN_TRACKER_LINE);
+    const stdin = await triagedStdin(key);
+    const at = stdin.indexOf(DESIGN_START);
+    expect(at).toBeGreaterThan(stdin.indexOf('Add Pay now to invoices'));
+    const frame = stdin.slice(at, stdin.indexOf(DESIGN_END) + DESIGN_END.length);
+    expect(frame.startsWith(`${DESIGN_START}\n${DESIGN_DATA_LINE}\n${PAGE}<p>[`)).toBe(true);
+    expect(frame.endsWith(`]</p>\n${DESIGN_END}`)).toBe(true);
+    expect(stdin).not.toContain(SECRET);
+    expect(stdin).not.toContain(DESIGN_TRACKER_LINE);
+    expect(t.log.lines.join('\n')).not.toMatch(/My invoice page/);
+  });
+
+  it('a request without a design: no frame, and a typed design line is not taken as one', async () => {
+    const { key } = await request(undefined, `Plain request\n\n${DESIGN_TRACKER_LINE}`);
+    const stdin = await triagedStdin(key);
+    expect(stdin).toContain('Plain request');
+    expect(stdin).not.toContain(DESIGN_START);
+    expect(stdin).not.toContain(DESIGN_TRACKER_LINE);
+  });
+
+  it('a design not saved after the issue exists: a fixed comment corrects the line; triage gets no design', async () => {
+    (t.ctx as { visuals?: VisualStore }).visuals = { ...store, put: async () => Promise.reject(new Error('db down')) };
+    const { key } = await request(html(PAGE));
+    expect(t.tracker.commentsOn(key)).toEqual([DESIGN_NOT_SAVED_COMMENT]);
+    expect(t.log.lines.join('\n')).toContain('intake.request.design_line_corrected');
+    (t.ctx as { visuals?: VisualStore }).visuals = store;
+    const stdin = await triagedStdin(key);
+    expect(stdin).not.toContain(DESIGN_START);
+    expect(stdin).not.toContain(DESIGN_TRACKER_LINE);
+    expect(stdin).not.toContain('My invoice page');
+  });
+
+  it('a correction the tracker refuses is logged; the request still answers created', async () => {
+    (t.ctx as { visuals?: VisualStore }).visuals = { ...store, put: async () => Promise.reject(new Error('db down')) };
+    t.tracker.commentsFail = true;
+    const { key } = await request(html(PAGE));
+    expect(key).toMatch(/-\d+$/);
+    expect(t.tracker.commentsOn(key)).toEqual([]);
+    expect(t.log.lines.join('\n')).toContain('intake.request.design_line_uncorrected');
+  });
+
+  it('triage that starts while the design is still being stored waits for it (the item queue)', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    (t.ctx as { visuals?: VisualStore }).visuals = {
+      ...store,
+      put: async (i) => {
+        await gate;
+        return store.put(i);
+      },
+    };
+    // Nothing else waits for triage, so the next triage is this request's.
+    for (let n = 0; n < 20; n++) {
+      t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+      if ((await triageNext(t.ctx)) === null) break;
+    }
+    const before = (await db.store.listWorkItems({})).length;
+    const pending = request(html(PAGE));
+    for (let n = 0; n < 200 && (await db.store.listWorkItems({})).length === before; n++)
+      await new Promise((r) => setTimeout(r, 5));
+    const created = await db.store.listWorkItems({ states: ['created'] });
+    expect(created.length).toBeGreaterThan(0);
+    t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+    const triaging = triageNext(t.ctx);
+    setTimeout(release, 20);
+    const key = await triaging;
+    const { key: requested } = await pending;
+    expect(key).toBe(requested);
+    const id = (await db.store.getWorkItemByKey(requested))?.id;
+    expect(t.steps.requests.filter((r) => r.workItemId === id).at(-1)?.stdinText).toContain(DESIGN_START);
   });
 });

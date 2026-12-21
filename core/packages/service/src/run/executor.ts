@@ -98,6 +98,7 @@ import { visualKitFor } from '../packs/visual.js'; // AU-19
 // AU-8: an app's attached skills join its steps' kit text.
 import { APP_SKILL_START_RULE, stepSkills, withAppSkills } from '../skills/app-skills.js';
 import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
+import { designForStep, withDesignKit } from '../visuals/design.js'; // NP-D3
 import { explainKitFor } from '../visuals/explain.js'; // AU-20
 import { maliciousRunGuard } from '../watch/watch.js';
 import { withheldFromAlertRun } from './alert-run.js';
@@ -474,7 +475,7 @@ export class Executor implements StepExecutor {
     let stdinText = i.stdinText;
     let packUsed: string = ctx.pack.source?.commit ?? 'builtin';
     let runPack: CorePack | null = null;
-    /** v1.x NPR: the new-product skill's files of a `spec` step while the pack is pinned. */
+    /** v1.x NPR: the new-product skill's files of a `spec` step while the pack is pinned; NP-D3: the design. */
     let npKitFiles: { pathRel: string; content: string; mode: number }[] = [];
     /** An `alert` run's agent tools, from its security pack (never the development lane's). */
     let alertTools: readonly string[] | null = null;
@@ -532,6 +533,16 @@ export class Executor implements StepExecutor {
         const appSkills = await stepSkills(ctx, config, run.app, i.kind, locked.pack);
         if (!appSkills.ok) throw new StartRefused('preflight', [APP_SKILL_START_RULE]);
         kitText = withAppSkills(kitText, run.app, appSkills.skills);
+        // NP-D3: the requester's design, read-only beside the worktree (never in it, never exported),
+        // with one fixed line naming it as data. None, expired or failing a check: the step as before.
+        if ((i.kind === 'spec' || i.kind === 'build') && replay === null && run.workItemId) {
+          const design = await designForStep(ctx, run.workItemId, null);
+          if (design !== null) {
+            const d = withDesignKit(kitText, design, KIT_DIR_FROM_CWD);
+            kitText = d.kitText;
+            npKitFiles = [...npKitFiles, d.file];
+          }
+        }
       }
       packUsed = locked.pack.source?.commit ?? 'builtin';
     }
@@ -969,6 +980,7 @@ export class Executor implements StepExecutor {
       const own = new Set(launch.files.map((f) => f.pathRel));
       const nested = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
       // v1.x NPR: the new-product skill's files join a `spec` step's kit while the pack is pinned.
+      // NP-D3: the requester's design joins a `spec` or `build` step's kit (`kit/design/design.html`).
       const kitFiles = [...(i.kitFiles ?? []), ...npKitFiles];
       if (kitFiles.some((f) => [...own].some((o) => nested(o, f.pathRel))))
         throw new Error('a kit file collides with the harness files');

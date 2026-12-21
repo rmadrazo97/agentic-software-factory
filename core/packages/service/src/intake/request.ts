@@ -13,6 +13,8 @@
 // created, no `request.refused` row). A kept design is stored masked as the item's visual
 // `design` (`stepKind: 'triage'`, no step), as run text that expires; the tracker gets one fixed
 // line and never the body. A deliberate exception to "the service stores no request text".
+// NP-D3: the line names the console's Inbox; when the design cannot be saved after the issue exists,
+// a fixed comment corrects the line, and triage reads the store, never the line.
 import {
   type ActionInput,
   type ActionOutput,
@@ -68,8 +70,21 @@ export async function handleRequest(
 
 // ---- NP-D2 (new-product spec §2.2): the design a person sends with `request` ----
 
-/** The one line the tracker item gets for a design (fixed; the body never goes to the tracker). */
-export const DESIGN_TRACKER_LINE = 'A design is attached; see the console.';
+/**
+ * The one line the tracker item gets for a design (fixed; the body never goes to the tracker). NP-D3:
+ * it names where the design is shown, the item in the console's Inbox.
+ */
+export const DESIGN_TRACKER_LINE = "A design is attached; see this item in the console's Inbox.";
+
+/** NP-D3: every wording of that line an issue may hold (NP-D2's first one too); triage takes each out. */
+export const DESIGN_TRACKER_LINES: readonly string[] = [DESIGN_TRACKER_LINE, 'A design is attached; see the console.'];
+
+/**
+ * NP-D3: the fixed comment that corrects the issue when its design could not be saved after the
+ * issue was created (the body's line is then false; the service never edits an issue body).
+ */
+export const DESIGN_NOT_SAVED_COMMENT =
+  'Correction: the design sent with this request could not be saved, so no design is attached. Send it again with a new request.';
 
 /** The design with CRLF line ends made LF, so a file saved on Windows is not refused for `\r`. */
 export function designLines(body: string): string {
@@ -102,10 +117,12 @@ export function checkedDesign(ctx: Pick<ServiceContext, 'factory' | 'visuals' | 
 /**
  * Stores the checked design as the item's visual `design`, expiring with run text. The tracker
  * item exists already, so a store failure is logged and the request still answers created (the
- * item has no design; a retry would make a second item).
+ * item has no design; a retry would make a second item). NP-D3: the issue's line is then false, so
+ * a fixed comment corrects it (`DESIGN_NOT_SAVED_COMMENT`); a tracker without comments, or a failed
+ * comment, is logged. Triage never trusts the line: it reads the store.
  */
 async function putDesign(
-  ctx: Pick<ServiceContext, 'visuals' | 'clock' | 'log'>,
+  ctx: Pick<ServiceContext, 'visuals' | 'clock' | 'log' | 'tracker'>,
   item: { workItemId: string; key: string },
   body: string,
   masked: boolean,
@@ -130,6 +147,21 @@ async function putDesign(
       key: item.key,
       error: e instanceof Error ? e.name : 'unknown',
     });
+    await correctDesignLine(ctx, item.key);
+  }
+}
+
+/** NP-D3: the fixed correction comment on an issue whose design was not saved. Never throws. */
+async function correctDesignLine(ctx: Pick<ServiceContext, 'tracker' | 'log'>, key: string): Promise<void> {
+  if (!ctx.tracker.comment) {
+    ctx.log.warn('intake.request.design_line_uncorrected', { key, why: 'no-comments' });
+    return;
+  }
+  try {
+    await ctx.tracker.comment(key, DESIGN_NOT_SAVED_COMMENT);
+    ctx.log.info('intake.request.design_line_corrected', { key });
+  } catch (e) {
+    ctx.log.warn('intake.request.design_line_uncorrected', { key, why: e instanceof Error ? e.name : 'unknown' });
   }
 }
 // ---- end NP-D2 ----
