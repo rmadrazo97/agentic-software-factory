@@ -12,6 +12,9 @@
 // them throw `ForgeError('unavailable')` (the fail-closed cases: forge down → non-member, no owner).
 // Item 3b: `failureAnnotations` (`setAnnotations`, on checks set with `setCheck`), and `Pr.mergeSha`.
 // Decision 60: `permission` (`setPermission`; unscripted, the repo's account owner is admin).
+// Console reviews (RV-3): review-client tokens kept apart from sign-in tokens (`addReviewUser`),
+// `verifyReviewSession`, and `submitReview` (a person's review, listed by `reviews`; scripted
+// refusals with `refuseReviews`).
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -41,6 +44,7 @@ import type {
   RepoPermission,
   Review,
   ReviewState,
+  ReviewSubmission,
 } from '../types.js';
 
 interface PrState {
@@ -375,7 +379,15 @@ export class FakeForge implements Forge {
   addReview(
     repo: Repo,
     n: number,
-    r: { authorId: number; state: ReviewState; commitSha?: string; body?: string },
+    r: {
+      authorId: number;
+      state: ReviewState;
+      commitSha?: string;
+      body?: string;
+      authorLogin?: string;
+      submittedAt?: Date;
+      url?: string;
+    },
   ): Review {
     const s = this.state(repo);
     const p = this.pr(repo, n);
@@ -387,6 +399,9 @@ export class FakeForge implements Forge {
       body: r.body ?? '',
     };
     if (!review.commitSha) throw new Error('commitSha required');
+    if (r.authorLogin !== undefined) review.authorLogin = r.authorLogin;
+    if (r.submittedAt !== undefined) review.submittedAt = new Date(r.submittedAt);
+    if (r.url !== undefined) review.url = r.url;
     s.reviews.set(n, [...(s.reviews.get(n) ?? []), review]);
     return review;
   }
@@ -704,7 +719,9 @@ export class FakeForge implements Forge {
 
   async reviews(r: Repo, n: number): Promise<Review[]> {
     this.pr(r, n);
-    return [...(this.state(r).reviews.get(n) ?? [])].map((x) => ({ ...x }));
+    return [...(this.state(r).reviews.get(n) ?? [])].map((x) =>
+      x.submittedAt === undefined ? { ...x } : { ...x, submittedAt: new Date(x.submittedAt) },
+    );
   }
 
   async merge(r: Repo, n: number, expectHeadSha: string, title: string, message?: string): Promise<{ sha: string }> {
@@ -851,6 +868,92 @@ export class FakeForge implements Forge {
       throw new ForgeError('bad-token', 'the user session was not accepted');
     }
     return { login: u.login, id: u.id };
+  }
+
+  // ---- console reviews (RV-3) ----
+
+  /** Review-client tokens: kept apart from `users`, so neither kind passes as the other. */
+  private readonly reviewUsers = new Map<string, { login: string; id: number }>();
+  /** Every review token checked or used (counts only; never store real tokens here). */
+  reviewVerifyCalls = 0;
+  /** Every review `submitReview` accepted, in order. No token is kept. */
+  readonly submittedReviews: {
+    repo: Repo;
+    n: number;
+    id: number;
+    authorId: number;
+    event: ReviewSubmission['event'];
+    commitSha: string;
+    body: string;
+  }[] = [];
+  /** Repo key → the scripted refusal of every `submitReview` on that repo (`refuseReviews`). */
+  private readonly reviewRefusals = new Map<string, 'review-rejected' | 'not-accessible' | 'unavailable'>();
+
+  /** A review-client token `verifyReviewSession` and `submitReview` accept, for `user`. */
+  addReviewUser(token: string, user: { login: string; id: number }): void {
+    this.reviewUsers.set(token, { login: user.login, id: user.id });
+  }
+
+  /** The review token stops being accepted now, as one revoked at the forge. */
+  revokeReviewUser(token: string): void {
+    this.reviewUsers.delete(token);
+  }
+
+  /**
+   * Scripts every next `submitReview` on `repo` to throw `code` (`review-rejected`: the forge said
+   * no; `not-accessible`: the review App is not installed there; `unavailable`: an outage), or
+   * clears it (null).
+   */
+  refuseReviews(repo: Repo, code: 'review-rejected' | 'not-accessible' | 'unavailable' | null): void {
+    if (code === null) this.reviewRefusals.delete(key(repo));
+    else this.reviewRefusals.set(key(repo), code);
+  }
+
+  async verifyReviewSession(reviewToken: string): Promise<{ login: string; id: number }> {
+    this.reviewVerifyCalls += 1;
+    const u = typeof reviewToken === 'string' && reviewToken ? this.reviewUsers.get(reviewToken) : undefined;
+    if (!u) throw new ForgeError('bad-token', 'the review session was not accepted');
+    return { login: u.login, id: u.id };
+  }
+
+  /**
+   * As GitHub: the token must be a review token; the pull request must be open; `commitSha` must
+   * be a commit of the repo; a request for changes needs a body. The review is the person's: it is
+   * listed by `reviews` and counts for the merge guard and the rules like any person's review.
+   */
+  async submitReview(r: Repo, n: number, i: ReviewSubmission): Promise<{ id: number; url: string }> {
+    this.reviewVerifyCalls += 1;
+    const u = typeof i.token === 'string' && i.token ? this.reviewUsers.get(i.token) : undefined;
+    if (!u) throw new ForgeError('bad-token', 'the review session was not accepted');
+    const s = this.state(r);
+    const refusal = this.reviewRefusals.get(key(r));
+    if (refusal === 'not-accessible')
+      throw new ForgeError('not-accessible', 'the review client cannot reach the repository');
+    if (refusal === 'unavailable') throw new ForgeError('unavailable', 'forge unavailable');
+    const p = this.pr(r, n);
+    const rejected = (): ForgeError => new ForgeError('review-rejected', 'the forge refused the review');
+    if (refusal === 'review-rejected' || p.state !== 'open') throw rejected();
+    if (i.event !== 'APPROVE' && i.event !== 'REQUEST_CHANGES') throw rejected();
+    const body = i.body ?? '';
+    if (i.event === 'REQUEST_CHANGES' && body.trim() === '') throw rejected();
+    if (typeof i.commitSha !== 'string' || !/^[0-9a-f]{40}$/.test(i.commitSha)) throw rejected();
+    const known = await git(['cat-file', '-e', `${i.commitSha}^{commit}`], { gitDir: s.origin, check: false });
+    if (known.code !== 0) throw rejected();
+    const id = this.nextReviewId++;
+    const url = `https://forge.invalid/${r.owner}/${r.name}/pull/${n}#pullrequestreview-${id}`;
+    const review: Review = {
+      id,
+      authorId: u.id,
+      state: i.event === 'APPROVE' ? 'approved' : 'changes_requested',
+      commitSha: i.commitSha,
+      body,
+      authorLogin: u.login,
+      submittedAt: this.now(),
+      url,
+    };
+    s.reviews.set(n, [...(s.reviews.get(n) ?? []), review]);
+    this.submittedReviews.push({ repo: r, n, id, authorId: u.id, event: i.event, commitSha: i.commitSha, body });
+    return { id, url };
   }
 
   async installation(r: Repo): Promise<{ permissions: Record<string, string>; ownerId: number; private: boolean }> {

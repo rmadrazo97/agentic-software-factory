@@ -49,6 +49,12 @@ export interface ForgeContractEnv {
   /** v0.3 (inv-27): a user token that has expired; without it the expiry case is skipped. */
   expiredUserToken?: string;
   /**
+   * Console reviews (RV-3): a review-client token (not `user.token`'s client) and the person it
+   * belongs to, who may review pull requests on `repo` but is not their author. Optional: without
+   * it, or on a forge without `verifyReviewSession` and `submitReview`, those cases are skipped.
+   */
+  reviewUser?: { token: string; login: string; id: number };
+  /**
    * v0.3 (§3.3, request V3-11): posts `body` on PR `n` as another author (a person). Optional:
    * without it the foreign-comment part of the `ownComments` case is skipped.
    */
@@ -409,6 +415,62 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       await expect(f.verifyUserSession(env.user.token)).resolves.toEqual({ login: env.user.login, id: env.user.id });
       await isForgeError(f.verifyUserSession('gho_not-a-real-token'), 'bad-token');
       await isForgeError(f.verifyUserSession(''), 'bad-token');
+    });
+
+    it('RV-3: verifyReviewSession accepts only a review token; the two kinds never pass as each other', async (t) => {
+      const ru = env.reviewUser;
+      if (ru === undefined || f.verifyReviewSession === undefined) return t.skip();
+      await expect(f.verifyReviewSession(ru.token)).resolves.toEqual({ login: ru.login, id: ru.id });
+      await isForgeError(f.verifyReviewSession(env.user.token), 'bad-token');
+      await isForgeError(f.verifyUserSession(ru.token), 'bad-token');
+      await isForgeError(f.verifyReviewSession('ghu_not-a-real-token'), 'bad-token');
+      await isForgeError(f.verifyReviewSession(''), 'bad-token');
+    });
+
+    it('RV-3: submitReview files the person’s review on the given commit; reviews lists it', async (t) => {
+      const ru = env.reviewUser;
+      if (ru === undefined || f.submitReview === undefined) return t.skip();
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-7-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      const pr = await f.openOrUpdatePR(r, { branch, title: 'ASF-7: review me', body: '' });
+
+      // A sign-in token is no review token; a request for changes needs a note.
+      await isForgeError(
+        f.submitReview(r, pr.number, { token: env.user.token, event: 'APPROVE', commitSha: c1 }),
+        'bad-token',
+      );
+      await isForgeError(
+        f.submitReview(r, pr.number, { token: ru.token, event: 'REQUEST_CHANGES', commitSha: c1, body: '' }),
+        'review-rejected',
+      );
+
+      const asked = await f.submitReview(r, pr.number, {
+        token: ru.token,
+        event: 'REQUEST_CHANGES',
+        commitSha: c1,
+        body: 'rename the flag',
+      });
+      expect(Number.isInteger(asked.id)).toBe(true);
+      expect(asked.url).toMatch(/^https:\/\//);
+      const c2 = await newCommit(gitDir, c1);
+      await f.push(r, gitDir, c2, branch, c1);
+      // The review is on the commit given, not the newer head.
+      const approved = await f.submitReview(r, pr.number, { token: ru.token, event: 'APPROVE', commitSha: c1 });
+      expect(approved.id).not.toBe(asked.id);
+
+      const mine = (await f.reviews(r, pr.number)).filter((x) => x.authorId === ru.id);
+      expect(mine.map((x) => ({ id: x.id, state: x.state, commitSha: x.commitSha }))).toEqual([
+        { id: asked.id, state: 'changes_requested', commitSha: c1 },
+        { id: approved.id, state: 'approved', commitSha: c1 },
+      ]);
+      expect(mine[0]?.body).toBe('rename the flag');
+      for (const x of mine) {
+        if (x.authorLogin !== undefined) expect(x.authorLogin.toLowerCase()).toBe(ru.login.toLowerCase());
+        if (x.submittedAt !== undefined) expect(x.submittedAt).toBeInstanceOf(Date);
+      }
+      if (mine[0]?.url !== undefined) expect(mine[0].url).toBe(asked.url);
     });
 
     it('v0.3: verifyUserSession rejects an expired user token', async (t) => {

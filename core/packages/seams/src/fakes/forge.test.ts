@@ -11,10 +11,13 @@ forgeContract('FakeForge', async () => {
   const user = { token: 'gho_valid-user-token', ...forge.owner };
   forge.addUser(user.token, forge.owner);
   forge.addUser('gho_expired-user-token', forge.owner, { expiresAt: new Date(Date.now() - 1000) });
+  const reviewUser = { token: 'ghu_valid-review-token', login: 'reviewer', id: 2002 };
+  forge.addReviewUser(reviewUser.token, reviewUser);
   return {
     forge,
     repo,
     user,
+    reviewUser,
     expiredUserToken: 'gho_expired-user-token',
     arrangeTag: async (tag, files) => {
       const commit = await commitFiles(forge.originDir(repo), {
@@ -239,6 +242,96 @@ describe('FakeForge scripting', () => {
       await expect(forge.verifyUserSession('gho_a')).rejects.toMatchObject({ code: 'bad-token' });
       forge.expireUser('gho_b');
       await expect(forge.verifyUserSession('gho_b')).rejects.toMatchObject({ code: 'bad-token' });
+    });
+  });
+
+  describe('RV-3: console reviews', () => {
+    async function setup() {
+      const now = new Date('2026-12-21T10:00:00Z');
+      const forge = new FakeForge({ now: () => now });
+      const repo = fakeRepo();
+      await forge.addRepo(repo, { 'a.txt': 'a\n' });
+      const head = await forge.pushAs(repo, 'session/ASF-9', { authorId: forge.appId, files: { 'b.txt': 'b\n' } });
+      const pr = await forge.openPrAs(repo, { branch: 'session/ASF-9', title: 't', authorId: forge.appId });
+      forge.addReviewUser('ghu_owner-review', forge.owner);
+      return { forge, repo, head, n: pr.number, now };
+    }
+
+    it('a review by the owner through submitReview satisfies the merge guard; the token is kept nowhere', async () => {
+      const { forge, repo, head, n, now } = await setup();
+      await expect(forge.merge(repo, n, head, 'ASF-9: t')).rejects.toBeInstanceOf(Error);
+      const out = await forge.submitReview(repo, n, { token: 'ghu_owner-review', event: 'APPROVE', commitSha: head });
+      expect(await forge.reviews(repo, n)).toContainEqual({
+        id: out.id,
+        authorId: forge.owner.id,
+        state: 'approved',
+        commitSha: head,
+        body: '',
+        authorLogin: forge.owner.login,
+        submittedAt: now,
+        url: out.url,
+      });
+      expect(forge.submittedReviews).toEqual([
+        { repo, n, id: out.id, authorId: forge.owner.id, event: 'APPROVE', commitSha: head, body: '' },
+      ]);
+      expect(JSON.stringify(forge.submittedReviews)).not.toContain('ghu_owner-review');
+      await expect(forge.merge(repo, n, head, 'ASF-9: t')).resolves.toHaveProperty('sha');
+      // A merged pull request takes no more reviews.
+      await expect(
+        forge.submitReview(repo, n, {
+          token: 'ghu_owner-review',
+          event: 'REQUEST_CHANGES',
+          commitSha: head,
+          body: 'x',
+        }),
+      ).rejects.toMatchObject({ code: 'review-rejected' });
+      await forge.cleanup();
+    });
+
+    it('refusals: an unknown commit, a revoked token, and the scripted ones, with fixed text', async () => {
+      const { forge, repo, head, n } = await setup();
+      const send = (token = 'ghu_owner-review', commitSha = head) =>
+        forge.submitReview(repo, n, { token, event: 'APPROVE', commitSha });
+      await expect(send(undefined, 'f'.repeat(40))).rejects.toMatchObject({ code: 'review-rejected' });
+      await expect(send(undefined, 'not-a-sha')).rejects.toMatchObject({ code: 'review-rejected' });
+      for (const code of ['not-accessible', 'review-rejected', 'unavailable'] as const) {
+        forge.refuseReviews(repo, code);
+        const e = await send().then(
+          () => null,
+          (x: unknown) => x,
+        );
+        expect(e).toMatchObject({ code });
+        expect(String((e as Error).message)).not.toContain('ghu_');
+      }
+      forge.refuseReviews(repo, null);
+      forge.revokeReviewUser('ghu_owner-review');
+      await expect(send()).rejects.toMatchObject({ code: 'bad-token' });
+      await expect(forge.verifyReviewSession('ghu_owner-review')).rejects.toMatchObject({ code: 'bad-token' });
+      expect(forge.submittedReviews).toEqual([]);
+      expect(await forge.reviews(repo, n)).toEqual([]);
+      await forge.cleanup();
+    });
+
+    it('addReview keeps the optional fields only when given', async () => {
+      const { forge, repo, head, n } = await setup();
+      const at = new Date('2026-12-20T09:00:00Z');
+      forge.addReview(repo, n, { authorId: 7, state: 'commented', commitSha: head });
+      forge.addReview(repo, n, {
+        authorId: 8,
+        state: 'approved',
+        commitSha: head,
+        authorLogin: 'eight',
+        submittedAt: at,
+      });
+      const [plain, named] = await forge.reviews(repo, n);
+      expect(plain).not.toHaveProperty('authorLogin');
+      expect(plain).not.toHaveProperty('submittedAt');
+      expect(plain).not.toHaveProperty('url');
+      expect(named).toMatchObject({ authorLogin: 'eight', submittedAt: at });
+      // A copy: changing the answer changes nothing kept.
+      named?.submittedAt?.setTime(0);
+      expect((await forge.reviews(repo, n))[1]?.submittedAt).toEqual(at);
+      await forge.cleanup();
     });
   });
 });
