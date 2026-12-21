@@ -648,6 +648,13 @@ export const AUTO_MERGE_REFUSALS = [
    */
   'risk',
   // ---- end AU-16 ----
+  /**
+   * GitHub sign-in, plan item 10 (decision github-signin §5.5, kept from PRD §5.3): a fix round was
+   * started by a request for changes from a person who is not an admin of the app's repository;
+   * auto-merge ends for that item and a person's approval merges it. Never written while
+   * `access.fromGitHub` is off.
+   */
+  'fix-by-non-admin',
 ] as const;
 export type AutoMergeRefusal = (typeof AUTO_MERGE_REFUSALS)[number];
 

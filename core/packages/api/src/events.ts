@@ -343,6 +343,28 @@ export const MERGE_CHECKS = [
 export type MergeCheck = (typeof MERGE_CHECKS)[number];
 
 /**
+ * GitHub sign-in, plan item 10 (decision github-signin §5.5): why the service merged, on
+ * `merge.decision { basis }`. The service's own `MergeBasis` (`review/merge.ts`) maps onto it.
+ * - `owner`: the configured owner's approval of the head (v0.1). The only person basis while
+ *   `access.fromGitHub` is off, so the owner stays the only person whose approval merges.
+ * - `approval`: with `access.fromGitHub` on, one approval of the head by a person whose role on the
+ *   app's repository, read live from GitHub at the merge, is write or above, and whose review
+ *   GitHub's ruleset counts (a code owner where the ruleset asks for one). An approval by the person
+ *   who asked for the item counts only when that person is an admin of the app's repository
+ *   (PRD §5.3, kept in §5.5); otherwise it is no approval, and the item waits for another.
+ * - `auto`: decision 68's auto-merge switch. Nobody's act: no approver is named.
+ * Absent: a row written before item 10, or a merge made by hand on GitHub that the service recorded.
+ */
+export const MERGE_BASES = ['owner', 'approval', 'auto'] as const;
+export type MergeBasisName = (typeof MERGE_BASES)[number];
+
+/**
+ * The roles whose approval the `approval` basis counts: GitHub's write and above (`GITHUB_ROLES` in
+ * `roles.ts`, listed here so this file does not import that one, which imports `actions.ts`).
+ */
+export const MERGE_APPROVER_ROLES = ['write', 'maintain', 'admin'] as const;
+
+/**
  * v0.4 §3.1 step 2: what `export.failed` names. An HTTP status (a `3xx` is never followed; `200`
  * for spans a partial success rejected), or no response at all. Mirrors seams `ExportFailureStatus`.
  */
@@ -779,8 +801,34 @@ export const LOG_EVENTS = {
       merged: z.boolean(),
       check: z.enum(MERGE_CHECKS),
       mergeSha: ShaSchema.nullable(),
+      // ---- GitHub sign-in, plan item 10: the merge basis names the approving person ----
+      /** Why the service merged, or on which basis it refused (`MERGE_BASES`). Absent on older rows. */
+      basis: z.enum(MERGE_BASES).optional(),
+      /**
+       * The opaque ID (`person_ids.opaque_id`) of the person whose approval of the head the merge
+       * counts: never a forge ID or a login. Required on the `approval` basis; on the `owner` basis
+       * the owner's, absent when the owner's link cannot be read; never on `auto`.
+       */
+      approverId: PersonIdSchema.optional(),
+      /** The forge's ID of that approving review (only with `approverId`). */
+      reviewId: z.number().int().positive().optional(),
+      /** `approval` basis only: the approver's role on the app's repository, read live at the merge (write or above). */
+      approverRole: z.enum(MERGE_APPROVER_ROLES).optional(),
+      // ---- end item 10 ----
     })
-    .strict(),
+    .strict()
+    .refine((d) => d.basis === 'approval' || d.approverRole === undefined, {
+      message: 'an approver role only on the approval basis',
+    })
+    .refine((d) => d.basis !== 'approval' || (d.approverId !== undefined && d.approverRole !== undefined), {
+      message: 'the approval basis names the approver and a role of write or above',
+    })
+    .refine((d) => d.basis === 'owner' || d.basis === 'approval' || d.approverId === undefined, {
+      message: 'an approver only on a person basis',
+    })
+    .refine((d) => d.reviewId === undefined || d.approverId !== undefined, {
+      message: 'a review only with its approver',
+    }),
   /** A fix step was started for red checks or a changes-requested review. */
   /** `reviewId` (cause `review`): the owner's review this fix acts on (lifecycle review H1). */
   'fix.started': z
