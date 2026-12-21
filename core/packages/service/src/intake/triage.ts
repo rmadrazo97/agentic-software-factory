@@ -699,12 +699,16 @@ export async function retriageWithAnswer(
 /**
  * Triage's text with the item's design (`withTriageDesign`): before the answered rounds, after the
  * request, framed by fixed lines and bounded. Triage has no tool, so the design comes on stdin,
- * never as a file. The design is read under the tracker item queue (`serialItems`), so a request
- * still storing its design (it is put right after the item row, under that queue) has finished.
+ * never as a file. Only while the `visual` pack is pinned. The store is read under the tracker item
+ * queue (`serialItems`), so a request still storing its design (it is put right after the item row,
+ * under that queue) has finished.
  */
 async function withItemDesign(ctx: ServiceContext, item: WorkItem, text: string): Promise<string> {
-  const design = await serialItems(ctx.tracker, () => designForStep(ctx, item.id, item.key));
-  if (design !== null) ctx.log.info('intake.triage.design', { key: item.key });
-  return withTriageDesign(text, design, `\n\n---\n${SETTLED_HEADING}`);
+  if (!ctx.factory.current()?.addOnPacks?.visual) return text;
+  const design = await designForStep(ctx, item.id, item.key, (read) => serialItems(ctx.tracker, read));
+  if (design === null) return text;
+  ctx.log.info('intake.triage.design', { key: item.key });
+  // Issue #69: a settled-decisions heading or rounds footer in the design is not ours either.
+  return withTriageDesign(text, neutraliseMarkers(design), `\n\n---\n${SETTLED_HEADING}`);
 }
 // ---- end NP-D3 ----

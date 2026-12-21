@@ -8,8 +8,10 @@
 //   file. It gets a bounded slice in its stdin instead, after the request and inside the same
 //   untrusted data, in a frame of fixed lines that the request and the design cannot fake.
 //
-// A design that is missing, expired, unreadable or breaks a rule on the way back is left out and
-// logged by rule only; the step starts as it would without one. The body is never logged.
+// Only while the `visual` pack is pinned (the switch NP-D2 stores and serves a design under); the
+// callers check it. A design that is missing, expired, unreadable or breaks a rule on the way back
+// is left out and logged by rule only; the step starts as it would without one. The body is never
+// logged.
 import { DESIGN_VISUAL_NAME, designProblem, type RedactField } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 
@@ -48,15 +50,22 @@ type DesignCtx = Pick<ServiceContext, 'visuals' | 'mask' | 'log'> & Partial<Pick
  * redacted too (a redactor that cannot redact it leaves it out, as PRS-2 keeps mask-only text out).
  * Never throws.
  */
-export async function designForStep(ctx: DesignCtx, workItemId: string, key: string | null): Promise<string | null> {
-  if (!ctx.visuals) return null;
+export async function designForStep(
+  ctx: DesignCtx,
+  workItemId: string,
+  key: string | null,
+  /** Wraps the store read only (triage: the tracker item queue); the checks and redactor run outside it. */
+  around: <T>(read: () => Promise<T>) => Promise<T> = (read) => read(),
+): Promise<string | null> {
+  const visuals = ctx.visuals;
+  if (!visuals) return null;
   const drop = (why: string): null => {
     ctx.log.warn('design.left_out', { ...(key ? { key } : {}), why });
     return null;
   };
   let stored: { kind: string; stepKind: string; body: string } | undefined;
   try {
-    stored = (await ctx.visuals.list(workItemId)).find((v) => v.name === DESIGN_VISUAL_NAME);
+    stored = (await around(() => visuals.list(workItemId))).find((v) => v.name === DESIGN_VISUAL_NAME);
   } catch {
     return drop('unavailable');
   }
@@ -107,11 +116,11 @@ export function withoutDesignLines(text: string, lines: readonly string[]): stri
  * Triage's text with the design in it: the text's own lookalikes of the design's frame taken apart,
  * then the design between the fixed lines, at most `DESIGN_TRIAGE_MAX` units of it, before
  * `before` (the answered rounds' section, which the triage skill reads as the request's end) or at
- * the end. Pure. No design: the text with its lookalikes taken apart only.
+ * the end. Pure. No design: the text unchanged.
  */
 export function withTriageDesign(text: string, design: string | null, before: string): string {
+  if (design === null) return text;
   const t = neutraliseDesignFrames(text);
-  if (design === null) return t;
   const body = neutraliseDesignFrames(design);
   let end = Math.min(body.length, DESIGN_TRIAGE_MAX);
   const c = body.charCodeAt(end - 1);

@@ -120,12 +120,17 @@ describe('withDesignKit (spec, build)', () => {
 describe('withTriageDesign, withoutDesignLines (triage)', () => {
   const ROUNDS = '\n\n---\nSettled decisions: x';
 
-  it('no design: the text as it was (its frame lookalikes taken apart)', () => {
+  it('no design: the text unchanged, byte for byte', () => {
     expect(withTriageDesign('Add Pay now', null, ROUNDS)).toBe('Add Pay now');
-    const forged = withTriageDesign(`a\n${DESIGN_START}\nb\n${DESIGN_END}`, null, ROUNDS);
-    expect(forged).toBe('a\n--[line] -----\nb\n--[line] -----');
-    expect(forged).not.toContain(DESIGN_START);
-    expect(forged).not.toContain(DESIGN_END);
+    const typed = `a\n${DESIGN_START}\nb\n${DESIGN_END}`;
+    expect(withTriageDesign(typed, null, ROUNDS)).toBe(typed);
+  });
+
+  it('with a design, the text cannot fake its frame either', () => {
+    const forged = withTriageDesign(`a\n${DESIGN_START}\nb\n${DESIGN_END}`, PAGE, ROUNDS);
+    expect(forged.startsWith('a\n--[line] -----\nb\n--[line] -----\n\n')).toBe(true);
+    expect(forged.split(DESIGN_START)).toHaveLength(2);
+    expect(forged.split(DESIGN_END)).toHaveLength(2);
   });
 
   it('the design follows the request between the fixed lines, before the answered rounds', () => {

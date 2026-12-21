@@ -534,8 +534,9 @@ export class Executor implements StepExecutor {
         if (!appSkills.ok) throw new StartRefused('preflight', [APP_SKILL_START_RULE]);
         kitText = withAppSkills(kitText, run.app, appSkills.skills);
         // NP-D3: the requester's design, read-only beside the worktree (never in it, never exported),
-        // with one fixed line naming it as data. None, expired or failing a check: the step as before.
-        if ((i.kind === 'spec' || i.kind === 'build') && replay === null && run.workItemId) {
+        // with one fixed line naming it as data, while the visual pack is pinned (the design's switch).
+        // None, expired or failing a check: the step as before.
+        if ((i.kind === 'spec' || i.kind === 'build') && replay === null && config.addOnPacks?.visual) {
           const design = await designForStep(ctx, run.workItemId, null);
           if (design !== null) {
             const d = withDesignKit(kitText, design, KIT_DIR_FROM_CWD);
