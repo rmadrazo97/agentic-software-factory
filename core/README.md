@@ -722,7 +722,8 @@ OFS tree) is off by default.
   - A change (decide, run control, a request) reads the role live, and a read may use a 60-second cache.
   - When GitHub cannot be read, the action is refused. Your local `kill` and `pause` never wait on GitHub.
   - `levels` in a policy is refused (`guardrail.levels-removed`).
-  - The CLI keeps its sign-in in the OS keychain and refreshes it silently (below).
+  - The CLI is meant to keep its sign-in in the OS keychain and refresh it silently (below). That
+    part is dark today: the CLI cannot see the switch yet, so it reads it as off.
 
 **Who can do what once it is on.** Each row adds to the row above. On a personal account a
 collaborator is always write and you are admin; read, triage and maintain need an organisation. On a
@@ -769,14 +770,16 @@ As merged today, some rows are not wired yet:
    callbacks, so add each by hand. Keep wildcard matching off.
 4. **Make the App public** (its page → Advanced → Make public). An App made by an earlier setup is
    private, and whether another account can sign in through a private App of a personal account is
-   untested. Public is safe here: the App holds no permission, and a person with no role sees
-   nothing. An organisation whose people are all members may keep it private.
+   untested. Public costs little: the App holds no permission on any repo, and today every door
+   that takes a sign-in is on this computer only. An organisation whose people are all members may
+   keep it private.
 5. `factory doctor` checks the client ID, the secret file (0600, yours, for that App), device flow,
    and lists the callback URLs and the wildcard setting for you to check by hand.
 6. Restart the console so it reads the secret file (it reads it once at start).
 7. **Last, and not yet:** merge `access.fromGitHub: true` in the control repo's policy. Do not merge
    it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
-   Among them: the console still reads without a person; the CLI and the console cannot see roles;
+   Among them: the console still reads without a person; the CLI and the console cannot see the
+   switch or the roles;
    merge and the console's 8-hour sign-in are not done; nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
    Before you merge it, check each repo's collaborators: everyone with write can then decide on
@@ -787,13 +790,14 @@ As merged today, some rows are not wired yet:
   there is nothing to type. After a console restart, click **Sign in with GitHub** again: GitHub
   sends you straight back while you have not revoked the App. **Sign out** revokes that token at
   GitHub.
-- **CLI:** `factory login` signs in once per computer, with the code copied and the browser opened.
-  With the switch on, the token goes to the OS keychain (`security` on macOS, `secret-tool` on
-  Linux, otherwise a 0600 file) and refreshes silently. Any command that needs you signs you in on
-  demand at a terminal, never in an agent's shell. `factory whoami` shows who you are and where the
-  sign-in is kept. `factory logout` deletes it here but does not revoke it at GitHub, because the CLI
-  never holds the secret. To revoke it, go to GitHub → Settings → Applications → Authorized GitHub
-  Apps.
+- **CLI, today:** `factory login` signs in with the device code and keeps the 8-hour `user-token`
+  file. `factory logout` deletes it here but does not revoke it at GitHub, because the CLI never
+  holds the secret. To revoke it, go to GitHub → Settings → Applications → Authorized GitHub Apps.
+- **CLI, once it can see the switch** (`ConfigView` does not carry `access` yet, so this is built but
+  dark): `factory login` signs in once per computer, with the code copied and the browser opened.
+  The token goes to the OS keychain (`security` on macOS, `secret-tool` on Linux, otherwise a 0600
+  file) and refreshes silently. Any command that needs you signs you in on demand at a terminal,
+  never in an agent's shell. `factory whoami` also says where the sign-in is kept.
 
 ## 6. Observation (v0.4)
 
@@ -1537,7 +1541,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.config/asf/user-token` | 8-hour token of the identity App (no permissions) from device flow (CLI only) | 0600 |
 | `~/.config/asf/signin-client-secret` | The sign-in App's client secret, written by `factory setup signin` (exact bytes, no newline); the console's web sign-in reads it, nothing else does | 0600 |
 | `~/.config/asf/signin-client-secret.client-id` | The client ID that secret belongs to (not secret) | 0600 |
-| OS keychain, service `asf-factory-signin` | With `access.fromGitHub` on: the CLI's sign-in (access and refresh token); `signin-<key>.json` (0600) where there is no keychain | keychain |
+| OS keychain, service `asf-factory-signin` | Built, not used yet (the CLI cannot see `access.fromGitHub`): the CLI's sign-in (access and refresh token); `signin-<key>.json` (0600) where there is no keychain | keychain |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
 | `~/.config/asf/otlp-endpoint` | v0.4: your Langfuse project's OTLP endpoint (`<host>/api/public/otel`); given to the service only | 0600 |
 | `~/.config/asf/otlp-headers` | v0.4: the ingest key as `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Basic …,x-langfuse-ingestion-version=4`); given to the service only, never shown | 0600 |
@@ -1574,7 +1578,7 @@ them.
 - **Rotate the Slack tokens.** Create new ones in Slack, then run `./scripts/poc-setup.sh --redo slack`.
 - **Other GitHub App, new key, other identity App.** Run `./scripts/poc-setup.sh --redo github`.
 - **Sign out of GitHub.** `factory logout` drops the sign-in on this computer (the cached token, and
-  the keychain entry with the switch on). It cannot revoke it at GitHub. To revoke it at
+  a keychain entry if one was made). It cannot revoke it at GitHub. To revoke it at
   GitHub too: Settings → Applications → Authorized GitHub Apps → the sign-in App → Revoke. The
   console's **Sign out** revokes its own token at GitHub.
 - **The sign-in App's secret.** Setup asks for it only when none is saved for that App. To rotate

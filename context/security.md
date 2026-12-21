@@ -25,10 +25,11 @@ From the security review of 2026-12-12 (design only, except where it says "today
 - **A lockfile can go back to an old version with a known weakness.** The check blocks malicious and very new versions only.
 - **Evidence from the build sandbox is not proof.** The builder writes the test and controls that sandbox. Only CI on the commit counts.
 - **Request text can carry instructions,** and triage's rewording does not remove them. Later steps must treat a brief as data.
-- **The bare CLI token still acts as the owner** for `request`, `retry`, `close`, `resume`, `onboard`, `replay`, `undo` and `settingsPropose`, and `kill` and `close` cover most of what `cancel` does. `answer` is also open on the Slack DM door, where the door token answers as the owner. The MCP door admits only the configured owner, and its session answers as the owner.
+- **The bare CLI token still acts as the owner** for `request`, `retry`, `close`, `resume`, `onboard`, `replay`, `undo` and `settingsPropose`, and `kill` and `close` cover most of what `cancel` does. `answer` is also open on the Slack DM and MCP doors, where the door token or session answers as the owner. The MCP door now admits only the configured owner's session.
+- **On a public control repo, any signed-in GitHub account is a reader.** The decision-60 level (owner Ship, control-repo writers Build, readers Propose) reads GitHub's legacy `permission`, which answers `read` for any account on a public repo, with no collaborator check. So that account counts as Propose and may file a request. This holds with `access.fromGitHub` off too. Today it is reachable only through a door that verifies a person on this computer (the CLI or the local console) or a linked chat account.
 - **Do not turn `access.fromGitHub` on yet.** What is merged reads roles, but these gaps are still open:
   - The console sends its reads with its own key and no person, so they get the owner's full view.
-  - `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` still use the decision-60 level (owner Ship, control-repo writers Build, readers Propose). That level reads GitHub's legacy `permission`, so on a public control repo any signed-in GitHub account counts as a reader and may file a request.
+  - `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` still use the decision-60 level (below).
   - `takeover`, `undo`, `replay`, onboarding items and the MCP door stay owner-only.
   - The CLI and the console cannot see the switch or the roles yet (`ConfigView` and `whoami` carry neither).
   - Merge still needs the configured owner's approval. Counting other approvals that the ruleset accepts is plan item 11.
