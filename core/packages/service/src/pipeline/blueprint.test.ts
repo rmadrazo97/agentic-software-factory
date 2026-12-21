@@ -633,6 +633,17 @@ describe('the blueprint parse, over many blueprints', () => {
     }
   });
 
+  it('factory.yaml with a flow root: a sibling key before the blueprint on its first line is never served', () => {
+    for (const text of [
+      '{\nblueprint:x: { k: NAME }, blueprint: { stages: { a: {} } }\n}\n',
+      '{\nsecrets: { k: NAME }, blueprint: { stages: { a: {} } }\n}\n',
+      '{ secrets: { k: NAME },\n  blueprint: { stages: { a: {} } } }\n',
+    ]) {
+      expect(parseBlueprint(text, ['blueprint'])?.block, text).toBeNull();
+      expect(() => answer(text, ['blueprint']), text).toThrow(ApiError);
+    }
+  });
+
   it("reads a worker.md's front matter, and nulls for anything else", () => {
     const md = readFileSync(new URL('core/ofs/workers/implement/worker.md', PACKS), 'utf8');
     expect(workerOf(md)).toEqual({

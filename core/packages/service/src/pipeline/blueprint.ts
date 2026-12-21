@@ -212,6 +212,11 @@ function aloneToLineEnd(text: string, end: number): boolean {
   return rest === '' || rest.startsWith('#');
 }
 
+/** Whether only blanks precede `start` on its line, so no sibling key (`a:x: 1, blueprint: {…}`) comes first. */
+function aloneFromLineStart(text: string, start: number): boolean {
+  return text.slice(text.lastIndexOf('\n', start - 1) + 1, start).trim() === '';
+}
+
 /** True when the document uses an anchor, an alias or an explicit tag. */
 function usesRefsOrTags(doc: ReturnType<typeof parseDocument>): boolean {
   let found = false;
@@ -285,7 +290,12 @@ export function parseBlueprint(text: string, path: readonly string[]): ParsedBlu
     const v = at.value as YamlNode | null;
     const end = v?.range?.[1];
     const last = path[path.length - 1] as string;
-    if (end !== undefined && keyFirst(lines[from - 1] ?? '', last) && aloneToLineEnd(text, end))
+    if (
+      end !== undefined &&
+      aloneFromLineStart(text, at.key.range[0]) &&
+      keyFirst(lines[from - 1] ?? '', last) &&
+      aloneToLineEnd(text, end)
+    )
       block = [from, lineOf(lc, Math.max(0, end - 1))];
   }
   return { worker, start, stages, stagesTruncated, workerIds, block };
