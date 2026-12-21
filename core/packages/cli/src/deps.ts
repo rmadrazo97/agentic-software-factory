@@ -131,4 +131,43 @@ export interface CliDeps {
    * nothing could be started. Absent: never opened (the path is printed either way).
    */
   openFile?(path: string): Promise<boolean>;
+  /**
+   * Sign-in [12]: the device flow that keeps the refresh token (`signin.ts`). Absent: the GitHub
+   * sign-in of plan item 12 is not available; today's `deviceFlow` path is unchanged either way.
+   */
+  deviceSignIn?: DeviceSignIn;
+  /** Sign-in [12]: the OS secret store (keychain), or a 0600 file where there is none. */
+  secretStore?: SecretStore;
+  /** Sign-in [12]: copies a short text (the device code) to the clipboard; false when it could not. */
+  copyText?(text: string): Promise<boolean>;
+  /** Sign-in [12]: opens an https URL in the person's browser; false when nothing could be started. */
+  openUrl?(url: string): Promise<boolean>;
+}
+
+/**
+ * Sign-in [12] (decision §5.2): a device-flow result with its refresh token. A GitHub App with
+ * expiring user tokens returns both; an OAuth App (or expiry off) returns no refresh token.
+ */
+export interface DeviceSignInToken extends DeviceFlowToken {
+  refreshToken: string | null;
+  refreshExpiresAt: Date | null;
+}
+
+export type DeviceSignIn = (i: {
+  clientId: string;
+  kind: IdentityClientKind;
+  onVerification: (v: DeviceVerification) => void;
+}) => Promise<DeviceSignInToken>;
+
+/**
+ * Sign-in [12]: where the CLI keeps its GitHub sign-in. `key` is a short name (letters, digits,
+ * `.`, `-`, `_`); `value` is opaque text that never goes on a command line.
+ */
+export interface SecretStore {
+  /** `keychain` (macOS), `secret-service` (Linux), or `file` (a 0600 file under ~/.config/asf). */
+  readonly kind: 'keychain' | 'secret-service' | 'file';
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+  /** True when something was deleted. */
+  delete(key: string): Promise<boolean>;
 }

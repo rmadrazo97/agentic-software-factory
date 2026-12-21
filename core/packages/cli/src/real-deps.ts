@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { factoryStart } from '@asf/launcher';
 import { spec, validateFactory } from '@asf/spec';
 import type { CliDeps } from './deps.js';
-import { githubDeviceFlow } from './device-flow.js';
+import { githubDeviceFlow, githubDeviceSignIn } from './device-flow.js';
 import { makeGit } from './git.js';
+import { osCopyText, osSecretStore, realToolRunner } from './os-secrets.js';
 
 /**
  * AU-20: the platform's own opener (`open` on macOS, `xdg-open` elsewhere), never through a shell,
@@ -130,6 +131,7 @@ function runGh(
 
 export function realDeps(): CliDeps {
   const env = process.env;
+  const tools = realToolRunner(env);
   return {
     io: {
       out: (t) => process.stdout.write(`${t}\n`),
@@ -170,5 +172,12 @@ export function realDeps(): CliDeps {
     upScriptPath: () => upScriptPath(env),
     pollMs: 2000,
     openFile: (path) => openInBrowser(path), // AU-20
+    // Sign-in [12]: the device flow with refresh, the OS keychain, the clipboard and the browser.
+    deviceSignIn: githubDeviceSignIn,
+    // No `instance` here: the entry's key already names the instance (`local.<name>`), so a named
+    // instance's fallback file is `signin-local.<name>.json` in the default folder, one per instance.
+    secretStore: osSecretStore({ platform: process.platform, env, homeDir: homedir(), run: tools }),
+    copyText: osCopyText(process.platform, env, tools),
+    openUrl: (url) => openInBrowser(url),
   };
 }
