@@ -742,12 +742,16 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 
 The decision's "triage: close your own requests" has no row: it is not built.
 
-**Merge.** With the switch on, the review poller counts every approval the repo's ruleset counts
-from a person with write or more, made on github.com or from the console (§5.10). A person's
-approval of an item they asked for does not count unless they are an admin of the repo. On a repo
-whose ruleset asks for no code-owner review, one collaborator's approval merges an item they did not
-ask for: GitHub's rules decide (decision 102). Check each app repo's ruleset and CODEOWNERS before
-you turn the switch on.
+**Merge.** With the switch on, the review poller counts an approval only if the repo's ruleset
+would, and never fewer than one, from a person with write or more, made on github.com or from the
+console (§5.10). It counts approvals on the head only, and a standing request for changes holds
+every merge. A person's approval of an item they asked for does not count unless they are an admin
+of the repo. On a repo whose ruleset asks for no code-owner review, one collaborator's approval
+merges an item they did not ask for: GitHub's rules decide (decision 102). That includes items with
+no requester (agent, tracker and gated items): "stay yours" below covers the decision actions only,
+so a write collaborator's approval of such an item on github.com counts like any other, and the
+self-review guard does not apply. Only onboarding items are never merged by the service. Check each
+app repo's ruleset and CODEOWNERS before you turn the switch on.
 
 As merged today, some rows are not wired yet:
 - `request`, `retry`, `close`, `onboard`, `settings propose` and `whoami` still use the decision-60
@@ -756,7 +760,8 @@ As merged today, some rows are not wired yet:
   control repo any signed-in account counts as a reader: it can `request` and read status, needs-you,
   config, digest and history on every app, with the switch off too (`context/security.md`).
 - `takeover`, `undo`, `replay`, onboarding items, items with no requester (agent, tracker and gated
-  items) and the MCP door stay yours alone.
+  items) and the MCP door stay yours alone for these actions. Merging such an item is the **Merge**
+  paragraph above.
 - `accept`, `adjust`, `answer` and `retry` still need an item you (the owner) asked for. So a request
   filed by anyone but you cannot be accepted by anyone, you included.
 - A run starts and keeps going only while the person it is for holds write on the app's repo, read
@@ -1003,19 +1008,23 @@ device flow off. It is neither the sign-in App nor the factory App (decision 96)
   starts one fix round with the note. With `access.fromGitHub` off, that means your approval only
   (§5.8).
 - **Who may.** Switch off: only the configured owner. Switch on: a person with write or more on the
-  app's repo, read live. Items that stay yours (onboarding, items with no requester) stay yours, and
-  the person who asked for an item approves it only as an admin of the repo (`self-review`).
+  app's repo, read live. On the console, items that stay yours (onboarding, items with no
+  requester) stay yours, and the person who asked for an item approves it only as an admin of the
+  repo (`self-review`). That is the console button only: on github.com a write collaborator's
+  approval of an item nobody asked for counts like any other, with no self-review guard (§5.8).
 - **What is refused, and nothing is sent:** the pull request moved since the card was drawn
-  (`head-moved`); a note over 4000 characters; a note the secret masker would change (`note-secret`;
+  (`head-moved`); a note over 4000 characters; a note one of the masker's secret rules matches (`note-secret`;
   remove the secret and send again: the note goes out under the person's name, so the factory does
   not edit it). A repo where the review App is not installed answers `review-app-not-installed`
   with the install link.
 - **Where.** The console on this computer only, opened at `http://127.0.0.1:<port>`. A remote
   console session is view only ("reviews are only possible on this computer"). Never from the CLI,
   an MCP client or a chat: there is no approve command or tool.
-- **The token.** The console server keeps it in memory, never in the browser, for at most 10
-  minutes, and revokes it at GitHub right after the review, whatever the answer. The service uses it
-  for that one review and never stores or logs it (`context/security.md`).
+- **The token.** The console server keeps it in memory, never in the browser, usable for at most 10
+  minutes (the string stays on the redaction list for an hour). Right after the review, whatever the
+  answer, it tries to revoke it at GitHub, with one retry; a failure logs `review revoke failed`, and
+  the token then lives to GitHub's own expiry. The service uses it for that one review and never
+  stores or logs it (`context/security.md`).
 
 It is off until the host file has `reviewApp` and the console has the App's secret file. Without
 them the card keeps its "Open PR" link and nothing else changes.
@@ -1042,8 +1051,9 @@ them the card keeps its "Open PR" link and nothing else changes.
      review --restore` copies it back from `host.yaml` (never the other way).
 2. **Install the App** on each app repo, and on each repo onboarded later, choosing "Only select
    repositories". Setup prints the link (`https://github.com/apps/<slug>/installations/new`).
-3. **Restart** the service and the console the usual way (`scripts/poc.sh restart`): the service
-   reads `reviewApp` at start, and the console reads the secret file once at start.
+3. **Restart** the service with `scripts/poc.sh restart` (it reads `reviewApp` at start), then
+   restart the console, which is a separate process: it reads the secret file once at start. Without
+   the console restart the first Approve answers `review-off`.
 4. `factory doctor` adds six rows: `review.client`, `review.not-other-apps` (the client differs from
    the factory App, the sign-in App, `oauth` and the remote door App), `review.device-flow` (must be
    `off`), `review.secret-file` (0600 and yours; never read), `review.secret-app` (the secret
@@ -1057,9 +1067,9 @@ someone has, only you are known to be able to review from the console. If it can
 be minted and works only where the App is installed.
 
 **What a person does.** On a review card, click **Approve** or **Request changes**. The first time,
-GitHub asks them to authorise the review App ("Allow reviews from the console, once"). After that
-each review costs one redirect to GitHub and back with no page to click. They confirm, and the card
-reads the item again. The review on GitHub carries their name and the App's badge.
+the console shows "Allow reviews from the console, once" and GitHub its standard page to authorise
+the review App. After that each review costs one redirect to GitHub and back with no page to
+click. They confirm, and the card reads the item again. The review on GitHub carries their name and the App's badge.
 
 **Callbacks, tunnel, Access and the chat connector.**
 - **Local console:** nothing to do. `http://127.0.0.1/_console/review/callback` covers every port.
@@ -1092,7 +1102,8 @@ ends their own grant under GitHub → Settings → Applications → Authorized G
    roles come back empty, stop: do not turn `access.fromGitHub` on.
 3. Console, switch off, as the owner: Approve on a test item. The review shows on GitHub as yours,
    with the App's badge, and the item merges on the next poll. The console revoked the token right
-   after: the App's page on GitHub shows no active token for you.
+   after: the App's page on GitHub shows no active token for you, and the console log has no
+   `review revoke failed` line.
 4. Push to the branch between opening the card and Approve: the card says the pull request moved,
    and nothing is sent.
 5. Request changes with a note: one fix round starts, and the note is on the pull request.

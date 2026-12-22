@@ -233,11 +233,12 @@ Existing actions keep their shapes. The GET item routes (visuals, explain, shots
 >   "Record" bullet: the audit is the `review.submitted` log row (decision 97).
 > - **Off** (`access.fromGitHub`, the default): only the configured owner's approval merges and only their request for
 >   changes starts a fix, as before.
-> - **On:** an approval counts when GitHub's ruleset counts it and its author holds `write` or more on the app's repo, read
->   live. On a repo whose ruleset asks for no code-owner review, one collaborator's approval merges (decision 102).
+> - **On:** an approval counts only if GitHub's ruleset would count it (never fewer than one) and its author holds `write` or
+>   more on the app's repo, read live. On a repo whose ruleset asks for no code-owner review, one collaborator's approval
+>   merges (decision 102).
 > - **Self-review** (switch on): the person who asked for the item approves only as an admin of the repo. A non-admin's fix round ends
 >   auto-merge for that item. A standing request for changes holds every merge until its author approves.
-> - **The note** of a request for changes is refused if the masker would change it (`note-secret`), not masked and sent
+> - **The note** of a request for changes is refused if one of the masker's secret rules matches it (`note-secret`), not masked and sent
 >   (decision 98, a departure from §5.1).
 
 Ruleset 1 requires a code-owner review, and CODEOWNERS names only the owner. On the owner's approval path the merge does not read the tier.
