@@ -24,12 +24,13 @@ export interface TestEnv {
 export async function makeEnv(
   o: {
     pageSize?: number;
+    collaboratorsPageSize?: number;
     rulesets?: Ruleset[];
     forge?: Partial<GitHubForgeOptions>;
     files?: Record<string, string>;
   } = {},
 ): Promise<TestEnv> {
-  const emu = new GitHubEmulator({ pageSize: o.pageSize ?? 2 });
+  const emu = new GitHubEmulator({ pageSize: o.pageSize ?? 2, collaboratorsPageSize: o.collaboratorsPageSize });
   await emu.start();
   const mirrorRoot = await mkdtemp(join(tmpdir(), 'asf-mirrors-'));
   const repo = { owner: OWNER.login, name: 'app' };

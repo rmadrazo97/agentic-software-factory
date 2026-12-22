@@ -15,7 +15,7 @@ import type {
   RepoPermission,
 } from '@asf/seams';
 import { ForgeError, PULL_FILES_MAX, REPO_PERMISSIONS } from '@asf/seams';
-import { isLogin, isSha } from './names.js';
+import { isPersonLogin, isSha } from './names.js';
 
 /** GitHub lists at most this many files of a pull request (`@asf/seams`); a list this long may be cut. */
 export { PULL_FILES_MAX };
@@ -122,7 +122,7 @@ export function collaboratorsOf(data: unknown): Collaborator[] {
     if (r.type !== 'User') continue;
     const id = posInt(r.id);
     const roleName = roleOfBooleans(r.permissions);
-    if (id === null || !isLogin(r.login) || roleName === null) throw malformed('collaborators');
+    if (id === null || !isPersonLogin(r.login) || roleName === null) throw malformed('collaborators');
     out.push({ id, login: r.login, roleName });
   }
   return out;

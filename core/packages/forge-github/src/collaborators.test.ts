@@ -102,13 +102,30 @@ describe('collaborators (spec SA §4.2)', () => {
     expect(listCalls(e2)).toHaveLength(3);
   });
 
-  it('with small pages it reads on to the limit, never past it', async () => {
+  it('with small pages it still stops at three requests, more true', async () => {
     const e = await setup({ pageSize: 2 });
     addPeople(e, COLLABORATORS_LIMIT + 10);
     const got = await e.forge.collaborators(e.repo);
-    expect(got.people).toHaveLength(COLLABORATORS_LIMIT);
+    expect(got.people).toHaveLength(6);
     expect(got.more).toBe(true);
-    expect(listCalls(e)).toHaveLength(COLLABORATORS_LIMIT / 2);
+    expect(listCalls(e)).toHaveLength(3);
+  });
+
+  it('empty pages that keep linking on stop at three requests, more true', async () => {
+    const e = await setup({ pageSize: 100 });
+    const base = `${API}/repos/${OWNER.login}/${e.repo.name}/collaborators`;
+    for (let i = 0; i < 5; i++) {
+      e.emu.fail({
+        method: 'GET',
+        path: LIST,
+        status: 200,
+        body: [],
+        headers: { link: `<${base}?page=${i + 2}>; rel="next"` },
+      });
+    }
+    const got = await e.forge.collaborators(e.repo);
+    expect(got).toEqual({ people: [], more: true });
+    expect(listCalls(e)).toHaveLength(3);
   });
 
   it('the bound is on rows read: a bot row or a duplicate never makes it read a fourth page', async () => {
@@ -199,6 +216,12 @@ describe('collaboratorsOf, on hostile shapes', () => {
     expect(collaboratorsOf([])).toEqual([]);
   });
 
+  it("a managed user's login with an underscore is a person", () => {
+    expect(collaboratorsOf([row({ login: 'mona_octo' })])).toEqual([
+      { id: 3201, login: 'mona_octo', roleName: 'write' },
+    ]);
+  });
+
   it('a row that is no person (a bot) is left out', () => {
     expect(collaboratorsOf([row({ type: 'Bot', login: 'helper[bot]' }), row()])).toEqual([
       { id: 3201, login: 'w-writer', roleName: 'write' },
@@ -216,6 +239,9 @@ describe('collaboratorsOf, on hostile shapes', () => {
       [row({ id: '3201' })],
       [row({ login: 'has space' })],
       [row({ login: '' })],
+      [row({ login: '_lead' })],
+      [row({ login: 'a/b' })],
+      [row({ login: 'x'.repeat(40) })],
       [row({ permissions: undefined })],
       [row({ permissions: { admin: false, maintain: false, push: false, triage: false, pull: false } })],
     ]) {

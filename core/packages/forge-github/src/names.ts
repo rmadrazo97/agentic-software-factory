@@ -11,6 +11,16 @@ const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 export function isLogin(s: unknown): s is string {
   return typeof s === 'string' && OWNER_RE.test(s);
 }
+/**
+ * A login as a repository's people list may name it: an account name, or an Enterprise Managed
+ * User's `handle_shortcode` (the underscore is allowed there only). Never a URL segment here.
+ */
+const PERSON_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+
+/** Spec SA §4.2: a login in the collaborator list (`isLogin`, plus managed users' `_`). */
+export function isPersonLogin(s: unknown): s is string {
+  return typeof s === 'string' && PERSON_LOGIN_RE.test(s);
+}
 const NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
 /** GitHub owner and repository names only: they become URL and mirror path segments. */

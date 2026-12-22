@@ -170,6 +170,8 @@ export interface EmulatorOptions {
   identityClientId?: string;
   /** Largest page GitHub returns; small values force the adapter to paginate. */
   pageSize?: number;
+  /** Largest page of the collaborator list (spec SA §4.2; default `pageSize`): the adapter reads at most three pages. */
+  collaboratorsPageSize?: number;
 }
 
 export interface Fault {
@@ -223,6 +225,7 @@ export class GitHubEmulator {
   readonly privateKey: string;
   private readonly publicKey: ReturnType<typeof createPublicKey>;
   private readonly pageSize: number;
+  private readonly collaboratorsPageSize: number;
   private root = '';
   private gitServer: GitHttpServer | null = null;
   private readonly repos = new Map<string, ERepo>();
@@ -267,6 +270,7 @@ export class GitHubEmulator {
     this.clientId = o.clientId ?? 'Iv23liEMULATOR';
     this.identityClientId = o.identityClientId ?? 'Iv23liIDENTITY';
     this.pageSize = o.pageSize ?? 100;
+    this.collaboratorsPageSize = o.collaboratorsPageSize ?? this.pageSize;
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     this.privateKey = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
     this.publicKey = createPublicKey(publicKey.export({ type: 'spki', format: 'pem' }));
@@ -955,8 +959,8 @@ export class GitHubEmulator {
     };
   }
 
-  private page<T>(ctx: Ctx, items: T[]): Reply {
-    const per = Math.min(Number(ctx.query.get('per_page') ?? '30'), this.pageSize);
+  private page<T>(ctx: Ctx, items: T[], largest = this.pageSize): Reply {
+    const per = Math.min(Number(ctx.query.get('per_page') ?? '30'), largest);
     const page = Number(ctx.query.get('page') ?? '1');
     const slice = items.slice((page - 1) * per, page * per);
     const headers: Record<string, string> = {};
@@ -1012,7 +1016,7 @@ export class GitHubEmulator {
           permissions: rolePermissions(role),
           role_name: role,
         }));
-      return this.page(ctx, rows);
+      return this.page(ctx, rows, this.collaboratorsPageSize);
     }
     // GitHub sign-in, plan item 5: is a collaborator (204) or not (404), public or private.
     const collab = /^\/collaborators\/([^/]+)$/.exec(rest);
