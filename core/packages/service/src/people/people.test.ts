@@ -4,6 +4,7 @@
 // the host-team `policy.levels` are gone; an old config that still sets them leaves the owner alone.
 import { ApiError, type PersonLevel } from '@asf/api';
 import { describe, expect, it } from 'vitest';
+import { judgeAuthor } from '../items/gate.js';
 import {
   ACTION_LEVELS,
   atLeast,
@@ -127,6 +128,58 @@ describe('decision 60: the control repository permission, read from the forge', 
     await people.authorize(WRITER, 'status');
     await people.authorize(WRITER, 'status');
     expect(forge.permissionCalls).toHaveLength(2);
+  });
+});
+
+describe('SA-5 (decision github-signin §5.5): read on a public control repository gives nothing', () => {
+  const STRANGER_PUBLIC = 505; // GitHub answers `read` for any account on a public repository
+  const TRIAGER = 606;
+  function publicWorld() {
+    const w = world();
+    // Not a collaborator: the legacy `permission` says read, the collaborator check did not answer 204.
+    w.forge.access.set(`acme/control#${STRANGER_PUBLIC}`, { permission: 'read', roleName: null });
+    w.forge.access.set(`acme/control#${TRIAGER}`, { permission: 'read', roleName: 'triage' });
+    return w;
+  }
+
+  it('a stranger who reads only because the repository is public is no member, and gets no person row', async () => {
+    const { people, store } = publicWorld();
+    expect(await people.levelOf(STRANGER_PUBLIC)).toEqual({ kind: 'non-member' });
+    for (const a of ['request', 'status', 'whoami'] as const) {
+      expect(await people.authorize(STRANGER_PUBLIC, a)).toEqual({ ok: false, rule: 'not-a-member' });
+    }
+    expect(store.rows.size).toBe(0);
+  });
+
+  it('a confirmed read or triage collaborator is Propose; a writer is Build; the owner is Ship with no read', async () => {
+    const { people, forge } = publicWorld();
+    expect(await people.levelOf(READER)).toEqual({ kind: 'level', level: 'propose' });
+    expect(await people.levelOf(TRIAGER)).toEqual({ kind: 'level', level: 'propose' });
+    expect(await people.levelOf(WRITER)).toEqual({ kind: 'level', level: 'build' });
+    expect(await people.levelOf(ADMIN)).toEqual({ kind: 'level', level: 'build' });
+    const before = forge.permissionCalls.length;
+    expect(await people.levelOf(OWNER_ID)).toEqual({ kind: 'level', level: 'ship' });
+    expect(forge.permissionCalls).toHaveLength(before);
+  });
+
+  it('GitHub cannot answer: unreadable for the stranger too, never a level (fail closed)', async () => {
+    const { people, forge, store } = publicWorld();
+    forge.permissionDown = true;
+    expect(await people.levelOf(STRANGER_PUBLIC)).toEqual({ kind: 'unreadable', why: 'forge' });
+    expect(await people.authorize(STRANGER_PUBLIC, 'request')).toEqual({ ok: false, rule: 'level-unreadable' });
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("the tracker poll: a public stranger's labelled issue is gated (no level); a collaborator's is not", async () => {
+    const { people } = publicWorld();
+    expect(await judgeAuthor({ forgeId: STRANGER_PUBLIC, reason: 'user' }, people)).toEqual({
+      gated: true,
+      reason: 'no-level',
+    });
+    expect(await judgeAuthor({ forgeId: READER, reason: 'user' }, people)).toMatchObject({
+      gated: false,
+      level: 'propose',
+    });
   });
 });
 
