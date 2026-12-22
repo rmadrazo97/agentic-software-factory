@@ -22,6 +22,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { type Forge, ForgeError, git } from '@asf/seams';
+import { splitSettingOn } from '../context/split-facts.js';
 import type {
   AppliedConfig,
   DefencePorts,
@@ -38,7 +39,15 @@ import { maliciousRunGuard } from '../watch/watch.js';
 import { checkoutTar } from './checkout.js';
 import { type ExportResult, exportTree } from './export.js';
 import { hasGitSegment, isDenied } from './fold.js';
-import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type TreeChange } from './git-objects.js';
+import {
+  BlobReader,
+  commitExists,
+  commitTree,
+  createScratch,
+  MODE_GITLINK,
+  type TreeChange,
+  treeOf,
+} from './git-objects.js';
 import { type ChangedLockfile, cooldownNote, lockfileRefusals } from './lockfile-check.js';
 import {
   decisionsOf,
@@ -53,7 +62,7 @@ import {
 } from './memory.js';
 import { blobAt, commitWithParents, hasConflictMarkers, prepareMerge } from './merge.js'; // AU-12
 import { commitMessage, prBody, prTitle } from './message.js';
-import { classifyParent, type PathExclusion } from './parent.js';
+import { classifyParent, type ParentView, type PathExclusion } from './parent.js';
 import { seedExisting, writeScopeFor } from './scope.js';
 import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits, type WorktreeEntry } from './tar-reader.js';
 
@@ -62,7 +71,7 @@ export type PublisherStore = Pick<
   StoreQueries,
   'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'recordPushedCommit' | 'appendLog'
 > &
-  Partial<Pick<StoreQueries, 'cooldownVersion' | 'listLog' | 'digestRows' | 'getText'>>;
+  Partial<Pick<StoreQueries, 'cooldownVersion' | 'listLog' | 'digestRows' | 'getText' | 'latestRunLog'>>;
 
 export interface PublisherDeps {
   store: PublisherStore;
@@ -159,6 +168,9 @@ async function repoOf(_store: PublisherStore, config: EffectiveConfig, run: Run,
   return repo;
 }
 const DENY_MEMORY = 64;
+
+/** The context split's module (`split.ts`), loaded only by a dynamic import (inv-X-2). */
+type SplitModule = typeof import('./split.js');
 
 /**
  * Changed paths that would publish a likely secret (paths only, never values). `whole` (onboarding)
@@ -339,6 +351,31 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     }
   }
 
+  /**
+   * Context split (WP5, 3.1): the split module when this run is split, else null. The run's stored
+   * decision is followed whatever the setting says now; without one, the setting off loads nothing,
+   * writes nothing and calls no forge (inv-X-2), and a run that already pushed its first head is
+   * never split. With it on, the first publish decides and stores the decision.
+   */
+  async function splitFor(
+    ids: { runId: string; stepId: string; workItemId: string },
+    i: { run: Run; config: EffectiveConfig; repo: Repo; undo: boolean },
+  ): Promise<SplitModule | null> {
+    const store = deps.store;
+    if (typeof store.latestRunLog !== 'function') return null;
+    const decided = await store.latestRunLog({ runId: ids.runId, event: 'context.split_decided' });
+    if (decided?.event === 'context.split_decided') return decided.data.split ? await import('./split.js') : null;
+    if (!splitSettingOn(i.config) || i.run.headSha !== null) return null;
+    const split = await import('./split.js');
+    const on = await split.decideSplit({ store, forge: deps.forge, ...(deps.log ? { log: deps.log } : {}) }, ids, {
+      config: i.config,
+      repo: i.repo,
+      app: i.run.app,
+      undo: i.undo,
+    });
+    return on ? split : null;
+  }
+
   return {
     async checkout(i) {
       // v1.x MAP (fix round, security review w23 finding 1): with app roots, deny is read as
@@ -451,15 +488,19 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           entries = back.entries;
         }
 
-        /** Every check on one set of entries: the step's own, then those with the service's notes. */
+        /**
+         * Every check on one set of entries: the step's own, then those with the service's notes. `on`: a
+         * split run's context tree against its own parent (WP5, 3.2), which is never an undo nor a merge.
+         */
         const check = async (
           tree: readonly WorktreeEntry[],
+          on?: { parentCommit: string; parent: ParentView },
         ): Promise<Exported | { refused: PublishCheck | 'other-tree'; paths: string[] }> => {
           const exp = await exportTree({
             scratch,
             reader,
-            parentCommit,
-            parent,
+            parentCommit: on?.parentCommit ?? parentCommit,
+            parent: on?.parent ?? parent,
             entries: tree,
             deny,
             scope,
@@ -473,7 +514,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               exp.classes.every((c) => c === 'other-app' || c === 'kept-other-app');
             return { refused: otherApp ? 'outside-app' : exp.check, paths: exp.paths };
           }
-          if (extras.tree !== undefined && exp.tree !== extras.tree) return { refused: 'other-tree', paths: [] };
+          if (!on && extras.tree !== undefined && exp.tree !== extras.tree) return { refused: 'other-tree', paths: [] };
           // v1.x MAP: a change outside the run's app roots opens and updates no pull request.
           const outside = outsideAppPaths(config, repo, [run.app], exp.changedPaths);
           if (outside.length > 0) return { refused: 'outside-app', paths: outside };
@@ -511,7 +552,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
             fixtures: repoFixtures(config, repo)?.fixtures ?? [],
           });
           if (hits.length > 0) return { refused: 'secret-finding', paths: hits };
-          if (merge) {
+          if (merge && !on) {
             // AU-12: no conflict marker is left in a file the merge conflicted on (kept or written).
             const left: string[] = [];
             for (const path of merge.conflicted) {
@@ -536,8 +577,17 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           !scope &&
           item.route !== 'program' &&
           item.route !== 'onboard';
+        const changes = exp.changes.length > 0 || merge !== null;
+        // WP5 (3.1): the split, decided once per run at its first publish. Read only for a publish that pushes,
+        // or that opens the pull request of a pushed head; an undo is decided (never split) and goes on as today.
+        const split =
+          (writes || (undoes && !scope)) && (changes || (run.headSha !== null && run.prNumber === null))
+            ? await splitFor(ids, { run, config, repo, undo: undoes })
+            : null;
+        const splitDeps = { store: deps.store, forge: deps.forge, ...(deps.log ? { log: deps.log } : {}) };
+        const learnedNow = extras.report?.learned ?? [];
         const notes =
-          writes && accepted
+          writes && accepted && !split
             ? await notesFor(
                 run,
                 accepted,
@@ -550,61 +600,146 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
                   key: item.key,
                   appRoot: config.apps[run.app]?.path ?? '',
                 },
-                extras.report?.learned ?? [],
+                learnedNow,
               )
             : null;
+        const isPrivateOnce = (() => {
+          let asked: Promise<boolean> | null = null;
+          return () => {
+            asked ??= isPrivate(repo);
+            return asked;
+          };
+        })();
+        /** Adds the notes to `base`'s entries, leaving out what the checks refuse; the checked tree, or null for none. */
+        const placeNotes = async (
+          n: NonNullable<typeof notes>,
+          base: readonly WorktreeEntry[],
+          parentView: ParentView,
+          on?: { parentCommit: string; parent: ParentView },
+        ): Promise<Exported | null> => {
+          const without = new Set<string>();
+          // A note the checks refuse is left out and the others are tried again; a refusal that names
+          // none of them leaves all out.
+          for (;;) {
+            const withThem = await withNotes({
+              ...n,
+              entries: base,
+              parent: parentView,
+              deny,
+              without,
+              isPrivate: isPrivateOnce,
+              now: deps.clock?.now() ?? new Date(),
+            });
+            if (!withThem) return null;
+            const whole = await check(withThem.entries, on);
+            if (!('refused' in whole)) return whole;
+            const named = whole.paths.filter((p) => withThem.added.has(p));
+            deps.log?.warn('publish.notes_left_out', { runId, check: whole.refused, paths: named.length });
+            if (named.length === 0) return null;
+            for (const p of named) without.add(p);
+          }
+        };
         if (notes && exp.changes.length > 0) {
           try {
-            let asked: Promise<boolean> | null = null;
-            const without = new Set<string>();
-            // A note the checks refuse is left out and the others are tried again; a refusal that names
-            // none of them leaves all out.
-            for (;;) {
-              const withThem = await withNotes({
-                ...notes,
-                entries,
-                parent,
-                deny,
-                without,
-                isPrivate: () => {
-                  asked ??= isPrivate(repo);
-                  return asked;
-                },
-                now: deps.clock?.now() ?? new Date(),
-              });
-              if (!withThem) break;
-              const whole = await check(withThem.entries);
-              if (!('refused' in whole)) {
-                exp = whole;
-                break;
-              }
-              const named = whole.paths.filter((p) => withThem.added.has(p));
-              deps.log?.warn('publish.notes_left_out', { runId, check: whole.refused, paths: named.length });
-              if (named.length === 0) break;
-              for (const p of named) without.add(p);
-            }
+            exp = (await placeNotes(notes, entries, parent)) ?? exp;
           } catch (err) {
             deps.log?.warn('publish.notes_failed', { runId, error: err instanceof Error ? err.name : 'unknown' });
           }
         }
-        // What the branch holds of the sentences to remember, read from its tree: nothing is claimed.
-        let kept = 0;
-        const remembers: { path: string; says: string }[] = [];
-        for (const d of notes?.decisions ?? []) {
-          const id = d.path === null ? null : await blobAt(scratch.gitDir, exp.tree, d.path);
-          if (d.path === null || id === null) continue;
-          kept += 1;
-          // One a person has rewritten on the branch no longer says this: their text is in the diff.
-          if ((await reader.read(id)).toString('utf8') === d.content) remembers.push({ path: d.path, says: d.says });
+        // WP5 (3.2): a split run's notes are placed on its context branch, against that branch, and pass every
+        // check against its own parent. The code tree gets none. `held`: what the branch will hold after
+        // this publish; null when there is no branch (nothing to keep) or the split ended (lost).
+        let held: {
+          branch: string;
+          parent: string;
+          expect: string | null;
+          tree: string;
+          head: string;
+          notes: NonNullable<typeof notes> | null;
+        } | null = null;
+        if (split && writes) {
+          const base = await split.contextBase(splitDeps, ids, { mirror, key: item.key, start: run.appCommit });
+          if (base.ok) {
+            const view = viewOf(repo, base.parent, [run.app]);
+            const cParent = await classifyParent(scratch.gitDir, base.parent, deny, reader, view);
+            const cNotes = accepted
+              ? await notesFor(
+                  run,
+                  accepted,
+                  {
+                    gitDir: scratch.gitDir,
+                    reader,
+                    parentCommit: base.parent,
+                    start: run.appCommit,
+                    merged: null,
+                    key: item.key,
+                    appRoot: config.apps[run.app]?.path ?? '',
+                  },
+                  learnedNow,
+                )
+              : null;
+            const parentTree = await treeOf(scratch.gitDir, base.parent);
+            let tree = parentTree;
+            if (cNotes && changes) {
+              try {
+                const cEntries = await split.contextEntries({ mirror, commit: base.parent, deny, view, limits });
+                const placed = await placeNotes(cNotes, cEntries, cParent, {
+                  parentCommit: base.parent,
+                  parent: cParent,
+                });
+                if (placed) tree = placed.tree;
+              } catch (err) {
+                deps.log?.warn('publish.notes_failed', { runId, error: err instanceof Error ? err.name : 'unknown' });
+              }
+            }
+            const head =
+              tree === parentTree
+                ? base.parent
+                : await commitTree(
+                    scratch.gitDir,
+                    tree,
+                    base.parent,
+                    split.contextCommitMessage({ key: item.key, runId }),
+                  );
+            // Nothing learned and nothing kept, and no branch yet: no branch (3.3).
+            if (!(base.expect === null && head === base.parent)) {
+              held = { branch: base.branch, parent: base.parent, expect: base.expect, tree, head, notes: cNotes };
+            }
+          }
         }
-        // What the branch's recent note holds of what was learned, read from its tree, as for the decisions:
-        // only the run's own note, never one that stood at that name before the run.
-        const ownNote = notes !== null && (await blobAt(scratch.gitDir, run.appCommit, notes.recentPath)) === null;
-        const learnedId = notes && ownNote ? await blobAt(scratch.gitDir, exp.tree, notes.recentPath) : null;
-        const learned =
-          notes && learnedId !== null
-            ? { path: notes.recentPath, lines: learnedLines((await reader.read(learnedId)).toString('utf8')) }
-            : null;
+        const noteSet = split ? (held?.notes ?? null) : notes;
+        // What the branch holds of the sentences to remember, read from its tree: nothing is claimed. A split
+        // run's are read from its context tree.
+        const readNotes = async (noteTree: string | null) => {
+          let kept = 0;
+          const remembers: { path: string; says: string }[] = [];
+          const full: { path: string; text: string }[] = [];
+          for (const d of noteSet?.decisions ?? []) {
+            const id = d.path === null || noteTree === null ? null : await blobAt(scratch.gitDir, noteTree, d.path);
+            if (d.path === null || id === null) continue;
+            kept += 1;
+            const text = (await reader.read(id)).toString('utf8');
+            full.push({ path: d.path, text });
+            // One a person has rewritten on the branch no longer says this: their text is in the diff.
+            if (text === d.content) remembers.push({ path: d.path, says: d.says });
+          }
+          // What the branch's recent note holds of what was learned, read from its tree, as for the decisions:
+          // only the run's own note, never one that stood at that name before the run.
+          const ownNote =
+            noteSet !== null &&
+            noteTree !== null &&
+            (await blobAt(scratch.gitDir, run.appCommit, noteSet.recentPath)) === null;
+          const learnedId =
+            noteSet && ownNote && noteTree !== null ? await blobAt(scratch.gitDir, noteTree, noteSet.recentPath) : null;
+          let learned: { path: string; lines: string[] } | null = null;
+          if (noteSet && learnedId !== null) {
+            const text = (await reader.read(learnedId)).toString('utf8');
+            full.unshift({ path: noteSet.recentPath, text });
+            learned = { path: noteSet.recentPath, lines: learnedLines(text) };
+          }
+          return { kept, remembers, learned, full };
+        };
+        let facts = await readNotes(split ? (held?.tree ?? null) : exp.tree);
         // The app's notes the run changes besides the service's own (an agent may edit `context/`): named
         // in the pull request, so the owner sees them before the merge.
         // Against the newest base merged into the branch (a conflict fix's, or one before it), so what
@@ -614,9 +749,9 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         const noteChanges = (await changedBetween(scratch.gitDir, since, exp.tree)).filter(
           (p) => isAppNotePath(p, roots) && !isReservedNotePath(p, roots),
         );
-        const leftOut = learnedLeftOut(extras.report?.learned ?? []);
-        const asked = notes?.decisions.length ?? 0;
-        const remember = asked > 0 ? { kept, lost: asked - kept } : null;
+        const leftOut = learnedLeftOut(learnedNow);
+        const asked = noteSet?.decisions.length ?? 0;
+        const rememberOf = () => (asked > 0 ? { kept: facts.kept, lost: asked - facts.kept } : null);
         const cooldown = await cooldownNote(
           {
             store: deps.store,
@@ -637,10 +772,11 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               report: extras.report ?? null,
               changed,
               ...putBack,
-              remembers,
-              ...(learned && learned.lines.length > 0 ? { learned } : {}),
+              remembers: facts.remembers,
+              ...(facts.learned && facts.learned.lines.length > 0 ? { learned: facts.learned } : {}),
               ...(noteChanges.length > 0 ? { noteChanges } : {}),
               ...(leftOut > 0 ? { learnedLeftOut: leftOut } : {}),
+              ...(held && facts.full.length > 0 ? { held: { branch: held.branch, notes: facts.full } } : {}),
               mask: deps.mask,
             }) + cooldown,
           commit,
@@ -650,7 +786,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           // pushed head with no pull request: a redone step that adds nothing opens it now,
           // pushing nothing, so the pushed work is not lost (§3.3).
           if (run.headSha !== null && run.prNumber === null) {
-            return await openPr(ids, repo, pr(run.headSha, 0), [], extras.signal, remember, putBack);
+            return await openPr(ids, repo, pr(run.headSha, 0), [], extras.signal, rememberOf(), putBack);
           }
           deps.log?.info('publish.unchanged', { runId, stepId });
           return { kind: 'unchanged', ...putBack };
@@ -671,6 +807,24 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           ? await commitWithParents(scratch.gitDir, exp.tree, [merge.head, merge.base], message, { fixedDate: false })
           : await commitTree(scratch.gitDir, exp.tree, parentCommit, message);
 
+        // WP5 (3.2): the `context.held` row, then the context branch, then the code. A failed context push
+        // never fails the code publish: the notes are left out and the body promises nothing.
+        if (split && held) {
+          const pushed = await split.holdAndPush(splitDeps, ids, {
+            repo,
+            gitDir: scratch.gitDir,
+            branch: held.branch,
+            head: held.head,
+            expect: held.expect,
+            codeHeadSha: commit,
+            beforePush: () => stillRunning(runId, null, extras.signal),
+          });
+          if (!pushed) {
+            held = null;
+            facts = await readNotes(null);
+          }
+        }
+
         // §7 step 7: push with the expected head; a moved branch fails closed.
         await stillRunning(runId, null, extras.signal);
         try {
@@ -685,7 +839,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         }
         // One transaction (lifecycle review L1): never the head recorded without its step's commit.
         await deps.store.recordPushedCommit(runId, stepId, commit);
-        return await openPr(ids, repo, pr(commit, changed), exp.changedPaths, extras.signal, remember, putBack);
+        return await openPr(ids, repo, pr(commit, changed), exp.changedPaths, extras.signal, rememberOf(), putBack);
       } finally {
         reader.close();
         await scratch.cleanup();
