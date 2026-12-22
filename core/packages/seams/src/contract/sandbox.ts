@@ -142,7 +142,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
     });
 
     // The four process tests below allow 90 s, as the ssh suites' own `testTimeout` does: over ssh on
-    // a GitHub-hosted runner each takes 10 to 40 s, and 40 s failed there in 2 runs of 4.
+    // a GitHub-hosted runner each can take up to 40 s.
     it('timeout sets timedOut and leaves no process (double fork)', async () => {
       const h = await fresh();
       const marker = `977.${Math.floor(Math.random() * 1e6)}`;
@@ -183,7 +183,8 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
     it('destroy ends a running exec and every process of the step', async () => {
       const h = await fresh();
       const marker = `979.${Math.floor(Math.random() * 1e6)}`;
-      const pending = sb.exec(h, sh(`( sleep ${marker} & ) ; sleep ${marker}`, { timeoutMs: 60_000 }));
+      // Longer than the test's limit, so only `destroy` can end this exec in time.
+      const pending = sb.exec(h, sh(`( sleep ${marker} & ) ; sleep ${marker}`, { timeoutMs: 120_000 }));
       await new Promise((r) => setTimeout(r, 700));
       await sb.destroy(h);
       const res = await pending;
