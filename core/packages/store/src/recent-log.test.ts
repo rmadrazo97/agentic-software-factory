@@ -59,9 +59,9 @@ describe.skipIf(!baseUrl)('recentLog', () => {
   });
 
   it('clamps window and limit to at least one row', async () => {
+    const newest = await s.appendLog({ ...RESUMED, actor: 'owner:8@cli' });
     const rows = await s.recentLog({ events: ['factory.resumed'], window: 0, limit: 0 });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.actor).toBe('service');
+    expect(rows.map((r) => r.id)).toEqual([newest]);
   });
 
   it('answers [] for no events and refuses an unknown event or a count that is not a number', async () => {
