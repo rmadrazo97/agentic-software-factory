@@ -114,8 +114,8 @@ describe('factory access', () => {
     expect(out).toContain('blog');
     expect(out).toContain('GitHub did not answer: roles not known');
     expect(out).toContain('https://github.com/octo-owner/shop-web/settings/access');
-    expect(out).toContain('Octo Owner @octo-owner (owner)  control repo: admin · shop: admin · blog: not known');
-    expect(out).toContain('Pat \\u{1b}[31mDev @pat-dev  control repo: no access · shop: write · blog: not known');
+    expect(out).toContain('@octo-owner (owner)  control repo: admin · shop: admin · blog: not known  (Octo Owner)');
+    expect(out).toContain('@pat-dev  control repo: no access · shop: write · blog: not known  (Pat \\u{1b}[31mDev)');
     expect(out).toContain('2 apps are hidden: you hold no role on them.');
     expect(out).toContain('A list was cut');
     expect(out).toContain('a collaborator is always write and the owner admin');
@@ -130,6 +130,31 @@ describe('factory access', () => {
     expect(out).toContain('Owner: @octo-owner');
     expect(out).toContain('Roles on GitHub are not read');
     expect(out).not.toContain('People\n');
+  });
+
+  it('people: one hidden app, no read time, a person with no profile name', async () => {
+    t.server.onOptional('accessPeople', () => ({
+      ...PEOPLE,
+      readAt: null,
+      hiddenApps: 1,
+      more: false,
+      people: [{ login: 'sam-ops', id: 303, roles: [{ app: 'shop', role: 'maintain' }] }],
+    }));
+    expect(await t.run('access', 'people')).toBe(0);
+    const out = t.stdout();
+    expect(out).toContain('GitHub as the access list: on. GitHub roles decide.\n');
+    expect(out).toContain('  @sam-ops  control repo: no access · shop: maintain · blog: not known\n');
+    expect(out).toContain('1 app is hidden: you hold no role on it.');
+    expect(out).not.toContain('A list was cut');
+  });
+
+  it('a name cannot come before the login it belongs to', async () => {
+    t.server.onOptional('accessPeople', () => ({
+      ...PEOPLE,
+      people: [{ login: 'pat-dev', id: 202, name: 'Octo Owner @octo-owner (owner)', roles: [] }],
+    }));
+    expect(await t.run('access', 'people')).toBe(0);
+    expect(t.stdout()).toContain('  @pat-dev  control repo: no access');
   });
 
   it('checks: the sign-in App and its callbacks, review App device flow on is a problem, the chat door, GitHub down', async () => {
@@ -153,7 +178,7 @@ describe('factory access', () => {
     expect(await t.run('access', 'checks')).toBe(0);
     const out = t.stdout();
     expect(out).toContain('Sign-in App      not configured');
-    expect(out).toContain('Review App       not configured');
+    expect(out).toContain('Review App       not configured\n');
     expect(out).toContain('Chat connector   off: no public listener');
     expect(out).toContain('GitHub           answering');
   });
@@ -196,6 +221,27 @@ describe('factory access', () => {
     t.server.onOptional('accessDecisions', () => LOG);
     expect(await t.run('access', 'checks', '--json')).toBe(0);
     expect(JSON.parse(t.stdout())).toEqual(CHECKS);
+  });
+
+  it('--json for people and for the log prints each as served', async () => {
+    t.server.onOptional('accessPeople', () => PEOPLE);
+    expect(await t.run('access', 'people', '--json')).toBe(0);
+    expect(JSON.parse(t.stdout())).toEqual(PEOPLE);
+    t.server.onOptional('accessDecisions', () => LOG);
+    const out = t.stdout().length;
+    expect(await t.run('access', 'log', '--json')).toBe(0);
+    expect(JSON.parse(t.stdout().slice(out))).toEqual(LOG);
+  });
+
+  it('no view: one read refused fails the command, nothing half-printed', async () => {
+    t.server.onOptional('accessPeople', () => PEOPLE);
+    t.server.onOptional('accessChecks', () => {
+      throw new ApiError('forbidden', 'needs read on the control repository', 'role-none');
+    });
+    t.server.onOptional('accessDecisions', () => LOG);
+    expect(await t.run('access')).not.toBe(0);
+    expect(t.stderr()).toContain('forbidden/role-none');
+    expect(t.stdout()).not.toContain('== People ==');
   });
 
   it('--json with no view: { people, checks, log }', async () => {

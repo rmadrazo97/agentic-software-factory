@@ -37,7 +37,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
   - `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` still use the decision-60 level (below). That level is read on the control repo, so a control-repo writer can `request`, `retry`, `close` and `onboard` on any app, and a reader can `request` on any app.
   - `takeover`, `undo`, `replay`, onboarding items, items with no requester (agent, tracker and gated items) and the MCP door stay owner-only.
   - `accept` and `adjust` still need an item the owner asked for (`mayAccept`), and `answer` and `retry` refuse any item whose requester is not the owner. So with the switch on, a request filed by anyone but the owner can be accepted by nobody, the owner included.
-  - The CLI and the console cannot see the switch or the roles yet (`ConfigView` and `whoami` carry neither).
+  - The console cannot see the switch or the roles yet (`ConfigView` and `whoami` carry neither). The CLI shows both with `factory access people`, read as the owner.
   - Merge still needs the configured owner's approval. Counting other approvals that the ruleset accepts is plan item 11.
   - The console asks `status` with no person, so with the switch on every console decision is `bad-nonce` until the console sends the signed-in person's token on `status` (plan item 16).
   - Nobody has checked that the factory App's installation token gets the `user.permissions` booleans and the collaborator 204. If it does not, every role reads as none and the owner's own runs park.

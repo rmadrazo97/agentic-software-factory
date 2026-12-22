@@ -61,6 +61,9 @@ export function renderAccessPeople(v: AccessPeopleOutput, now: Date): string {
   const width = Math.min(40, Math.max(0, ...v.apps.map((a) => line(appLabel(a)).length)));
   for (const a of v.apps) {
     const where = `${a.repo.owner}/${a.repo.name}`;
+    // The manage link is printed for every app: a CLI read carries no person, so the service answers
+    // as the owner (an admin everywhere). When the CLI reads as a person, print it only on their admin
+    // repos and "admin changes it" elsewhere (spec SA/RV, the people table).
     const facts = [
       a.control ? null : where,
       a.state === 'unreadable' ? 'GitHub did not answer: roles not known' : null,
@@ -71,10 +74,12 @@ export function renderAccessPeople(v: AccessPeopleOutput, now: Date): string {
   out.push('', 'People');
   if (v.people.length === 0) out.push('  nobody listed');
   for (const p of v.people) {
-    const who = p.name === undefined ? `@${p.login}` : `${p.name} @${p.login}`;
+    // The login and the roles first, the profile name last: a name is free text its person typed, so
+    // it must not come before the parts that say whose row this is and what they hold.
     const tag = p.id === v.owner.id ? ' (owner)' : '';
     const cells = v.apps.map((a) => `${a.control ? 'control repo' : a.app}: ${roleCell(p, a)}`).join(' · ');
-    out.push(line(`  ${who}${tag}  ${cells}`));
+    const name = p.name === undefined ? '' : `  (${p.name})`;
+    out.push(line(`  @${p.login}${tag}  ${cells}${name}`));
   }
   const notes: string[] = [];
   if (v.hiddenApps > 0) {
@@ -126,7 +131,7 @@ export function renderAccessChecks(c: AccessChecksOutput, now: Date): string {
     }
   }
   if (c.reviewApp === null) {
-    out.push('Review App       not configured (factory setup review makes it)');
+    out.push('Review App       not configured');
   } else {
     const r = c.reviewApp;
     const name = r.slug === undefined ? r.clientId : `${r.slug} (${r.clientId})`;
