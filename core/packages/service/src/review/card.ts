@@ -12,7 +12,9 @@
 //   admin of the app's repository, item 11's guard 1). `remote` is the console server's own.
 // - `ifApprove`: what item 11 would decide if this person's approval of this head existed, by the
 //   poller's own functions with that one review added (`classify`, `judgeApprovals` and `readRules`
-//   with the switch on, `reviewAction` with it off). Anything unreadable: `not-known`.
+//   with the switch on, `reviewAction` with it off). Anything unreadable, a refused button (other than
+//   `self-review`) or a pull request that conflicts: `not-known`.
+// With the switch on, a call with the console's key alone (no person) is refused `sign-in-again`.
 // - `ifChanges`: the fix round a request for changes would start, of how many (`fixBudget`,
 //   `fixCountsOf`), how the run ends past the last, and whether a person must then approve the new
 //   head (item 11's guard 2: with the switch on, after a fix round a non-admin started).
@@ -26,7 +28,6 @@ import {
   findHiddenText,
   type GitHubRole,
   type LogEntryInput,
-  mask,
   REVIEW_LIMITS,
   type Repo,
   type ReviewCanRule,
@@ -45,7 +46,7 @@ import type { ServiceContext } from '../context.js';
 import { prUrl } from '../intake/common.js';
 import { decisionRole, roleReaderOf, rolesOn } from '../intake/decision-role.js';
 import type { RoleReading } from '../people/roles.js';
-import { cut } from '../run/untrusted-text.js';
+import { cut, maskPlain } from '../run/untrusted-text.js';
 import { classify, judgeApprovals, latestByAuthor, type Requester, readRules, requesterOf } from './approvals.js';
 import { neverMerged } from './merge.js';
 import { isUndoRun } from './needs-person.js';
@@ -70,6 +71,11 @@ export async function reviewCard(
 ): Promise<ReviewCardOutput> {
   const config = ctx.factory.current();
   if (!config) throw new ApiError('unavailable', 'no applied configuration yet');
+  // The console's key is no person's credential: with the switch on, the card is a person's (§4.3).
+  if (user === null && rolesOn(ctx)) {
+    ctx.log.info('review.card_person_refused', { rule: 'sign-in-again' });
+    throw new ApiError('refused', 'sign in on the console to see this review', 'sign-in-again');
+  }
   const item = await ctx.store.getWorkItemByKey(input.key);
   if (!item) throw new ApiError('not-found', `no item ${input.key}`);
   const repo = config.apps[item.app]?.repo;
@@ -117,7 +123,7 @@ export async function reviewCard(
     checks: checksState,
     reviewApp: reviewAppOf(deps),
     can: { approve: can.approve, requestChanges: can.requestChanges },
-    ifApprove: await ifApproveOf(ctx, { item, run, pr, repo, reviews, handled, user, on, checksState }),
+    ifApprove: await ifApproveOf(ctx, { item, run, pr, repo, reviews, handled, user, on, checksState, can }),
     ifChanges: {
       ...(await roundOf(ctx, config, run)),
       // Item 11's guard 2: after a fix round a non-admin started, a person approves the new head.
@@ -233,7 +239,9 @@ function history(reviews: readonly Review[], headSha: string): ReviewCardReview[
 function noteOf(body: string): string | null {
   const text = body.trim();
   if (text === '' || findHiddenText(text).length > 0) return null;
-  return cut(mask(text), REVIEW_LIMITS.note);
+  // Without terminal codes: a colour right before a token hides it from `mask` alone.
+  const plain = maskPlain(text);
+  return plain === '' ? null : cut(plain, REVIEW_LIMITS.note);
 }
 
 function mineOf(reviews: readonly Review[], user: VerifiedUser | null, headSha: string): ReviewCardOutput['mine'] {
@@ -252,12 +260,15 @@ interface ApproveFacts {
   user: VerifiedUser | null;
   on: boolean;
   checksState: ReviewCardOutput['checks'];
+  can: Can;
 }
 
 /** What item 11 would decide with this person's approval of the head added (see the head of this file). */
 async function ifApproveOf(ctx: ReviewCardCtx, f: ApproveFacts): Promise<ReviewIfApprove> {
   // Nobody to add, a head the poller is about to move back to CI, or a pull request only a person merges.
   if (f.user === null || f.pr.headSha !== f.run.headSha || neverMerged(f.item)) return 'not-known';
+  // A person whose button is refused adds no approval (self-review still shows what the rules decide).
+  if (f.can.approve !== null && f.can.approve !== 'self-review') return 'not-known';
   const headSha = f.pr.headSha;
   const mine: Review = {
     id: Math.max(0, ...f.reviews.map((r) => r.id)) + 1,
@@ -267,9 +278,14 @@ async function ifApproveOf(ctx: ReviewCardCtx, f: ApproveFacts): Promise<ReviewI
     body: '',
   };
   const reviews = [...f.reviews, mine];
-  // The merge itself waits for a verified head (the review wait) and green checks.
+  // The merge itself waits for a verified head (the review wait) and green checks; a pull request
+  // that conflicts is refused `not-mergeable` (null: GitHub is still computing, the merge waits).
   const merges: ReviewIfApprove =
-    f.run.waitKind === 'review' && f.checksState === 'green' ? 'merges' : 'merges-when-green';
+    f.pr.mergeable === false
+      ? 'not-known'
+      : f.run.waitKind === 'review' && f.checksState === 'green'
+        ? 'merges'
+        : 'merges-when-green';
   if (!f.on) {
     // Only the configured owner's latest review counts; an unhandled request of theirs starts a fix first.
     const a = reviewAction({ reviews, ownerId: ctx.config.owner.id, headSha, handled: f.handled });

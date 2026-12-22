@@ -123,13 +123,23 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
       expect(permission).not.toHaveBeenCalled();
     });
 
-    it('anyone but the owner is not-owner; their approval would merge nothing', async () => {
+    it('anyone but the owner is not-owner; they add no approval, even once the owner approved', async () => {
       const permission = vi.spyOn(h.forge, 'permission');
-      const { item } = await inReview();
+      const { run, item } = await inReview();
       const c = await card(item.key, WRITER);
       expect(c.can).toEqual({ approve: 'not-owner', requestChanges: 'not-owner' });
-      expect(c.ifApprove).toBe('needs-approvals');
+      expect(c.ifApprove).toBe('not-known');
+      approve(run.prNumber as number, owner, run.headSha as string);
+      expect((await card(item.key, WRITER)).ifApprove).toBe('not-known');
       expect(permission).not.toHaveBeenCalled();
+    });
+
+    it('a pull request that conflicts: not-known, not merges', async () => {
+      const { run, item } = await inReview();
+      h.forge.setMergeable(h.repo, run.prNumber as number, false);
+      expect((await card(item.key, owner)).ifApprove).toBe('not-known');
+      h.forge.setMergeable(h.repo, run.prNumber as number, null); // still computing: the merge waits
+      expect((await card(item.key, owner)).ifApprove).toBe('merges');
     });
 
     it('no review App: reviewApp is null (the console keeps "Open PR")', async () => {
@@ -159,7 +169,7 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
       expect(c.ifApprove).toBe('merges-when-green');
     });
 
-    it("the owner's handled request for changes holds another's approval; the owner's own approval merges", async () => {
+    it("after the owner's handled request for changes, the owner's own approval merges; another adds none", async () => {
       const { run, item } = await inReview();
       const request = h.forge.addReview(h.repo, run.prNumber as number, {
         authorId: owner.id,
@@ -174,7 +184,7 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
         data: { reviewId: request.id, state: 'changes_requested', commitSha: request.commitSha, onHead: true },
         decision: 'info',
       });
-      expect((await card(item.key, WRITER)).ifApprove).toBe('held-by-change-request');
+      expect((await card(item.key, WRITER)).ifApprove).toBe('not-known');
       expect((await card(item.key, owner)).ifApprove).toBe('merges');
     });
 
@@ -202,10 +212,15 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
       const secret = `ghp_${'a'.repeat(36)}`;
       approve(n, WRITER_2, head, `token ${secret} works`);
       approve(n, owner, head, 'ok‮reversed');
+      const coloured = `ghp_${'b'.repeat(36)}`;
+      approve(n, READER, base, `token \x1b[31m${coloured}`);
       const c = await card(item.key, owner);
       expect(c.mine).toBe('approved-on-head');
-      expect(c.reviews.map((r) => r.login)).toEqual([owner.login, WRITER_2.login, WRITER.login]);
-      const [mine, other, old] = c.reviews;
+      expect(c.reviews.map((r) => r.login)).toEqual([READER.login, owner.login, WRITER_2.login, WRITER.login]);
+      const [painted, mine, other, old] = c.reviews;
+      expect(painted?.note).toBeDefined();
+      expect(painted?.note).not.toContain(coloured);
+      expect(painted?.note).not.toContain('\x1b');
       expect(mine?.note).toBeUndefined();
       expect(other?.note).toBeDefined();
       expect(other?.note).not.toContain(secret);
@@ -226,10 +241,11 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
 
     it('GitHub down: unavailable, with no token or text of its own', async () => {
       const { item } = await inReview();
-      vi.spyOn(h.forge, 'reviews').mockRejectedValue(new Error('down'));
-      await expect(reviewCard(h.ctx, WITH_APP, { key: item.key }, owner)).rejects.toMatchObject({
-        code: 'unavailable',
-      });
+      vi.spyOn(h.forge, 'reviews').mockRejectedValue(new Error(`down ghp_${'c'.repeat(36)}`));
+      const err = await reviewCard(h.ctx, WITH_APP, { key: item.key }, owner).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'unavailable' });
+      expect((err as Error).message).not.toContain('down');
+      expect((err as Error).message).not.toContain('ghp_');
     });
   });
 
@@ -254,7 +270,9 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
 
     it('a read collaborator is role-too-low; a stranger role-none', async () => {
       const { item } = await inReview();
-      expect((await card(item.key, READER)).can).toEqual({ approve: 'role-too-low', requestChanges: 'role-too-low' });
+      const reader = await card(item.key, READER);
+      expect(reader.can).toEqual({ approve: 'role-too-low', requestChanges: 'role-too-low' });
+      expect(reader.ifApprove).toBe('not-known');
       const stranger = { login: 'sam-stranger', id: 777 };
       expect((await card(item.key, stranger)).can).toEqual({ approve: 'role-none', requestChanges: 'role-none' });
     });
@@ -290,6 +308,16 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
         { id: 900, authorId: WRITER_2.id, state: 'changes_requested', commitSha: run.headSha as string, body: 'no' },
       ]);
       expect((await card(item.key, WRITER)).ifApprove).toBe('held-by-change-request');
+    });
+
+    it('no person (the console key alone): refused sign-in-again, before anything is read', async () => {
+      const { item } = await inReview();
+      const getPR = vi.spyOn(h.forge, 'getPR');
+      await expect(reviewCard(h.ctx, WITH_APP, { key: item.key }, null)).rejects.toMatchObject({
+        code: 'refused',
+        rule: 'sign-in-again',
+      });
+      expect(getPR).not.toHaveBeenCalled();
     });
 
     it('rules that cannot be read: not-known', async () => {
@@ -370,6 +398,10 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
       expect(stranger.status).toBe(422);
       expect(stranger.json.error?.rule).toBe('role-none');
       expect((await send(url, TOKEN, item.key)).status).toBe(403);
+      const keyOnly = await send(url, CONSOLE, item.key);
+      expect(keyOnly.status).toBe(422);
+      expect(keyOnly.json.error?.rule).toBe('sign-in-again');
+      expect(keyOnly.json).not.toHaveProperty('can');
     });
   });
 });
