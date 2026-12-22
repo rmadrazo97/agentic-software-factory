@@ -80,6 +80,13 @@ function unescapeHtml(s: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** The service's own check of service.yaml (the one piece of the service the CLI loads). */
+function useRealServiceCheck(): void {
+  const real = realDeps().loadServiceConfigApi;
+  if (!real) throw new Error('realDeps has no loadServiceConfigApi');
+  t.deps.loadServiceConfigApi = real;
+}
+
 function seen(): string {
   return `${t.stdout()}\n${t.stderr()}`;
 }
@@ -197,8 +204,8 @@ afterEach(async () => {
 
 describe('remote MCP door P5: factory setup remote-mcp', () => {
   it('one click: a private App with no permission and the claude.ai callbacks; the block; the secret file', async () => {
+    useRealServiceCheck();
     await writeConfig(hostYaml(), serviceYaml());
-    const serviceBefore = await readFile(join(dir, 'service.yaml'), 'utf8');
     expect(await t.run('setup', 'remote-mcp', '--url', URL_)).toBe(0);
 
     // The owner's own account, not the organisation's (spec 9.1).
@@ -237,11 +244,12 @@ describe('remote MCP door P5: factory setup remote-mcp', () => {
     expect(parsed.oauth).toEqual({ issuer: ISSUER, clientId: SIGNIN, mode: 'direct' });
     expect(HostConfigSchema.safeParse(parsed).success).toBe(true);
     expect((await stat(join(dir, 'host.yaml'))).mode & 0o777).toBe(0o600);
-    // An OFS install reads host.yaml: service.yaml stays as it was.
-    expect(await readFile(join(dir, 'service.yaml'), 'utf8')).toBe(serviceBefore);
+    // Which file start reads is the applied format's choice: service.yaml gets the block too.
+    expect(parse(await readFile(join(dir, 'service.yaml'), 'utf8')).mcp).toEqual(parsed.mcp);
+    expect(t.stderr()).toContain('scripts/poc-setup.sh rerun rewrites service.yaml');
 
     const out = t.stdout();
-    expect(out).toContain(`Saved: mcp.public (url ${URL_}, clientId ${NEW}, port 7465) in host.yaml.`);
+    expect(out).toContain(`Saved: mcp.public (url ${URL_}, clientId ${NEW}, port 7465) in host.yaml and service.yaml.`);
     expect(out).toContain(`URL ${URL_}/mcp`);
     expect(out).toContain(`rm ${secretFile}`);
     expect(out).toContain(
@@ -254,9 +262,7 @@ describe('remote MCP door P5: factory setup remote-mcp', () => {
   });
 
   it('a legacy install: the block goes into service.yaml, inside this instance’s port block', async () => {
-    // The service's own check of service.yaml (the one real piece of the service the CLI loads).
-    const real = realDeps().loadServiceConfigApi;
-    if (real) t.deps.loadServiceConfigApi = real;
+    useRealServiceCheck();
     await writeConfig(null, serviceYaml('ports:\n  api: 7471\n  mcp: 7472\n', ''));
     expect(await t.run('setup', 'remote-mcp', '--url', URL_)).toBe(2);
     expect(t.stderr()).toContain('oauth required with mcp.public');
@@ -265,13 +271,27 @@ describe('remote MCP door P5: factory setup remote-mcp', () => {
     expect(parse(await readFile(join(dir, 'service.yaml'), 'utf8')).mcp).toEqual({
       public: { url: URL_, clientId: NEW, port: 7475 },
     });
-    expect(t.stderr()).toContain('a scripts/poc-setup.sh rerun rewrites it and drops the block');
+    expect(t.stderr()).toContain('scripts/poc-setup.sh rerun rewrites service.yaml and drops the block');
 
     // Without the service's config functions, nothing is written to service.yaml.
     t.deps.loadServiceConfigApi = undefined;
     expect(await t.run('setup', 'remote-mcp', '--url', URL_, '--client-id', 'Iv23liOTHER', '--replace')).toBe(2);
     expect(t.stderr()).toContain('cannot read the service config');
     expect(parse(await readFile(join(dir, 'service.yaml'), 'utf8')).mcp.public.clientId).toBe(NEW);
+  });
+
+  it('both files, and service.yaml cannot take the block: host.yaml only, and why', async () => {
+    useRealServiceCheck();
+    await writeConfig(hostYaml(), serviceYaml('', ''));
+    const before = await readFile(join(dir, 'service.yaml'), 'utf8');
+    device = 'off';
+    expect(await t.run('setup', 'remote-mcp', '--url', URL_, '--client-id', NEW)).toBe(0);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).mcp.public.clientId).toBe(NEW);
+    expect(await readFile(join(dir, 'service.yaml'), 'utf8')).toBe(before);
+    expect(t.stdout()).toContain('in host.yaml.');
+    expect(t.stderr()).toContain('service.yaml is left as it was');
+    expect(t.stderr()).toContain('oauth required with mcp.public');
+    expect(t.stderr()).toContain('a legacy-format one reads service.yaml');
   });
 
   it('checked before anything exists on GitHub: no oauth, a mode: proxy, a bad file, a bad URL, an agent, no terminal', async () => {
@@ -349,7 +369,7 @@ describe('remote MCP door P5: factory setup remote-mcp', () => {
     await writeConfig(hostYaml(`${block(7465)}    origins: []\n`), null);
     const before = await readFile(join(dir, 'host.yaml'), 'utf8');
     expect(await t.run('setup', 'remote-mcp')).toBe(0);
-    expect(t.stdout()).toContain(`client ID ${NEW}, in host.yaml) is kept; nothing changed`);
+    expect(t.stdout()).toContain(`client ID ${NEW}) is kept; nothing changed`);
     expect(await t.run('setup', 'remote-mcp', '--url', 'https://other.example.com')).toBe(1);
     expect(await t.run('setup', 'remote-mcp', '--client-id', 'Iv23liANOTHER')).toBe(1);
     expect(t.stderr()).toContain('add --replace');
@@ -430,6 +450,22 @@ describe('remote MCP door P5: factory doctor', () => {
     expect(by['remote-mcp.secret-file']?.detail).toContain(`rm ${join(dir, REMOTE_DOOR_SECRET_FILE)}`);
     expect(deviceCalls).toBe(0);
     expect(seen()).not.toContain(SECRET);
+  });
+
+  it('the block in service.yaml only: checked and probed there, with a warning about the two files', async () => {
+    useRealServiceCheck();
+    const l = await fakeListener(() => ({ status: 200, body: metadata(`${URL_}/mcp`) }));
+    // This instance's port block holds the listener's port.
+    await writeConfig(hostYaml(), serviceYaml(`ports:\n  api: ${l.port - 4}\n  mcp: ${l.port - 3}\n${block(l.port)}`));
+    const from = t.stdout().length;
+    await t.run('doctor', '--offline', '--json');
+    const by = Object.fromEntries(rowsOf(from).map((r) => [r.check, r]));
+    expect(by['remote-mcp.block']?.status).toBe('ok');
+    expect(by['remote-mcp.block']?.detail).toContain('(service.yaml)');
+    expect(by['remote-mcp.listener']?.status).toBe('ok');
+    expect(l.hosts).toEqual(['factory.example.com']);
+    expect(by['remote-mcp.config-agree']?.status).toBe('warn');
+    expect(by['remote-mcp.config-agree']?.detail).toContain('only service.yaml has the mcp.public block');
   });
 
   it('a block the service would refuse is a problem, and the listener is not probed', async () => {

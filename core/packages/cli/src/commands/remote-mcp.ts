@@ -210,24 +210,32 @@ function originOf(raw: string | null): string | null {
   }
 }
 
-/** Refuses when the service could not start with the block; the file's own faults come first. */
+/** The file's text with the block, or why the service could not start on it (its own faults first). */
+async function candidate(
+  deps: CliDeps,
+  file: ConfigFile,
+  url: string,
+  clientId: string,
+): Promise<{ text: string } | { why: string }> {
+  const now = await startRefusal(deps, file, file.text);
+  if (now !== null) return { why: `${file.path} is not valid as the service reads it (${now}): fix it first` };
+  const text = withBlock(file.text, url, clientId);
+  const why = await startRefusal(deps, file, text);
+  if (why !== null) return { why: `the mcp.public block would stop the service from starting (${why})` };
+  return { text };
+}
+
+/** `candidate`, refusing with what happened so far (`created`). */
 async function checkWrite(
   deps: CliDeps,
-  target: ConfigFile,
+  file: ConfigFile,
   url: string,
   clientId: string,
   created: string,
 ): Promise<string> {
-  const now = await startRefusal(deps, target, target.text);
-  if (now !== null) {
-    throw new CliError(`${target.path} is not valid as the service reads it (${now}): fix it first; ${created}`);
-  }
-  const next = withBlock(target.text, url, clientId);
-  const why = await startRefusal(deps, target, next);
-  if (why !== null) {
-    throw new CliError(`the mcp.public block would stop the service from starting (${why}); ${created}`);
-  }
-  return next;
+  const c = await candidate(deps, file, url, clientId);
+  if ('why' in c) throw new CliError(`${c.why}; ${created}`);
+  return c.text;
 }
 
 export function remoteDoorManifest(i: {
@@ -296,18 +304,33 @@ async function writeAndSay(
 ): Promise<ExitCode> {
   const target = facts.target as ConfigFile;
   const next = await checkWrite(deps, target, url, clientId, created);
-  await writePrivateFile(target.path, next);
+  const writes = [{ file: target, text: next }];
+  let skipped: string | null = null;
+  const service = facts.other?.file ?? null;
+  if (service !== null) {
+    // Both files: which one start reads is the applied format's choice (in the database). The block
+    // goes into service.yaml too, but only where the service would still start on it.
+    const c = await candidate(deps, service, url, clientId);
+    if ('why' in c) skipped = c.why;
+    else writes.push({ file: service, text: c.text });
+  }
+  for (const w of writes) await writePrivateFile(w.file.path, w.text);
   const block = readBlock(next);
   const port = block?.port ?? MCP_PUBLIC_DEFAULT_PORT;
-  deps.io.out(`Saved: mcp.public (url ${url}, clientId ${clientId}, port ${port}) in ${target.name}.`);
-  if (target.name === 'service.yaml') {
+  deps.io.out(
+    `Saved: mcp.public (url ${url}, clientId ${clientId}, port ${port}) in ${writes.map((w) => w.file.name).join(' and ')}.`,
+  );
+  if (skipped !== null) {
     deps.io.err(
-      'Only service.yaml was found: a scripts/poc-setup.sh rerun rewrites it and drops the block, so run this again after one.',
+      `service.yaml is left as it was (${skipped}). An OFS-format install reads host.yaml; a legacy-format one reads service.yaml, and its door stays off until the block is there.`,
     );
-  } else if (facts.other !== null) {
-    deps.io.out('service.yaml is left as it was: an OFS install reads host.yaml.');
   }
-  const old = facts.block?.clientId ?? null;
+  if (writes.some((w) => w.file.name === 'service.yaml')) {
+    deps.io.err(
+      'A scripts/poc-setup.sh rerun rewrites service.yaml and drops the block: run this again after one (with --client-id).',
+    );
+  }
+  const old = facts.block?.clientId ?? facts.other?.block?.clientId ?? null;
   if (old !== null && old !== clientId) {
     deps.io.out(
       `The door no longer takes the old App's tokens (client ID ${old}) after the restart: delete that App on ${appSettingsUrl(null, null)}, and remove its connector in claude.ai.`,
@@ -324,8 +347,9 @@ export async function setupRemoteMcpCommand(deps: CliDeps, o: SetupRemoteMcpOpti
   if (facts.target === null) {
     throw new CliError('no host.yaml or service.yaml for this factory: run scripts/poc-setup.sh first');
   }
-  const url = o.url !== undefined ? parseOrigin(o.url) : originOf(facts.block?.url ?? null);
-  const existing = facts.block?.clientId ?? null;
+  const current = facts.block ?? facts.other?.block ?? null;
+  const url = o.url !== undefined ? parseOrigin(o.url) : originOf(current?.url ?? null);
+  const existing = current?.clientId ?? null;
   const replace = o.replace === true;
   const target = o.clientId;
 
@@ -333,9 +357,7 @@ export async function setupRemoteMcpCommand(deps: CliDeps, o: SetupRemoteMcpOpti
     // Finish with an App made earlier, or by hand (spec 9.1): nothing on GitHub changes.
     if (!ClientIdSchema.safeParse(target).success) throw new CliError('--client-id is malformed');
     if (existing !== null && existing !== target && !replace) {
-      deps.io.err(
-        `a remote door App is already set (client ID ${existing}, in ${facts.target.name}): add --replace to switch to ${target}`,
-      );
+      deps.io.err(`a remote door App is already set (client ID ${existing}): add --replace to switch to ${target}`);
       return EXIT.refused;
     }
     if (url === null)
@@ -350,16 +372,14 @@ export async function setupRemoteMcpCommand(deps: CliDeps, o: SetupRemoteMcpOpti
   }
 
   if (existing !== null && !replace) {
-    deps.io.out(
-      `The remote door App already set (client ID ${existing}, in ${facts.target.name}) is kept; nothing changed.`,
-    );
+    deps.io.out(`The remote door App already set (client ID ${existing}) is kept; nothing changed.`);
     deps.io.out(
       `For a new client secret, generate one on its page (${appSettingsUrl(null, null)}) and paste it into claude.ai only.`,
     );
     deps.io.out(
       `To change the URL: ${SETUP} --client-id ${existing} --url <origin>. To make a new App: ${SETUP} --replace.`,
     );
-    if (o.url !== undefined && url !== originOf(facts.block?.url ?? null)) {
+    if (o.url !== undefined && url !== originOf(current?.url ?? null)) {
       deps.io.err('--url differs from the block’s: nothing was written (see the line above)');
       return EXIT.refused;
     }
@@ -512,19 +532,19 @@ export async function remoteMcpDoctorRows(
   const facts = remoteMcpFacts(signIn);
   const rows: DoctorRow[] = [];
   const secretRow = await secretFileRow(deps);
-  const block = facts.block;
-  const target = facts.target;
-  if (block === null || target === null) {
-    if (facts.other?.block) {
-      rows.push({
-        check: 'remote-mcp.block',
-        status: 'warn',
-        detail: `the mcp.public block is in service.yaml only, but host.yaml exists: an OFS install reads host.yaml (${SETUP} --client-id <id> --url <origin>)`,
-      });
-    }
+  // Which file start reads depends on the applied format in the database (legacy: service.yaml,
+  // OFS: host.yaml), which this host-only check cannot see: the block is checked where it is.
+  const source =
+    facts.target && facts.block
+      ? { file: facts.target, block: facts.block }
+      : facts.other?.block
+        ? { file: facts.other.file, block: facts.other.block }
+        : null;
+  if (source === null) {
     if (secretRow) rows.push(secretRow);
     return rows;
   }
+  const { file: target, block } = source;
   const why = await startRefusal(deps, target, target.text);
   if (why !== null) {
     rows.push({
@@ -546,13 +566,22 @@ export async function remoteMcpDoctorRows(
       detail: `url ${originOf(block.url)}, client ID ${block.clientId}, port ${port} (${target.name})`,
     });
   }
-  const other = facts.other?.block;
-  if (other && (other.clientId !== block.clientId || other.url !== block.url)) {
-    rows.push({
-      check: 'remote-mcp.config-agree',
-      status: 'warn',
-      detail: 'host.yaml and service.yaml name a different mcp.public block (an OFS install reads host.yaml)',
-    });
+  if (facts.other !== null) {
+    const h = facts.block;
+    const sv = facts.other.block;
+    if (h === null || sv === null) {
+      rows.push({
+        check: 'remote-mcp.config-agree',
+        status: 'warn',
+        detail: `only ${h === null ? 'service.yaml' : 'host.yaml'} has the mcp.public block: an OFS-format install reads host.yaml, a legacy-format one service.yaml (${SETUP} --client-id ${block.clientId ?? '<id>'} writes both)`,
+      });
+    } else if (h.clientId !== sv.clientId || h.url !== sv.url || h.port !== sv.port) {
+      rows.push({
+        check: 'remote-mcp.config-agree',
+        status: 'warn',
+        detail: 'host.yaml and service.yaml hold a different mcp.public block (host.yaml is checked here)',
+      });
+    }
   }
   if (why === null && block.url !== null && block.clientId !== null) {
     const url = originOf(block.url) ?? block.url;
@@ -576,7 +605,7 @@ export async function remoteMcpDoctorRows(
             ? {
                 check: 'remote-mcp.listener',
                 status: 'warn',
-                detail: `nothing listens on 127.0.0.1:${port}: the service is stopped, or started before the block (restart it)`,
+                detail: `nothing listens on 127.0.0.1:${port}: the service is stopped, started before the block, or reads the other file (see remote-mcp.config-agree); restart it`,
               }
             : {
                 check: 'remote-mcp.listener',
