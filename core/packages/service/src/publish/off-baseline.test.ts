@@ -196,6 +196,8 @@ const done = (n: number, changedPaths: number) => ({
 describe('the off-state baseline: a run with notes and an agent’s AGENTS.md edit', () => {
   it('a build, then a fix: the tree, message, title, body and log rows recorded on main', async () => {
     const e = await start();
+    // Off by absence, the live default: no context policy at all.
+    expect(e.config.current?.policy.context).toBeUndefined();
     const build = await step(e, 'build', ['Prices are kept in cents.'], (f) => {
       f.set('src/a.ts', file('src/a.ts', 'b\n'));
       f.set('AGENTS.md', file('AGENTS.md', '# Agents\n\nRun the tests, then the linter.\n'));
