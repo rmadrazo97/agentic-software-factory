@@ -16,6 +16,8 @@
 // question, blocked or level-wait row follows `status`'s rule (`mayShowBrief`): a private or
 // unaccepted agent item's title only on the CLI and the console.
 // A failed run whose pull request was merged all the same stays a row, with `prMerged` (`failed-pr-merged.ts`).
+// Context pull request split (docs/context/context-pr-split.md 3.7, WP4): `context-pr` rows, a split
+// run's notes that wait for a person, read from the store alone (`context/split-facts.ts`): no forge read.
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -36,13 +38,15 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { RaisedNeedsYou } from '@asf/raise';
-import type { Caller, LaneReads, ServiceContext } from '../context.js';
 // V1 plan, item 4
+import { inBatches, readSplits, splitNeedsYou, splitWait } from '../context/split-facts.js';
+import type { Caller, LaneReads, ServiceContext } from '../context.js';
 import { ACCOUNTABLE_LEVEL } from '../people/levels.js';
 import { failedText, handOverField, handOverOf } from '../review/hand-over.js';
 import { openBlocker } from '../run/blocked.js';
 import { mayShowBrief } from '../run/status.js';
 import { laneReads } from '../session/lane.js';
+import { takenBackBy } from '../undo/taken-back.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { type FailedPr, failedPrsMerged } from './failed-pr-merged.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
@@ -87,7 +91,8 @@ export async function handleNeedsYou(
   const runPrs = await runPrRows(ctx, app);
   const failed = await failedRunRows(ctx, app);
   const parked = await parkedRows(ctx, app, now, door !== undefined && door !== 'slack', agentBriefs, runPrs.rows);
-  unavailable ||= questions.missing || runPrs.missing || failed.missing || parked.missing;
+  const contextPrs = await contextPrRows(ctx, app, now, agentBriefs);
+  unavailable ||= questions.missing || runPrs.missing || failed.missing || parked.missing || contextPrs.missing;
 
   // Session rows: every configured app is read (the open count and the lane counts are across
   // apps); rows are filtered. An app whose forge reads or lane snapshot fail has no session rows
@@ -144,6 +149,7 @@ export async function handleNeedsYou(
       ...parked.rows,
       ...runPrs.rows,
       ...failed.rows,
+      ...contextPrs.rows,
       ...session.reviews,
       ...session.prs,
       ...session.branches,
@@ -415,6 +421,65 @@ async function parkedRows(
   }
   rows.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt) || a.key.localeCompare(b.key));
   return { rows, missing };
+}
+
+/**
+ * Context pull request split (3.7): a split run's notes that wait for a person, oldest first. `open`:
+ * its context pull request has been open longer than `CONTEXT_SPLIT_NEEDS_YOU_DAYS`; `lost`: its notes
+ * could not be held (`splitNeedsYou` says when that row leaves). Store reads only: one indexed log
+ * read, and none of the rest while no run was ever split. The title only where `mayShowBrief` allows
+ * it; never a note's text or path.
+ */
+async function contextPrRows(
+  ctx: ServiceContext,
+  app: string | undefined,
+  now: Date,
+  agentBriefs: boolean,
+): Promise<{ rows: Row<'context-pr'>[]; missing: boolean }> {
+  // The rows alone first: only a run whose wait is past its time, or whose notes were lost, is read.
+  const splits = [...(await readSplits(ctx.store, now)).values()].filter((s) => splitWait(s, now) !== null);
+  if (splits.length === 0) return { rows: [], missing: false };
+  const runs = await inBatches(
+    splits.map((s) => s.runId),
+    (ids) => ctx.store.getRuns(ids),
+  );
+  const byId = new Map(runs.filter((r) => app === undefined || r.app === app).map((r) => [r.id, r]));
+  if (byId.size === 0) return { rows: [], missing: false };
+  const gone = takenBackBy(await ctx.store.mergedUndos());
+  const rows: Row<'context-pr'>[] = [];
+  let missing = false;
+  for (const split of splits) {
+    const run = byId.get(split.runId);
+    if (!run) continue;
+    const facts = await runFacts(ctx, run);
+    if (!facts) {
+      ctx.log.warn('intake.needs-you.context-pr-unreadable', { runId: run.id });
+      missing = true;
+      continue;
+    }
+    const need = splitNeedsYou(split, facts.item, gone.has(facts.key), now);
+    if (need === null) continue;
+    const pr = need.state === 'open' ? (split.opened?.pr ?? null) : null;
+    const shown = mayShowBrief(facts.item, agentBriefs) ? { title: facts.title } : {};
+    rows.push({
+      kind: 'context-pr',
+      id: `context-pr:${run.id}:${need.state}`,
+      key: facts.key,
+      app: run.app,
+      runId: run.id,
+      ...shown,
+      state: need.state,
+      prNumber: pr,
+      prUrl: pr !== null && facts.repo ? prUrl(facts.repo, pr) : null,
+      codePrNumber: split.opened?.codePr ?? run.prNumber,
+      since: need.since.toISOString(),
+    });
+  }
+  // An open row with no link (its repo left the config) cannot be shown as the contract wants it.
+  const shown = rows.filter((r) => r.state !== 'open' || r.prUrl !== null);
+  if (shown.length < rows.length) missing = true;
+  shown.sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
+  return { rows: shown, missing };
 }
 
 /**

@@ -3,6 +3,7 @@
 // through the `status` action's output schema (`RecordingHttp`).
 import {
   briefSha256,
+  contextRunBranch,
   type DraftBrief,
   type LogEntryInput,
   type Run,
@@ -477,6 +478,57 @@ describe.skipIf(!hasDatabase)('status: what the plan knew and what is remembered
       });
       expect((await one(w, job.item.key)).remembers).toEqual({ count: 2, state });
     }
+  });
+
+  it('remembers, context pull request split (3.8, criterion 22): waiting, then remembered or not-merged', async () => {
+    w = await makeWorld('rsp');
+    const merged = async () => {
+      const job = await queuedRun(w as World);
+      await store(w as World, job, ANSWERS);
+      await published(w as World, job, { kept: 2, lost: 0 });
+      return job;
+    };
+    const held = (job: Job) =>
+      log(w as World, job, {
+        event: 'context.held',
+        data: {
+          branch: contextRunBranch(job.item.key, job.run.id),
+          headSha: 'a'.repeat(40),
+          codeHeadSha: 'b'.repeat(40),
+        },
+      });
+    const done = async (job: Job) => {
+      await running(w as World, job);
+      await waiting(w as World, job, 'review');
+      await (w as World).store.moveRun(job.run.id, {
+        from: 'waiting',
+        to: 'done',
+        actor: 'service',
+        item: { from: 'in_review', to: 'merged' },
+      });
+    };
+    const says = async (job: Job) => (await one(w as World, job.item.key)).remembers;
+
+    // Held, before the code merges: today's rule. Merged: the notes wait. A person merges them: remembered.
+    const a = await merged();
+    await held(a);
+    expect(await says(a)).toEqual({ count: 2, state: 'when-merged' });
+    await done(a);
+    expect(await says(a)).toEqual({ count: 2, state: 'waiting' });
+    await log(w, a, { event: 'context.split_ended', data: { reason: 'merged-by-person' } });
+    expect(await says(a)).toEqual({ count: 2, state: 'remembered' });
+
+    // Merged, then the notes were lost: not-merged.
+    const b = await merged();
+    await held(b);
+    await done(b);
+    await log(w, b, { event: 'context.held_lost', data: { reason: 'push-failed' } });
+    expect(await says(b)).toEqual({ count: 2, state: 'not-merged' });
+
+    // A run never split is unchanged: remembered once merged.
+    const c = await merged();
+    await done(c);
+    expect(await says(c)).toEqual({ count: 2, state: 'remembered' });
   });
 
   it('notesPutBack: the count of the newest step that changed the factory’s own notes', async () => {
