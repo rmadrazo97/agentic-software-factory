@@ -40,6 +40,10 @@ export const FORGE_ERROR_CODES = [
   'not-found',
   'rate-limited',
   'unavailable',
+  // Console reviews (RV-3), `submitReview` only: the forge refused the review; the review client
+  // cannot reach the repo (GitHub: the review App is not installed there).
+  'review-rejected',
+  'not-accessible',
 ] as const;
 export type ForgeErrorCode = (typeof FORGE_ERROR_CODES)[number];
 
