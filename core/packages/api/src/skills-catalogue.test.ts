@@ -52,7 +52,7 @@ const ok = {
 describe('the skills action', () => {
   it('is an optional read on the cli and console doors only: no MCP tool, no session, no chat', () => {
     const a = OPTIONAL_ACTIONS.skills;
-    expect([...a.doors].sort()).toEqual(['cli', 'console']);
+    expect([...a.doors].sort()).toEqual(['cli', 'cli-https', 'console']);
     expect(a.mcpTool).toBeNull();
     expect(a.mutates).toBe(false);
     expect(a.path).toBe('/v1/skills');

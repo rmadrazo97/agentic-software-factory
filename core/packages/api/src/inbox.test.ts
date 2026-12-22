@@ -18,7 +18,7 @@ const AT = '2026-12-17T10:00:00.000Z';
 describe('Inbox reads (catalogue)', () => {
   it('whoami and history are reads on every door and the console, with an MCP tool, off /session', () => {
     for (const n of ['whoami', 'history'] as const) {
-      expect([...ACTIONS[n].doors].sort(), n).toEqual(['cli', 'console', 'mcp', 'slack']);
+      expect([...ACTIONS[n].doors].sort(), n).toEqual(['cli', 'cli-https', 'console', 'mcp', 'slack']);
       expect(ACTIONS[n].mutates, n).toBe(false);
       expect(ACTIONS[n].mcpTool, n).toBe(n);
       expect(CONSOLE_ACTIONS, n).toContain(n);

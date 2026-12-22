@@ -197,12 +197,12 @@ describe('AU-7: the status check', () => {
 });
 
 describe('AU-7: vmToolchains is an optional action (inv-X-1: no served schema grows)', () => {
-  it('in the static catalogue only, cli and console doors, read only; status, config and the onboard input carry nothing new', () => {
+  it('in the static catalogue only, cli and console doors (and cli-https, sign-in plan item 18), read only; status, config and the onboard input carry nothing new', () => {
     expect(ACTION_NAMES as readonly string[]).not.toContain('vmToolchains');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/vm/toolchains');
     expect(OPTIONAL_ACTIONS.vmToolchains).toMatchObject({ path: '/v1/vm/toolchains', mcpTool: null, mutates: false });
     // The console door (2026-12-16) reads it too.
-    expect(OPTIONAL_ACTIONS.vmToolchains.doors).toEqual(['cli', 'console']);
+    expect(OPTIONAL_ACTIONS.vmToolchains.doors).toEqual(['cli', 'console', 'cli-https']);
     expect(JSON.stringify(z.toJSONSchema(ACTIONS.status.output))).not.toContain('toolchain');
     expect(JSON.stringify(z.toJSONSchema(ACTIONS.config.output))).not.toContain('toolchain');
     expect(JSON.stringify(z.toJSONSchema(OnboardInputSchema))).not.toContain('appCommit');

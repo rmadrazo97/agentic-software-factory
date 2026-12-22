@@ -387,7 +387,7 @@ describe('DigestView (invariants 31, 36)', () => {
 
   it('digest is on all three doors, read-only, with a tool, but off /session', () => {
     // The console door (2026-12-16) reads it too.
-    expect([...ACTIONS.digest.doors].sort()).toEqual(['cli', 'console', 'mcp', 'slack']);
+    expect([...ACTIONS.digest.doors].sort()).toEqual(['cli', 'cli-https', 'console', 'mcp', 'slack']);
     expect(ACTIONS.digest.mutates).toBe(false);
     expect(ACTIONS.digest.path).toBe('/v1/digest');
     expect(MCP_ACTION_NAMES).toContain('digest');

@@ -256,7 +256,7 @@ describe('close, needs-you, status and the digest (§5 actions.ts)', () => {
   it('close: every door, mutating, a person’s reason only; never on /session', () => {
     expect(ACTIONS.close).toMatchObject({ path: '/v1/close', mcpTool: 'close', mutates: true });
     // The console door (2026-12-16) holds it too, with the person's sign-in.
-    expect([...ACTIONS.close.doors].sort()).toEqual(['cli', 'console', 'mcp', 'slack']);
+    expect([...ACTIONS.close.doors].sort()).toEqual(['cli', 'cli-https', 'console', 'mcp', 'slack']);
     for (const r of PERSON_CLOSE_REASONS)
       expect(ACTIONS.close.input.safeParse({ key: 'ASF-3', reason: r }).success).toBe(true);
     expect(ACTIONS.close.input.safeParse({ key: 'ASF-3', reason: 'expired' }).success).toBe(false);

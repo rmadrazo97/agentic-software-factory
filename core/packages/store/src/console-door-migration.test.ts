@@ -68,8 +68,11 @@ describe('GH-115 console door migration file', () => {
   });
 
   it('names every door kind of the api, in both actor forms', () => {
+    // Sign-in plan item 18 adds the `cli-https` door to the api's contract only. Nothing writes its
+    // actor until the service serves the door (plan item 19), whose migration widens the check.
+    const kinds = DOOR_KINDS.filter((k) => k !== 'cli-https');
     const groups = [...text.matchAll(/@\(([a-z|]+)\)/g)].map((m) => m[1]?.split('|'));
-    expect(groups).toEqual([[...DOOR_KINDS], [...DOOR_KINDS]]);
+    expect(groups).toEqual([kinds, kinds]);
     expect(DOOR_KINDS).toContain('console');
   });
 

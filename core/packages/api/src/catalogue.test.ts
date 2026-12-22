@@ -3,6 +3,9 @@ import {
   ACCEPT_HANDOVER_TOOL,
   ACTION_NAMES,
   ACTIONS,
+  CLI_HTTPS_ACTIONS,
+  CLI_HTTPS_CONFIRM_ACTIONS,
+  CLI_HTTPS_LOCAL_ACTIONS,
   CLI_ONLY_ACTIONS,
   CONSOLE_ACTIONS,
   CONSOLE_SIGNED_IN_ACTIONS,
@@ -66,8 +69,11 @@ describe('catalogue', () => {
   it('invariant 28: every action but the CLI-only ones is on all three doors, with an MCP tool and an HTTP path', () => {
     for (const n of ACTION_NAMES.filter((x) => !(CLI_ONLY_ACTIONS as readonly string[]).includes(x))) {
       // GH-115 part 2: the console door holds `CONSOLE_ACTIONS` and nothing else (never replay or getStepInput).
+      // Sign-in plan item 18: `cli-https` holds `CLI_HTTPS_ACTIONS` (the console's minus the decisions).
       const want = (CONSOLE_ACTIONS as readonly string[]).includes(n)
-        ? ['cli', 'console', 'mcp', 'slack']
+        ? (CLI_HTTPS_ACTIONS as readonly string[]).includes(n)
+          ? ['cli', 'cli-https', 'console', 'mcp', 'slack']
+          : ['cli', 'console', 'mcp', 'slack']
         : ['cli', 'mcp', 'slack'];
       expect([...ACTIONS[n].doors].sort(), n).toEqual(want);
       expect(ACTIONS[n].mcpTool, n).not.toBeNull();
@@ -104,6 +110,30 @@ describe('catalogue', () => {
     expect(OPTIONAL_ACTIONS.slots).toMatchObject({ mcpTool: 'slots', mutates: false });
     expect(OPTIONAL_ACTIONS.slots.doors).toContain('mcp');
     for (const n of ['accept', 'adjust', 'cancel'] as const) expect(ACTIONS[n].mcpTool, n).toBeNull();
+  });
+  it('the cli-https door (sign-in plan item 18): the console door minus the decisions; never undo, takeover, replay or getStepInput', () => {
+    const held = ACTION_NAMES.filter((n) => doorHolds('cli-https', n));
+    expect([...held].sort()).toEqual([...CLI_HTTPS_ACTIONS].sort());
+    // Exactly the console's actions without the person-only decisions (confirmed in the browser, items 23, 24).
+    expect([...CLI_HTTPS_ACTIONS, ...CLI_HTTPS_CONFIRM_ACTIONS].sort()).toEqual([...CONSOLE_ACTIONS].sort());
+    for (const n of CLI_HTTPS_CONFIRM_ACTIONS) expect(doorHolds('cli-https', n), n).toBe(false);
+    for (const n of ['takeover', 'replay', 'getStepInput'] as const) expect(doorHolds('cli-https', n), n).toBe(false);
+    expect(CLI_HTTPS_LOCAL_ACTIONS).toEqual(['undo', 'takeover', 'replay', 'getStepInput']);
+    expect(UNDO_ACTION.doors).not.toContain('cli-https');
+    // Nothing it holds carries a decision proof (only `whoami` has a console input: the retiring
+    // `signedInAt`, no proof), and none of its changes is a decision.
+    for (const n of CLI_HTTPS_ACTIONS) {
+      if (n !== 'whoami') expect((ACTIONS[n] as { consoleInput?: unknown }).consoleInput, n).toBeUndefined();
+      expect(ACTIONS[n].mutates, n).toBe((CONSOLE_SIGNED_IN_ACTIONS as readonly string[]).includes(n));
+    }
+    // The console's optional actions, and no chat-only or MCP-only one.
+    const optional = (Object.keys(OPTIONAL_ACTIONS) as (keyof typeof OPTIONAL_ACTIONS)[]).filter((n) =>
+      (OPTIONAL_ACTIONS[n].doors as readonly string[]).includes('cli-https'),
+    );
+    const consoleOptional = (Object.keys(OPTIONAL_ACTIONS) as (keyof typeof OPTIONAL_ACTIONS)[]).filter((n) =>
+      (OPTIONAL_ACTIONS[n].doors as readonly string[]).includes('console'),
+    );
+    expect(optional.sort()).toEqual(consoleOptional.sort());
   });
   it('has unique MCP tool names, and none is the hand-over tool', () => {
     const tools = MCP_ACTION_NAMES.map((n) => ACTIONS[n].mcpTool);

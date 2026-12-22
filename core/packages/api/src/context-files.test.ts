@@ -16,7 +16,7 @@ describe('the context browser actions', () => {
   it('are optional reads on the cli and console doors only: no MCP tool, no session, no chat', () => {
     for (const n of ['contextFiles', 'contextFile'] as const) {
       const a = OPTIONAL_ACTIONS[n];
-      expect([...a.doors].sort(), n).toEqual(['cli', 'console']);
+      expect([...a.doors].sort(), n).toEqual(['cli', 'cli-https', 'console']);
       expect(a.mcpTool, n).toBeNull();
       expect(a.mutates, n).toBe(false);
       expect(ACTION_NAMES as readonly string[]).not.toContain(n);
