@@ -62,10 +62,7 @@ describe('the action list (plan items 7 and 8)', () => {
         'chatLinkCode',
         'chatUnlink',
         'chatWhoami',
-        'close',
-        'onboard',
-        'request',
-        'retry',
+        // The owner-only level (`replay`'s Ship) and sign-in F1's.
         'settingsPropose',
         'whoami',
       ].sort(),
@@ -73,7 +70,18 @@ describe('the action list (plan items 7 and 8)', () => {
   });
 
   it('run control and the state-changing reads are live; other reads may use the 60 s cache', () => {
-    for (const a of ['kill', 'pause', 'resume', 'replay', 'takeover', 'undo'] as const) {
+    for (const a of [
+      'kill',
+      'pause',
+      'resume',
+      'replay',
+      'takeover',
+      'undo',
+      'request',
+      'retry',
+      'close',
+      'onboard',
+    ] as const) {
       expect(roleReadIsLive(a, {}), a).toBe(true);
     }
     expect(roleReadIsLive('config', { refresh: true })).toBe(true);

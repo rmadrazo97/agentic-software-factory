@@ -20,8 +20,14 @@
 // fixed text and no opaque ID minted. With the switch off nothing here is called: the levels decide
 // and the forge is never asked for a role.
 //
-// The decisions (`accept`, `adjust`, `cancel`, `answer`) are item 7's (`intake/decision-role.ts`);
-// `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` keep the level check here.
+// The decisions (`accept`, `adjust`, `cancel`, `answer`) are item 7's (`intake/decision-role.ts`).
+// Switch-on sweep: `request` (triage on the app's repo), `retry` and `close` (write on the item's
+// app's repo) and `onboard` are judged here too, each read live: decision 60's level reads the
+// control repository's legacy permission, which on a public control repository is `read` for any
+// account and opens no app. `onboard` stays the configured owner's (its item records the owner as
+// its requester, `onboard/action.ts`), judged on the control repository's `write`; the repository it
+// names is not read (the factory's App may not be installed there yet). `settingsPropose` keeps the
+// owner-only level check (`replay`'s Ship) and `whoami` the level check (sign-in F1 takes it).
 // Handlers still read `Caller.person.level`: the configured owner acts at `ship`, anyone else at
 // `build` (write and above) or `propose`, never `ship`. So `replay` (its handler needs Ship) stays
 // the owner's end to end; `takeover` and `undo` record against the configured owner, so this gate
@@ -68,6 +74,11 @@ export const RUN_READ_ROLE_ACTIONS: ReadonlySet<RoleAction> = new Set<RoleAction
   'externalStatus',
   'contextFiles',
   'contextFile',
+  // Asking for work and the deciding actions item 7 left on the level (switch-on sweep).
+  'request',
+  'retry',
+  'close',
+  'onboard',
 ]);
 
 /** Whether `action` is judged by this gate while the switch is on. */
@@ -139,7 +150,9 @@ export function roleReadIsLive(action: RoleAction, input: unknown): boolean {
   const i = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   if (action === 'config') return i.refresh === true;
   if (action === 'digest') return i.claimPost === true;
-  return ['kill', 'pause', 'resume', 'replay', 'takeover', 'undo'].includes(action);
+  return ['kill', 'pause', 'resume', 'replay', 'takeover', 'undo', 'request', 'retry', 'close', 'onboard'].includes(
+    action,
+  );
 }
 
 /** The level handlers still read off `Caller.person`: the owner `ship`, `write` and above `build`. */
@@ -150,11 +163,22 @@ function levelOf(forgeId: number, ownerId: number, role: GitHubRole | null): Act
 
 type Named = { kind: 'none' } | { kind: 'app'; app: string } | { kind: 'unknown-item' };
 
+/** The actions only the configured owner takes while the switch is on. */
+const OWNER_ONLY: ReadonlySet<RoleAction> = new Set<RoleAction>(['takeover', 'undo', 'onboard']);
+
+/** `onboard`'s need without its `target` (the named repository is not read: the owner's only). */
+function withoutTarget(action: RoleAction, need: RoleNeed): RoleNeed {
+  if (action !== 'onboard' || need.scope === 'person' || need.target === undefined) return need;
+  const { target: _target, ...rest } = need;
+  return rest;
+}
+
 export function createRoleGate(deps: RoleGateDeps): RoleGate {
   return {
     async check(forgeId, action, input, opts = {}) {
       if (!Number.isSafeInteger(forgeId) || forgeId <= 0) return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
-      const need = roleNeedFor(action, input);
+      // `onboard`: the owner's only (below), so the repository it names is not read (`target`).
+      const need = withoutTarget(action, roleNeedFor(action, input));
       const cached = !roleReadIsLive(action, input);
       const apps = deps.apps() ?? {};
       const read = (repo: Repo): Promise<RoleReading> => deps.reader.roleFor(forgeId, repo, { cached });
@@ -165,9 +189,10 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
       });
       if (need.scope === 'person') return pass(null, { kind: 'all' });
       // `takeover` and `undo` record against the configured owner (the takeover marker is bound to
-      // them) until a later change attributes them to the person: until then they stay the owner's, whatever
-      // the table allows. The owner still needs the role below.
-      if ((action === 'takeover' || action === 'undo') && forgeId !== deps.ownerId) {
+      // them) until a later change attributes them to the person; onboarding stays the owner's as
+      // #277 left it (the owner's choice, narrower than §5.5). Until then they stay the owner's,
+      // whatever the table allows. The owner still needs the role below.
+      if (OWNER_ONLY.has(action) && forgeId !== deps.ownerId) {
         return { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
       }
 
