@@ -125,6 +125,20 @@ describe('recordRoleRefusal', () => {
     expect(w.minted).toEqual([]);
   });
 
+  it('the mcp door (remote MCP with remoteMcp.write): owner, known and stranger rows are valid log rows', async () => {
+    const w = world();
+    await w.record({ ...pauseTooLow(OWNER, 'mcp'), refusal: ROLE_GATE_REFUSALS.unreadable });
+    await w.record(pauseTooLow(KNOWN, 'mcp'));
+    await w.record({ ...pauseTooLow(STRANGER, 'mcp'), refusal: ROLE_GATE_REFUSALS.none });
+    expect(w.rows.map((r) => [r.actor, (r.data as { door?: string }).door])).toEqual([
+      [`owner:${OWNER}@mcp`, undefined],
+      [`person:${KNOWN_ID}@mcp`, undefined],
+      ['service', 'mcp'],
+    ]);
+    parses(w.rows);
+    expect(w.minted).toEqual([]);
+  });
+
   it('a stranger: the service’s row with the door, and no opaque ID is minted (inv-78)', async () => {
     const w = world();
     await w.record({ ...pauseTooLow(STRANGER, 'cli'), refusal: ROLE_GATE_REFUSALS.none });
