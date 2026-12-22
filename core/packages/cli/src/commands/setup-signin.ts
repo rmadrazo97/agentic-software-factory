@@ -11,12 +11,9 @@
 // setup prints the console's callback URL to add on the App's page. `--replace` makes a new App.
 // The App's private key and webhook secret come back too: they are dropped unread and never written.
 // Nothing here changes who may do what: that waits for `access.fromGitHub: true` in the control repo.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstat, rename } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { HOST_CONFIG_FILE, HostConfigSchema, isGitHubIssuer, LOOPBACK_HOST } from '@asf/api';
+import { HOST_CONFIG_FILE, HostConfigSchema, isGitHubIssuer } from '@asf/api';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import type { CliDeps } from '../deps.js';
@@ -24,6 +21,7 @@ import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { LocalFileError, readPrivateFile, writePrivateFile } from '../local-files.js';
 import { line } from '../render.js';
 import { agentSessionRefusal } from './accept.js';
+import { ClientIdSchema, convertManifest, manifestCode, SecretSchema } from './app-manifest.js';
 import {
   appSettingsUrl,
   callbackUrls,
@@ -56,33 +54,17 @@ export interface SetupSigninOptions {
 }
 
 /** GitHub caps an App's name at 34 characters. */
-const APP_NAME_MAX = 34;
-const AppNameSchema = z
+export const APP_NAME_MAX = 34;
+export const AppNameSchema = z
   .string()
   .min(1)
   .max(APP_NAME_MAX)
   .regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/);
-const ClientIdSchema = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/);
 const OrgSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/);
-/** The manifest code GitHub puts in the redirect (opaque, short-lived, single-use). */
-const CodeSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-/** A GitHub App's client secret (40 hex characters today; kept loose). */
-const SecretSchema = z.string().regex(/^[A-Za-z0-9._-]{8,256}$/);
 /** Device flow is ticked by hand; the owner is asked this many times before setup stops. */
 const TICK_TRIES = 3;
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
-
-/**
- * What the conversion answers that setup keeps. `pem` and `webhook_secret` are not in it: zod drops
- * them, and nothing reads or writes them.
- */
-const ConversionSchema = z.object({
-  id: z.number().int().positive(),
-  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
-  client_id: ClientIdSchema,
-  client_secret: SecretSchema,
-  html_url: z.url().optional(),
-});
+const SIGNIN_LABELS = { app: 'sign-in App', rerun: 'factory setup signin' } as const;
 
 export function defaultAppName(account: string | null): string {
   return (account ? `factory-signin-${account}` : 'factory-signin').slice(0, APP_NAME_MAX).replace(/-+$/, '');
@@ -108,159 +90,6 @@ export function signInManifest(i: {
     default_permissions: {},
     default_events: [],
   };
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
-  );
-}
-
-function page(title: string, body: string): string {
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body style="font:16px system-ui;margin:3rem auto;max-width:36rem">${body}</body></html>`;
-}
-
-function sameState(got: string, want: string): boolean {
-  const a = Buffer.from(got);
-  const b = Buffer.from(want);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-/**
- * The one-click part. A listener on 127.0.0.1 (a random port) serves a page that posts the manifest
- * to GitHub's new-App page with a fresh `state`; GitHub sends the browser back to `/done` with a
- * code. Only a request to this exact host and port, with this `state`, ends it. Resolves the code.
- */
-async function manifestCode(
-  deps: CliDeps,
-  build: (redirectUrl: string) => Record<string, unknown>,
-  org: string | null,
-  timeoutMs: number,
-): Promise<string> {
-  const state = randomBytes(16).toString('hex');
-  const server = createServer();
-  await new Promise<void>((res, rej) => {
-    server.once('error', rej);
-    server.listen(0, LOOPBACK_HOST, () => res());
-  });
-  const port = (server.address() as AddressInfo).port;
-  const origin = `http://${LOOPBACK_HOST}:${port}`;
-  const manifest = build(`${origin}/done`);
-  const action = `${org ? `https://github.com/organizations/${org}/settings/apps/new` : 'https://github.com/settings/apps/new'}?state=${state}`;
-  const html = (status: number, title: string, body: string) => ({ status, text: page(title, body) });
-  try {
-    return await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new CliError('no answer from GitHub in time; nothing was saved (run factory setup signin again)')),
-        timeoutMs,
-      );
-      timer.unref();
-      const end = (err: CliError | null, code?: string) => {
-        clearTimeout(timer);
-        if (err) reject(err);
-        else resolve(code as string);
-      };
-      server.on('request', (req, res) => {
-        const send = (r: { status: number; text: string }) => {
-          res.writeHead(r.status, {
-            'content-type': 'text/html; charset=utf-8',
-            'cache-control': 'no-store',
-            'referrer-policy': 'no-referrer',
-          });
-          res.end(r.text);
-        };
-        // DNS rebinding: only the loopback address and this port, as typed.
-        if (req.headers.host !== `${LOOPBACK_HOST}:${port}` || req.method !== 'GET') {
-          res.writeHead(421).end();
-          return;
-        }
-        const url = new URL(req.url ?? '/', origin);
-        if (url.pathname === '/start') {
-          send(
-            html(
-              200,
-              'Create the sign-in App',
-              `<p>Sending you to GitHub to create the factory's sign-in App. On GitHub, click <b>Create GitHub App</b>.</p>` +
-                `<form method="post" action="${escapeHtml(action)}"><input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}">` +
-                `<button type="submit">Continue to GitHub</button></form><script>document.forms[0].submit()</script>`,
-            ),
-          );
-          return;
-        }
-        if (url.pathname === '/done') {
-          const code = CodeSchema.safeParse(url.searchParams.get('code') ?? '');
-          if (!sameState(url.searchParams.get('state') ?? '', state)) {
-            // Not this setup's answer: refused and ignored, so a stray request cannot end the setup
-            // after the App exists on GitHub.
-            send(html(400, 'Refused', '<p>This answer is not for the setup running in your terminal.</p>'));
-            return;
-          }
-          if (!code.success) {
-            send(html(400, 'Refused', '<p>GitHub sent no usable code.</p>'));
-            end(new CliError('GitHub sent no usable code; nothing was saved'));
-            return;
-          }
-          send(html(200, 'Created', '<p>The sign-in App was created. Go back to your terminal.</p>'));
-          end(null, code.data);
-          return;
-        }
-        res.writeHead(404).end();
-      });
-      const start = `${origin}/start`;
-      deps.io.out(`Opening ${start} in your browser; it sends you to GitHub with the App filled in.`);
-      deps.io.out('If no browser opens, open that address yourself. On GitHub, click "Create GitHub App".');
-      void deps.openUrl?.(start);
-    });
-  } finally {
-    server.closeAllConnections();
-    server.close();
-  }
-}
-
-interface CreatedApp {
-  slug: string;
-  clientId: string;
-  htmlUrl: string | null;
-}
-
-/** Swaps the one-time code for the App's credentials; keeps the secret in `write` only. */
-async function convert(
-  deps: CliDeps,
-  code: string,
-  org: string | null,
-  write: (secret: string, clientId: string) => Promise<void>,
-): Promise<CreatedApp> {
-  const f = deps.fetch ?? fetch;
-  let res: Response;
-  try {
-    res = await f(`https://api.github.com/app-manifests/${encodeURIComponent(code)}/conversions`, {
-      method: 'POST',
-      headers: {
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        'user-agent': 'asf-factory-cli',
-      },
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch {
-    throw new CliError(
-      `could not reach GitHub to finish; the App may exist without its secret: delete it on ${appSettingsUrl(null, org)} and run setup again`,
-    );
-  }
-  if (res.status !== 201) {
-    throw new CliError(
-      `GitHub refused to finish the App (HTTP ${res.status}); nothing was saved. The code works once and for one hour: run setup again`,
-    );
-  }
-  const parsed = ConversionSchema.safeParse(await res.json().catch(() => null));
-  if (!parsed.success) {
-    throw new CliError(
-      `GitHub's answer was not an App; nothing was saved. Check ${appSettingsUrl(null, org)} and delete a half-made App there`,
-    );
-  }
-  await write(parsed.data.client_secret, parsed.data.client_id);
-  return { slug: parsed.data.slug, clientId: parsed.data.client_id, htmlUrl: parsed.data.html_url ?? null };
 }
 
 /**
@@ -499,9 +328,10 @@ export async function setupSigninCommand(deps: CliDeps, o: SetupSigninOptions): 
       signInManifest({ name, account: facts.account, callbacks, redirectUrl, public: o.private !== true }),
     org,
     o.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    SIGNIN_LABELS,
   );
   let pending = '';
-  const app = await convert(deps, code, org, async (secret, clientId) => {
+  const app = await convertManifest(deps, code, org, async (secret, clientId) => {
     // The secret comes back once: kept before anything else can fail, but beside (not over) the live
     // one until the client ID is written.
     pending = pendingSecretPath(deps, clientId);

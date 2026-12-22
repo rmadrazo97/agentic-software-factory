@@ -72,6 +72,11 @@ export interface ServiceConfigApi {
    * with `host.yaml` (§7.1a). Throws the merge's refusal.
    */
   startConfigOf(loaded: LoadedFactory, files: ReadonlyMap<string, Uint8Array>, host: HostConfig, home: string): unknown;
+  /**
+   * Remote MCP door P5: `parseServiceConfig`, the check start runs on `service.yaml`'s object (path
+   * defaults already added). Throws the refusal, which names fields and rules, never a value.
+   */
+  parseServiceConfig(raw: unknown): unknown;
 }
 
 export interface GitResult {
@@ -115,7 +120,10 @@ export interface CliDeps {
   loadSpecLock(): Promise<SpecLock>;
   /** `@asf/spec`'s `explain` (`factory explain`). */
   loadSpecExplain(): Promise<SpecExplain>;
-  /** WP6c: the service's config functions (`factory migrate`); absent: migrate cannot run. */
+  /**
+   * WP6c: the service's config functions (`factory migrate`, and `factory setup remote-mcp` and
+   * `factory doctor` on a `service.yaml`); absent: migrate cannot run.
+   */
   loadServiceConfigApi?(): Promise<ServiceConfigApi>;
   /** The person's own git (`factory install`, `factory explain --diff`). */
   git: GitRunner;
