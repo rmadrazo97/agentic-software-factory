@@ -3,7 +3,7 @@
 // Requests are raw `node:http` calls, so the `Host` header is sent exactly as given (fetch drops it).
 import { createHash } from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect, type Socket } from 'node:net';
 import {
   ACTIONS,
   ApiError,
@@ -12,7 +12,9 @@ import {
   generateRunToken,
   hashRunToken,
   MCP_PUBLIC_CALLS_PER_MINUTE,
+  MCP_PUBLIC_HEADERS_TIMEOUT_MS,
   MCP_PUBLIC_ISSUER,
+  MCP_PUBLIC_MAX_CONNECTIONS,
   MCP_PUBLIC_TOOLS,
   MCP_PUBLIC_UNAUTHED_PER_MINUTE,
   MCP_PUBLIC_VERIFY_PER_MINUTE,
@@ -660,6 +662,46 @@ describe('spec 5.4: budgets', () => {
     expect(r.publicAuth.at(-1)).toBe('unavailable');
     r.advance(60_000);
     expect((await rpc(t, 'tools/list')).status).toBe(200);
+  });
+
+  /** A raw socket to the public port, and a promise of when it closes (ms after it opened). */
+  async function openSocket(): Promise<{ socket: Socket; closed: Promise<number> }> {
+    const port = Number(new URL(pubUrl()).port);
+    const t0 = Date.now();
+    const socket = connect(port, '127.0.0.1');
+    socket.on('data', () => undefined);
+    socket.on('error', () => undefined);
+    const closed = new Promise<number>((res) => socket.on('close', () => res(Date.now() - t0)));
+    await new Promise<void>((res, rej) => {
+      socket.once('connect', () => res());
+      socket.once('error', rej);
+    });
+    return { socket, closed };
+  }
+
+  it('a request whose headers do not arrive within 5 s is closed', { timeout: 15_000 }, async () => {
+    await startRig();
+    const { socket, closed } = await openSocket();
+    socket.write(`POST /mcp HTTP/1.1\r\nHost: ${HOST}\r\n`);
+    const ms = await closed;
+    expect(ms).toBeGreaterThanOrEqual(MCP_PUBLIC_HEADERS_TIMEOUT_MS - 50);
+    expect(ms).toBeLessThan(MCP_PUBLIC_HEADERS_TIMEOUT_MS + 2_500);
+  });
+
+  it(`at most ${MCP_PUBLIC_MAX_CONNECTIONS} open connections; the next is closed by the socket`, async () => {
+    await startRig();
+    const open = [];
+    for (let i = 0; i < MCP_PUBLIC_MAX_CONNECTIONS; i++) open.push(await openSocket());
+    const extra = await openSocket();
+    expect(await extra.closed).toBeLessThan(2_000);
+    // The ones within the limit are still open, and a slot frees when one closes.
+    const first = open[0];
+    if (!first) throw new Error('no socket');
+    expect(first.socket.destroyed).toBe(false);
+    for (const o of open) o.socket.destroy();
+    await Promise.all(open.map((o) => o.closed));
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await rpc(null, 'tools/list')).status).toBe(401);
   });
 
   it('the public budget is below the loopback one and the instances are separate', () => {

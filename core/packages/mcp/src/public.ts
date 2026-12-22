@@ -388,13 +388,17 @@ export interface PublicListener {
 /** Binds the public listener on `127.0.0.1:<public.port>` with the 5.4 socket limits. */
 export async function startPublicListener(port: number, d: PublicDeps): Promise<PublicListener> {
   // `requireHostHeader: false`: a request with no Host reaches the guard, which refuses it `bad-origin`
-  // (and reports it), instead of Node's bare 400.
-  const http: HttpServer = createServer({ requireHostHeader: false }, (req, res) => {
-    handlePublic(req, res, d).catch(() => {
-      if (!res.headersSent) refuseGuard(res, { status: 400, message: 'bad request' });
-      else res.destroy();
-    });
-  });
+  // (and reports it), instead of Node's bare 400. `connectionsCheckingInterval`: Node checks the two
+  // timeouts only this often (30 s by default), so a slow request would hold a slot far past 5 s.
+  const http: HttpServer = createServer(
+    { requireHostHeader: false, connectionsCheckingInterval: 1_000 },
+    (req, res) => {
+      handlePublic(req, res, d).catch(() => {
+        if (!res.headersSent) refuseGuard(res, { status: 400, message: 'bad request' });
+        else res.destroy();
+      });
+    },
+  );
   http.maxConnections = MCP_PUBLIC_MAX_CONNECTIONS;
   http.headersTimeout = MCP_PUBLIC_HEADERS_TIMEOUT_MS;
   http.requestTimeout = MCP_PUBLIC_REQUEST_TIMEOUT_MS;
