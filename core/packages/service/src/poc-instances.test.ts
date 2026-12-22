@@ -105,7 +105,7 @@ describe.each(['node', 'awk'] as const)('#18: the accept page port between insta
       expect(dflt.code, `${p}: ${dflt.out}`).toBe(0);
       expect(dflt.out).not.toContain('give one of them another port block');
     }
-  });
+  }, 30_000); // six shell runs: past vitest's 5 s default on a busy machine
 
   it("acme on its own block's port: both `up`s go on, and the port is acme's to anyone else", async () => {
     await twoInstances(
@@ -180,7 +180,8 @@ describe('#18: poc.sh reads --instance before or after the command', () => {
   const STUBS =
     'asf_install_service() { echo "install $ASF_INSTANCE $ASF_CONFIG_DIR"; }\n' +
     'asf_cmd_restart() { echo "restart $ASF_INSTANCE [$*]"; }\n' +
-    'asf_cmd_status() { echo "status $ASF_INSTANCE"; }\n';
+    'asf_cmd_status() { echo "status $ASF_INSTANCE"; }\n' +
+    'asf_cmd_toolchain_sync() { echo "sync $ASF_INSTANCE [$*]"; }\n';
 
   it('after the command, in either form, it picks the instance', async () => {
     for (const line of [
@@ -205,6 +206,11 @@ describe('#18: poc.sh reads --instance before or after the command', () => {
     }
   }, 30_000);
 
+  it('toolchain-sync keeps its key=value words around a late --instance', async () => {
+    const r = await sh(`${STUBS}asf_poc_main toolchain-sync node=24 --instance acme rust=1.90`, { reader: 'node' });
+    expect(r.out).toBe('sync acme [node=24 rust=1.90]\n');
+  }, 30_000);
+
   it('the same name twice is fine; two different names are refused before anything runs', async () => {
     expect((await sh(`${STUBS}asf_poc_main --instance acme status --instance acme`, { reader: 'node' })).out).toBe(
       'status acme\n',
@@ -226,6 +232,10 @@ describe('#18: poc.sh reads --instance before or after the command', () => {
   }, 30_000);
 
   it('setup refuses two different names before any step runs', async () => {
+    // Should the refusal ever regress, the tools a step would reach fail here instead.
+    for (const b of ['launchctl', 'systemctl', 'brew', 'gh', 'limactl', 'git', 'node', 'pnpm', 'corepack']) {
+      await writeFile(join(bin, b), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    }
     let out = '';
     let code = 0;
     try {

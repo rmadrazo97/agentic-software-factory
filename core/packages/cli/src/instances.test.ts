@@ -117,6 +117,15 @@ describe('AU-11: --instance picks the instance every command talks to', () => {
     expect(t.scripts.at(-1)).toEqual({ path: '/fake/scripts/poc.sh', args: ['--instance', 'acme', 'up'] });
   });
 
+  it('a nested command with --instance after it, and --json beside it, goes to that instance', async () => {
+    await moveToAcme();
+    expect(await t.run('status', '--json', '--instance', 'acme')).toBe(0);
+    expect(t.server.callsOf('status')).toHaveLength(1); // the stub refuses the default's token
+    t.err.length = 0;
+    await t.run('vm', 'toolchain', 'sync', '--instance', 'Acme');
+    expect(t.stderr()).toContain('is not an instance name');
+  });
+
   it('a request with --instance after its text goes to that instance, and the text stays whole', async () => {
     await moveToAcme();
     t.server.on('request', () => ({ key: 'ASF-1', state: 'created' }));

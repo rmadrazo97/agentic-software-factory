@@ -324,6 +324,8 @@ export function buildProgram(
   const program = new Command('factory')
     .description('The agentic software factory: request, accept, watch, control')
     .showHelpAfterError()
+    // Each command's help lists --instance too: it may stand before or after the command.
+    .configureHelp({ showGlobalOptions: true })
     .exitOverride()
     .configureOutput({
       writeOut: (s) => deps.io.out(s.replace(/\n$/, '')),
