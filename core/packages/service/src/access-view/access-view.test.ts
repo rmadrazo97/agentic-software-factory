@@ -850,8 +850,27 @@ describe('SA-7: the role gate’s refusals reach the list (gaps 2 and 3, owner d
 });
 
 describe('the event table', () => {
-  it('reads only log events, maps doors, and lists no review.submitted until RV-7 reads it', () => {
-    expect(DECISION_EVENTS).not.toContain('review.submitted');
+  it('reads only log events, maps doors, and lists a console review (RV-7)', () => {
+    expect(DECISION_EVENTS).toContain('review.submitted');
+    const head = 'a'.repeat(40);
+    expect(
+      meaningOf(row('review.submitted', { reviewId: 7, state: 'approved', headSha: head, adopted: false }, 'service')),
+    ).toEqual({ verb: 'approved' });
+    expect(
+      meaningOf(
+        row(
+          'review.submitted',
+          {
+            reviewId: 8,
+            state: 'changes_requested',
+            headSha: head,
+            adopted: true,
+            access: { scope: 'app', app: 'web', role: 'write', level: null, source: 'repo-role' },
+          },
+          'service',
+        ),
+      ),
+    ).toEqual({ verb: 'changes-requested', app: 'web' });
     expect(doorOfActor('service')).toBeNull();
     expect(doorOfActor(`owner:${OWNER.id}@slack`)).toBe('chat');
     expect(doorOfActor(`person:${WREN_P}`)).toBe('github');

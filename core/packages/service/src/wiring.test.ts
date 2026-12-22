@@ -23,6 +23,7 @@ import {
   ModuleWiringError,
   OTLP_HEADERS_FILE_VAR,
   otlpEnvWithHeadersFile,
+  reviewClientOf,
   SEAT_ROUTE,
   seatChannel,
   TelemetryConfigError,
@@ -184,6 +185,37 @@ describe('createAdapters', () => {
       await expect(off.forge.verifyUserSession(token, { client: 'remote-door' })).rejects.toMatchObject({
         code: 'bad-token',
       });
+      expect(asked).toEqual(['/user']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('RV-7: the forge takes reviewApp.clientId as the review client, and only with the block', async () => {
+    const token = `ghu_${'v'.repeat(36)}`;
+    const withReview = parseServiceConfig({
+      ...config(keyPath),
+      deploy: deploy(),
+      ports: { api: 7461, mcp: 7462 },
+      reviewApp: { clientId: 'Iv23reviewApp', slug: 'factory-reviews-octo' },
+    });
+    expect(reviewClientOf(withReview)).toBe('Iv23reviewApp');
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (input: unknown) => {
+      asked.push(new URL(String(input)).pathname);
+      return new Response(JSON.stringify({ login: 'octo', id: 4242 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'x-oauth-client-id': 'Iv23reviewApp' },
+      });
+    });
+    try {
+      const a = await createAdapters(withReview, { mirrorRoot: join(dir, 'mirrors') });
+      await expect(a.forge.verifyReviewSession?.(token)).resolves.toEqual({ login: 'octo', id: 4242 });
+      expect(asked).toEqual(['/user']);
+      // Without the block no review client is set: refused before any call.
+      const off = await createAdapters(deployed(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+      expect(reviewClientOf(deployed(keyPath))).toBeUndefined();
+      await expect(off.forge.verifyReviewSession?.(token)).rejects.toMatchObject({ code: 'bad-token' });
       expect(asked).toEqual(['/user']);
     } finally {
       vi.unstubAllGlobals();

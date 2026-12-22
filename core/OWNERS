@@ -119,6 +119,9 @@ packages/service/src/skills-catalogue/**        SKT     standard
 packages/service/src/machines/**                MACH    full
 packages/service/src/agents/**                  AGT     standard
 packages/service/src/access-view/**             SA      full
+# Reviews from the console (spec SA/RV RV-7): a person's own GitHub review, sent with their token.
+packages/service/src/review/submit.ts           RV      full
+packages/service/src/review/submit.test.ts      RV      full
 e2e/**                                          WP-15   standard
 scripts/poc-setup.sh                            WP-16   standard
 scripts/poc.sh                                  WP-16   standard
