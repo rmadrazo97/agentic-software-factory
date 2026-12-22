@@ -1,9 +1,16 @@
 // GH-115 part 2: the console door's decision nonces (single use, bound, 10 minutes).
+// Console reviews RV-5: a nonce also binds the head of a run in review.
 import { DECISION_NONCE_TTL_MS, DecisionNonceSchema } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { createDecisionNonces, decisionNoncesOf, nonceFitsPerson } from './decision-nonce.js';
+import {
+  createDecisionNonces,
+  decisionNoncesOf,
+  nonceFitsHead,
+  nonceFitsPerson,
+  reviewHeadOf,
+} from './decision-nonce.js';
 
-const B = { key: 'GH-7', version: 2, sha256: 'a'.repeat(64), door: 'console' as const };
+const B = { key: 'GH-7', version: 2, sha256: 'a'.repeat(64), door: 'console' as const, head: null };
 const T0 = new Date('2026-12-12T09:00:00Z');
 const later = (ms: number) => new Date(T0.getTime() + ms);
 
@@ -61,7 +68,7 @@ describe('decision nonces', () => {
   });
   it('GH-115 part 3: an item with no draft gets a nonce bound to (key, null, null, door)', () => {
     const n = createDecisionNonces();
-    const none = { key: B.key, version: null, sha256: null, door: 'console' as const };
+    const none = { key: B.key, version: null, sha256: null, door: 'console' as const, head: null };
     const a = n.issue(none, T0);
     expect(n.consume(a, B, T0)).toBe(false);
     const b = n.issue(none, T0);
@@ -116,5 +123,70 @@ describe('decision nonces', () => {
     // Bound to nobody: only while access.fromGitHub is off.
     expect(nonceFitsPerson(null, 1001, false)).toBe(true);
     expect(nonceFitsPerson(null, 1001, true)).toBe(false);
+  });
+
+  it('RV-5: the head is part of the binding; a nonce for another head, or for none, is spent and refused', () => {
+    const n = createDecisionNonces();
+    const H1 = 'c'.repeat(40);
+    const H2 = 'd'.repeat(40);
+    const onH1 = { key: B.key, version: null, sha256: null, door: 'console' as const, head: H1 };
+    for (const other of [
+      { ...onH1, head: H2 },
+      { ...onH1, head: null },
+    ]) {
+      const a = n.issue(onH1, T0, 5005);
+      expect(n.consume(a, other, T0)).toBe(false);
+      expect(n.consume(a, onH1, T0)).toBe(false);
+    }
+    const b = n.issue(onH1, T0, 5005);
+    expect(n.consume(b, onH1, T0)).toBe(true);
+    // A nonce bound to no head does not fit a binding that names one.
+    const c = n.issue({ ...onH1, head: null }, T0);
+    expect(n.consume(c, onH1, T0)).toBe(false);
+    // The predicate sees the head; the person stays out of it.
+    const seen: unknown[] = [];
+    const d = n.issue(onH1, T0, 5005);
+    expect(
+      n.take(d, T0, (x) => {
+        seen.push(x);
+        return nonceFitsHead(x, H1);
+      }),
+    ).toEqual({ person: 5005 });
+    expect(seen).toEqual([onH1]);
+    // Another head, through take: spent, and refused for the right head after.
+    const e = n.issue(onH1, T0, 5005);
+    expect(n.take(e, T0, (x) => nonceFitsHead(x, H2))).toBeNull();
+    expect(n.take(e, T0, (x) => nonceFitsHead(x, H1))).toBeNull();
+    // Used twice: the second is refused.
+    const f = n.issue(onH1, T0, 5005);
+    expect(n.take(f, T0, (x) => nonceFitsHead(x, H1))).toEqual({ person: 5005 });
+    expect(n.take(f, T0, (x) => nonceFitsHead(x, H1))).toBeNull();
+  });
+
+  it('RV-5: nonceFitsHead fits only the very head it was bound to', () => {
+    const H = 'e'.repeat(40);
+    expect(nonceFitsHead({ head: H }, H)).toBe(true);
+    expect(nonceFitsHead({ head: H }, 'f'.repeat(40))).toBe(false);
+    expect(nonceFitsHead({ head: null }, H)).toBe(false);
+    expect(nonceFitsHead({ head: null }, '')).toBe(false);
+  });
+
+  it('RV-5: reviewHeadOf is the head of a run waiting on ci or review with a pull request', () => {
+    const H = 'a1'.repeat(20);
+    const inReview = { state: 'waiting', waitKind: 'review', prNumber: 12, headSha: H };
+    expect(reviewHeadOf(inReview)).toBe(H);
+    expect(reviewHeadOf({ ...inReview, waitKind: 'ci' })).toBe(H);
+    // Not in review: no head.
+    expect(reviewHeadOf(null)).toBeNull();
+    expect(reviewHeadOf(undefined)).toBeNull();
+    for (const waitKind of ['answer', 'accept', 'level', 'blocked', null]) {
+      expect(reviewHeadOf({ ...inReview, waitKind })).toBeNull();
+    }
+    for (const state of ['queued', 'running', 'done', 'failed', 'cancelled']) {
+      expect(reviewHeadOf({ ...inReview, state })).toBeNull();
+    }
+    expect(reviewHeadOf({ ...inReview, prNumber: null })).toBeNull();
+    expect(reviewHeadOf({ ...inReview, headSha: null })).toBeNull();
+    expect(reviewHeadOf({ ...inReview, headSha: '' })).toBeNull();
   });
 });

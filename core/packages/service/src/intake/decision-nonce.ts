@@ -8,6 +8,12 @@
 // signed-in person's GitHub token binds it to that person's verified forge ID; asked without one, to
 // nobody. A decision presenting it must come from the same verified person (`nonceFitsPerson`).
 //
+// Console reviews RV-5 (spec §5.3 step 5): a nonce also binds the head. `status { key }` on the
+// console binds it to the head commit of the item's run while that run is in review (`reviewHeadOf`:
+// waiting on `ci` or `review` with a pull request and a head), else to no head. An approve or a
+// request-changes must present a nonce bound to the head it names (`nonceFitsHead`), so a nonce shown
+// before a push cannot review the new head. Accept, adjust, cancel and answer do not read the head.
+//
 // Kept in memory, one store per service (keyed by its `Store`): a restart loses every nonce, which
 // only makes the owner show the brief again. Nothing here is logged.
 import { randomBytes } from 'node:crypto';
@@ -16,13 +22,42 @@ import type { ServiceContext } from '../context.js';
 
 /**
  * What a nonce is bound to. GH-115 part 3: an item with no draft (a running or parked item) gets
- * a nonce bound to `(key, null, null, door)`.
+ * a nonce bound to `(key, null, null, door)`. RV-5: `head` is the head commit of the item's run when
+ * that run is in review (`reviewHeadOf`), else null.
  */
 export interface NonceBinding {
   key: string;
   version: number | null;
   sha256: string | null;
   door: DoorKind;
+  head: string | null;
+}
+
+/** RV-5: what `reviewHeadOf` reads of a run. */
+export interface ReviewRunFacts {
+  state: string;
+  waitKind: string | null;
+  prNumber?: number | null | undefined;
+  headSha?: string | null | undefined;
+}
+
+/**
+ * RV-5: the head a nonce binds for `run`: its `headSha` while the run is in review (waiting on `ci`
+ * or `review`, with a pull request and a head), else null (no run, or a run not in review).
+ */
+export function reviewHeadOf(run: ReviewRunFacts | null | undefined): string | null {
+  if (run?.state !== 'waiting' || (run.waitKind !== 'ci' && run.waitKind !== 'review')) return null;
+  if (run.prNumber == null || !run.headSha) return null;
+  return run.headSha;
+}
+
+/**
+ * RV-5: whether a nonce bound to `b` may review the commit `head`. Only a nonce bound to that very
+ * head: one bound to no head (the run was not in review when it was shown) or to another head (the
+ * branch moved since) does not fit.
+ */
+export function nonceFitsHead(b: Readonly<Pick<NonceBinding, 'head'>>, head: string): boolean {
+  return b.head !== null && b.head === head;
 }
 
 /**
@@ -46,8 +81,8 @@ export interface DecisionNonces {
    */
   issue(b: NonceBinding, now: Date, person?: NoncePerson): string;
   /**
-   * Consumes `nonce` and says whether it was live and bound to exactly `b`. A nonce is gone after
-   * this call, whatever the answer: it can never be presented twice.
+   * Consumes `nonce` and says whether it was live and bound to exactly `b` (its head included).
+   * A nonce is gone after this call, whatever the answer: it can never be presented twice.
    */
   consume(nonce: string, b: NonceBinding, now: Date): boolean;
   /**
@@ -90,7 +125,9 @@ export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNon
     const e = live.get(nonce);
     if (e === undefined) return null;
     live.delete(nonce);
-    const ok = e.expiresAt > now.getTime() && fits({ key: e.key, version: e.version, sha256: e.sha256, door: e.door });
+    const ok =
+      e.expiresAt > now.getTime() &&
+      fits({ key: e.key, version: e.version, sha256: e.sha256, door: e.door, head: e.head });
     return ok ? { person: e.person } : null;
   }
   function consumeIf(nonce: string, now: Date, fits: (b: Readonly<NonceBinding>) => boolean): boolean {
@@ -105,6 +142,7 @@ export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNon
         version: b.version,
         sha256: b.sha256,
         door: b.door,
+        head: b.head,
         person,
         expiresAt: now.getTime() + DECISION_NONCE_TTL_MS,
       });
@@ -114,7 +152,8 @@ export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNon
       return consumeIf(
         nonce,
         now,
-        (e) => e.key === b.key && e.version === b.version && e.sha256 === b.sha256 && e.door === b.door,
+        (e) =>
+          e.key === b.key && e.version === b.version && e.sha256 === b.sha256 && e.door === b.door && e.head === b.head,
       );
     },
     consumeIf,

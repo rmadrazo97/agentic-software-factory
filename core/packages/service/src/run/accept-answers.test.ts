@@ -129,7 +129,13 @@ describe.skipIf(!hasDatabase)('a plain accept of a plan with questions', () => {
     expect(await stored(chat)).toEqual(SUGGESTED);
     const signed = ({ input }: Awaited<ReturnType<typeof draftOf>>) => {
       const now = made.ctx.clock.now();
-      const shown = { key: input.key, version: input.version, sha256: input.sha256, door: 'console' as const };
+      const shown = {
+        key: input.key,
+        version: input.version,
+        sha256: input.sha256,
+        door: 'console' as const,
+        head: null,
+      };
       const nonce = decisionNoncesOf(made.ctx).issue(shown, now);
       return handleAccept(
         made.ctx,

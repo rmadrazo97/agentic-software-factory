@@ -33,7 +33,7 @@ import {
 import { runSplit, splitRememberState } from '../context/split-facts.js';
 import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
-import { decisionNoncesOf } from '../intake/decision-nonce.js';
+import { decisionNoncesOf, reviewHeadOf } from '../intake/decision-nonce.js';
 import { parseStoredAnswers } from '../intake/parked.js';
 import { deployOf } from '../observe/deploy-read.js';
 import { plainOf } from '../plain/plain.js';
@@ -91,9 +91,17 @@ export async function status(
   // `cancel` and `answer`) to `(key, null, null, door)`.
   // GitHub sign-in plan item 15: and to the person whose GitHub token asked (`caller.user`, verified
   // by the HTTP API just now), or to nobody when the console asked with its own token alone.
+  // Console reviews RV-5: and to the head commit of the run this view shows, while that run is in
+  // review (`reviewHeadOf`); else to no head.
   const draft = view.brief?.status === 'draft' ? view.brief : null;
   const decisionNonce = decisionNoncesOf(ctx).issue(
-    { key: view.item.key, version: draft?.version ?? null, sha256: draft?.sha256 ?? null, door: 'console' },
+    {
+      key: view.item.key,
+      version: draft?.version ?? null,
+      sha256: draft?.sha256 ?? null,
+      door: 'console',
+      head: reviewHeadOf(view.run),
+    },
     ctx.clock.now(),
     caller.user?.id ?? null,
   );
