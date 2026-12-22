@@ -762,6 +762,14 @@ export function needsYouRow(r: NeedsYouRow): string {
         r.title === undefined ? AGENT_TITLE : title(r.title),
         `expires ${r.expiresAt}`,
       ]);
+    // Context pull request split: a split run's notes that wait for a person.
+    case 'context-pr':
+      return join([
+        r.state === 'lost' ? `${r.key} notes not held` : `${r.key} notes PR #${r.prNumber} waiting`,
+        field(r.app),
+        r.title === undefined ? AGENT_TITLE : title(r.title),
+        r.state === 'lost' ? `since ${r.since}` : `open since ${r.since}: ${prLink(r.prUrl, r.prNumber)}`,
+      ]);
     // The reviewer's row (v0.2 §3.4): shown on `needs-you`, never posted by the notifier.
     case 'session-review':
       return join([
@@ -879,6 +887,8 @@ export function rowCleared(r: NotifiedRow): string {
       return `Cleared: ${r.key} blocked run (killed or expired).`;
     case 'level-wait':
       return `Cleared: ${r.key} level wait (the level is back, or it expired).`;
+    case 'context-pr':
+      return `Cleared: ${r.key} notes.`;
   }
 }
 
