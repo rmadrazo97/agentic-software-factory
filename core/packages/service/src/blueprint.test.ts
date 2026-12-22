@@ -131,7 +131,7 @@ const P = {
   ],
   ownerFix: ['review/poller.ts', "if (action.kind === 'fix') {"],
   agentPhase: ['review/poller.ts', "if ((await reviewAgentPhase(notingApproval(ctx, f), f)) === 'wait') return;"],
-  tryMerge: ['review/poller.ts', 'const outcome = await tryMerge(ctx, f, (check) => {'],
+  tryMerge: ['review/poller.ts', 'const outcome = await tryMerge(\n    ctx,\n    f,\n    (check) => {'],
   autoMerge: ['review/poller.ts', 'await tryAutoMerge(ctx, f, (key) => {'],
   noFixLeft: ['review/fix.ts', "if (budget.kind === 'shared' || f.cause === 'checks') return endWith('checks');"],
   followUp: ['review/fix.ts', 'if (budget.followUp) return handOver(ctx, f, seen);'],

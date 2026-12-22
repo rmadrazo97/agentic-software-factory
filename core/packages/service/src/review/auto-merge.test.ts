@@ -166,6 +166,63 @@ d('decision 68: the auto-merge switch', () => {
       h.forge.mergeGuard = false;
     });
 
+    // GitHub sign-in, plan item 11 (§5.5, guard 2): with `access.fromGitHub` on, a fix round started by
+    // a non-admin's request for changes ends auto-merge for the item; an admin's does not.
+    describe('a fix round started by a request for changes (access.fromGitHub on)', () => {
+      const WRITER = 4242;
+      async function fixRoundBy(forgeId: number) {
+        const current = h.config.current;
+        if (!current) throw new Error('no config');
+        h.config.current = { ...current, policy: { ...current.policy, access: { fromGitHub: true } } };
+        h.forge.setPermission(h.repo, WRITER, 'write');
+        relax();
+        const { run } = await reviewed();
+        const row = { workItemId: run.workItemId, runId: run.id, stepId: null, reason: null } as const;
+        const { id } = await db.store.personId(forgeId);
+        await db.store.appendLog({
+          ...row,
+          actor: `person:${id}`,
+          event: 'review.received',
+          data: { reviewId: 9001, state: 'changes_requested', commitSha: run.headSha as string, onHead: true },
+          decision: 'info',
+        });
+        await db.store.appendLog({
+          ...row,
+          actor: 'service',
+          event: 'fix.started',
+          data: { cause: 'review', fixSteps: 1, reviewId: 9001 },
+          decision: 'ok',
+        });
+        return run;
+      }
+
+      it("a write person's: refused fix-by-non-admin, nothing merged", async () => {
+        const run = await fixRoundBy(WRITER);
+        await tick();
+        await tick();
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['fix-by-non-admin']);
+        expect(await autoRows(run.id)).toHaveLength(1);
+      });
+
+      it("an admin's (the owner's): auto-merge goes on", async () => {
+        const run = await fixRoundBy(h.forge.owner.id);
+        await tick();
+        expect(h.forge.merges).toHaveLength(1);
+        expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      });
+
+      it('with the switch off the guard is not read', async () => {
+        const run = await fixRoundBy(WRITER);
+        const current = h.config.current;
+        if (!current) throw new Error('no config');
+        h.config.current = { ...current, policy: { ...current.policy, access: undefined } };
+        await tick();
+        expect(h.forge.merges).toHaveLength(1);
+        expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      });
+    });
+
     it('a low-tier run merges with no person: merge.auto merged, merge row by the service, reported at merge', async () => {
       relax();
       const { run, item } = await reviewed();
