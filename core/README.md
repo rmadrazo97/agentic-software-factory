@@ -1732,6 +1732,8 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.config/asf/signin-client-secret.pending-<client ID>` | A new App's client secret, kept by `factory setup signin` until device flow is on; then it moves to `signin-client-secret` | 0600 |
 | `~/.config/asf/signin-client-secret.client-id` | The client ID that secret belongs to (not secret) | 0600 |
 | `~/.config/asf/remote-door-client-secret` | The remote MCP door App's client secret, written once by `factory setup remote-mcp` for the owner to paste into the claude.ai connector (§5.9 step 5), then deleted by the owner; nothing reads it, `factory doctor` warns while it exists | 0600 |
+| `~/.config/asf/review-client-secret` | The review App's client secret, written by `factory setup review` (exact bytes); the console server reads it for the review sign-in, nothing else does | 0600 |
+| `~/.config/asf/review-client-secret.client-id` | The client ID that secret belongs to (not secret) | 0600 |
 | OS keychain, service `asf-factory-signin` | Built, not used yet (the CLI cannot see `access.fromGitHub`): the CLI's sign-in (access and refresh token); `signin-<key>.json` (0600) where there is no keychain | keychain |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
 | `~/.config/asf/otlp-endpoint` | v0.4: your Langfuse project's OTLP endpoint (`<host>/api/public/otel`); given to the service only | 0600 |

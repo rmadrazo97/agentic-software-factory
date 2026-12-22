@@ -66,6 +66,7 @@ import { migrateCommand } from './commands/migrate.js';
 import { pipelineCommand } from './commands/pipeline.js';
 import { setupRemoteMcpCommand } from './commands/remote-mcp.js';
 import { settingsProposeCommand } from './commands/settings.js';
+import { setupReviewCommand } from './commands/setup-review.js';
 import { setupSigninCommand } from './commands/setup-signin.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { parseOrigin } from './commands/signin-app.js';
@@ -999,10 +1000,39 @@ export function buildProgram(
       ),
     );
 
+  // Console reviews RV-8 (SA/RV spec 9.1): the review App from a manifest (pull requests write only,
+  // private, device flow off), reviewApp in the host file, its client secret (0600) for the console.
+  setup
+    .command('review')
+    .description(
+      'Create the review GitHub App in one click (pull requests write only, private, device flow off), write reviewApp, and save its client secret (0600) for the console',
+    )
+    .option(
+      '--url <origin>',
+      'an https origin people open the console on (repeatable); http://127.0.0.1 is always listed',
+      (v: string, prev: string[]) => [...prev, parseOrigin(v)],
+      [] as string[],
+    )
+    .option('--name <name>', 'the App’s name on GitHub (default factory-reviews-<account>)')
+    .option('--org <org>', 'create it under this organisation (default: organisation in host.yaml)')
+    .option('--public', 'a public App (only once a second account could not authorise the private one)')
+    .option('--replace', 'make a new review App and switch to it')
+    .action(
+      run(async (o: { url: string[]; name?: string; org?: string; public?: boolean; replace?: boolean }) =>
+        setupReviewCommand(deps, {
+          urls: o.url,
+          ...(o.name !== undefined ? { name: o.name } : {}),
+          ...(o.org !== undefined ? { org: o.org } : {}),
+          ...(o.public ? { public: true } : {}),
+          ...(o.replace ? { replace: true } : {}),
+        }),
+      ),
+    );
+
   program
     .command('doctor')
     .description(
-      'Read-only checks of this host’s factory files: the sign-in App (client ID, secret file mode, device flow) and, when set, the remote MCP door (mcp.public, its listener); exit 1 on a problem',
+      'Read-only checks of this host’s factory files: the sign-in App (client ID, secret file mode, device flow) and, when set, the remote MCP door (mcp.public, its listener) and the review App (reviewApp, device flow off); exit 1 on a problem',
     )
     .option('--offline', 'do not ask GitHub about the Apps')
     .option('--json', 'print the rows as JSON')
