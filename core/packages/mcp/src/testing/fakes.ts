@@ -159,6 +159,9 @@ export interface InvokerCall {
   door: DoorKind;
   /** Only when the door set it (`/session`, the takeover marker's reader). */
   sessionUserId?: number;
+  /** Remote MCP door: only when the door set it (the public listener), with the verified user. */
+  remote?: true;
+  user?: VerifiedUser;
 }
 
 /**
@@ -175,6 +178,7 @@ export class StubInvoker implements ActionInvoker {
       input,
       door: caller.door,
       ...(caller.sessionUserId !== undefined ? { sessionUserId: caller.sessionUserId } : {}),
+      ...(caller.remote !== undefined ? { remote: caller.remote, ...(caller.user ? { user: caller.user } : {}) } : {}),
     });
     assertDoorHolds(caller.door, n);
     const answer = this.answers[n] as ((i: ActionInput<N>) => ActionOutput<N> | Promise<ActionOutput<N>>) | undefined;

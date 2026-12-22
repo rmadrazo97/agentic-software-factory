@@ -110,6 +110,8 @@ export function invokeCaller(principal: Principal, endpoint: McpEndpoint): Invok
   if (principal.kind !== 'owner') return { door: 'mcp' };
   // v0.8 (3.5): the verified user rides every call, so the service acts at that person's level.
   const user = { login: principal.user.login, id: principal.user.id };
+  // Remote MCP door (spec 5.3): a public caller is marked, and never reads a takeover marker.
+  if (principal.remote === true) return { door: 'mcp', user, remote: true };
   return endpoint === 'session' ? { door: 'mcp', user, sessionUserId: principal.user.id } : { door: 'mcp', user };
 }
 
@@ -222,6 +224,8 @@ export async function callTool(
   deps: CallDeps,
   endpoint: McpEndpoint = 'mcp',
 ): Promise<CallToolResult> {
+  // Remote MCP door: a public caller is served by `public.ts` (`callPublicTool`) only, never here.
+  if (principal.kind === 'owner' && principal.remote === true) return refused('malformed');
   if (tool.kind === 'action') return callAction(principal, endpoint, tool.action, args, deps);
   if (tool.kind === 'ask') {
     // v1.x ASK: an owner session on `/mcp`, with the service's `ask` wired; the question is data.
