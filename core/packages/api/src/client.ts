@@ -102,15 +102,18 @@ export type ApiClient = {
   agents?(input: OptionalActionInput<'agents'>): Promise<OptionalActionOutput<'agents'>>;
   /**
    * The Security & access screen: `accessPeople`, `accessChecks` and `accessDecisions`, optional
-   * actions. An older service answers `not-found`. Optional here so a hand-made client need not carry them.
+   * actions. An older service answers `forbidden` (rule `door`) on the console door, else `not-found`.
+   * Optional here so a hand-made client need not carry them.
    */
   accessPeople?(input: OptionalActionInput<'accessPeople'>): Promise<OptionalActionOutput<'accessPeople'>>;
   accessChecks?(input: OptionalActionInput<'accessChecks'>): Promise<OptionalActionOutput<'accessChecks'>>;
   accessDecisions?(input: OptionalActionInput<'accessDecisions'>): Promise<OptionalActionOutput<'accessDecisions'>>;
   /**
    * Reviews from the console: `reviewCard`, `approve` and `requestChanges`, optional actions on the
-   * `console` door only (any other door is refused `forbidden`). An older service, or one with no
-   * review App, answers `not-found`. Optional here so a hand-made client need not carry them.
+   * `console` door only (any other door is refused `forbidden`). An older service answers `forbidden`
+   * (rule `door`) on the console door, whose path list lacks these paths; a service that does not
+   * bind them answers `not-found`. Treat both as "not served". Optional here so a hand-made client
+   * need not carry them.
    */
   reviewCard?(input: OptionalActionInput<'reviewCard'>): Promise<OptionalActionOutput<'reviewCard'>>;
   approve?(input: OptionalActionInput<'approve'>): Promise<OptionalActionOutput<'approve'>>;

@@ -153,8 +153,9 @@ export type ReviewCardReview = z.infer<typeof ReviewCardReviewSchema>;
 /**
  * `reviewApp`: null while no review App is configured; the console then keeps the "Open PR" link.
  * `can.<act>`: null when the button is offered, else the first rule that fails. `ifChanges`: the fix
- * round a request would start, of how many, how the run ends past the last, and whether a person
- * must then approve the new head (item 11's guard 2). `mine`: the caller already approved this head.
+ * round a request would start (`round` is rounds used + 1, so `round > limit` means none are left),
+ * of how many, how the run ends past the last, and whether a person must then approve the new head
+ * (item 11's guard 2). `mine`: the caller already approved this head.
  */
 export const ReviewCardOutputSchema = z
   .object({
