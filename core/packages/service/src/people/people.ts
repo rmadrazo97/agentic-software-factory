@@ -6,9 +6,12 @@
 // Sign-in plan item 9 (decision github-signin §5.5): GitHub's repo roles replace `policy.levels`, so
 // the levels read from host teams are gone. Only decision 60's built-in rule is left, for while
 // `access.fromGitHub` is off: the configured owner Ship (no forge read), the control repository's
-// writers Build, its readers Propose. With an old configuration that still sets the removed `levels`,
-// nobody but the configured owner acts (`ownerOnly`); the owner is Ship whatever the old team lists
-// said.
+// writers Build, its readers Propose. SA-5 (§5.5, "read on a public repo gives nothing"): a reader
+// counts only as a confirmed collaborator (`roleName` set, which for `read` means the collaborator
+// check answered 204); GitHub's legacy `permission` alone answers `read` for any account on a public
+// repository, so it never gives Propose by itself. With an old configuration that still sets the
+// removed `levels`, nobody but the configured owner acts (`ownerOnly`); the owner is Ship whatever
+// the old team lists said.
 
 import { isRepoWriter, type Repo } from '@asf/api';
 import type { LevelReading, People } from '../launch-context.js';
@@ -23,8 +26,9 @@ export interface PeopleDeps {
   /**
    * Decision 60: the configured owner's forge ID while a configuration is applied, else null (with
    * none applied nobody acts). That owner holds Ship (no forge read: stopping never waits on the
-   * forge); repository writers of `writersRepo` hold Build, anyone else who can read it Propose,
-   * everyone else is a non-member.
+   * forge); repository writers of `writersRepo` hold Build, its confirmed collaborators who can read
+   * it Propose (SA-5: never someone who reads it only because it is public), everyone else is a
+   * non-member.
    */
   builtIn: () => number | null;
   /**
@@ -40,12 +44,12 @@ export interface PeopleDeps {
 }
 
 export function createPeople(deps: PeopleDeps): People {
-  /** The person's permission on the writers' repository; null when it cannot be read. */
-  async function permissionOf(forgeId: number) {
+  /** The person's access to the writers' repository; null when it cannot be read. */
+  async function accessOf(forgeId: number) {
     const permission = deps.forge.permission;
     if (!deps.writersRepo || !permission) return null;
     try {
-      return (await permission.call(deps.forge, deps.writersRepo, forgeId)).permission;
+      return await permission.call(deps.forge, deps.writersRepo, forgeId);
     } catch {
       deps.warn?.('people.forge-unreadable');
       return null;
@@ -58,10 +62,15 @@ export function createPeople(deps: PeopleDeps): People {
     if (!Number.isSafeInteger(forgeId) || forgeId <= 0) return { kind: 'non-member' };
     if (forgeId === owner) return { kind: 'level', level: 'ship' };
     if (deps.ownerOnly?.() === true) return { kind: 'non-member' };
-    const p = await permissionOf(forgeId);
-    if (p === null) return { kind: 'unreadable', why: 'forge' };
-    if (isRepoWriter(p)) return { kind: 'level', level: 'build' };
-    return p === 'read' ? { kind: 'level', level: 'propose' } : { kind: 'non-member' };
+    const a = await accessOf(forgeId);
+    if (a === null) return { kind: 'unreadable', why: 'forge' };
+    if (isRepoWriter(a.permission)) return { kind: 'level', level: 'build' };
+    // SA-5: on a public repository GitHub answers `read` for any account. `roleName` is null unless
+    // the forge confirmed a collaborator (for `read`, the collaborator check answered 204), so a
+    // stranger, or a reader whose check could not be made, is no member (fail closed).
+    return a.permission === 'read' && a.roleName !== null
+      ? { kind: 'level', level: 'propose' }
+      : { kind: 'non-member' };
   }
 
   return {
