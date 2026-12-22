@@ -520,6 +520,14 @@ export interface ReviewSubmission {
   body?: string;
 }
 
+/**
+ * Remote MCP door (spec 5.2): the client a user token must come from for `verifyUserSession`.
+ * `identity` (the default) is the sign-in client the CLI, the console and the loopback door take.
+ * `remote-door` is the remote door App a normal Claude chat signs in with; it is taken only on the
+ * public listener. Neither kind passes as the other, and neither is a review token.
+ */
+export type UserSessionClient = 'identity' | 'remote-door';
+
 export interface BranchRules {
   requiresPR: boolean;
   /**
@@ -673,8 +681,14 @@ export interface Forge {
    * the factory's own comment. Used to find stamped comments before posting one again.
    */
   ownComments(r: Repo, n: number): Promise<string[]>;
-  /** One `GET /user` with the person's token. Throws `ForgeError('bad-token')` on any failure. Never stores the token. */
-  verifyUserSession(userToken: string): Promise<{ login: string; id: number }>;
+  /**
+   * One `GET /user` with the person's token. Throws `ForgeError('bad-token')` on any failure. Never
+   * stores the token. `o.client` names the client the token must come from (default `identity`).
+   * Remote MCP door (spec 5.2): with `remote-door`, the forge must name that client and report no
+   * scope, and the token is refused when no remote door client is configured. A token of one client
+   * is refused when the other is asked for, and any other `client` value is refused without a call.
+   */
+  verifyUserSession(userToken: string, o?: { client?: UserSessionClient }): Promise<{ login: string; id: number }>;
   installation(r: Repo): Promise<{ permissions: Record<string, string>; ownerId: number; private: boolean }>;
   branchRules(r: Repo, branch: string): Promise<BranchRules>;
   /** Tries to create `ref` outside `factory/**` as the App; `refused` is the safe answer. A created ref is deleted again. */

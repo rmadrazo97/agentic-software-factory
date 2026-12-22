@@ -17,6 +17,8 @@
 // Console reviews (RV-3): review-client tokens kept apart from sign-in tokens (`addReviewUser`),
 // `verifyReviewSession`, and `submitReview` (a person's review, listed by `reviews`; scripted
 // refusals with `refuseReviews`).
+// Remote MCP door (spec 5.2): a user token belongs to one client (`addUser`'s `client`, default
+// `identity`); `verifyUserSession` accepts it only when that client is asked for by name.
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -49,6 +51,7 @@ import type {
   Review,
   ReviewState,
   ReviewSubmission,
+  UserSessionClient,
 } from '../types.js';
 
 interface PrState {
@@ -130,6 +133,12 @@ export interface FakeForgeOptions {
    * ruleset check itself.
    */
   mergeGuard?: boolean;
+  /**
+   * Remote MCP door (spec 5.2): whether a remote door client is configured (GitHubForge's
+   * `remoteDoorClientId`). Default true. False models the door off: every `remote-door` check is
+   * refused without a call, whatever tokens were added.
+   */
+  remoteDoor?: boolean;
 }
 
 export const FAKE_DEFAULT_RULES: BranchRules = {
@@ -171,7 +180,10 @@ export class FakeForge implements Forge {
   readonly appId: number;
   private root: string | null = null;
   private readonly repos = new Map<string, RepoState>();
-  private readonly users = new Map<string, { login: string; id: number; expiresAt: Date | null }>();
+  private readonly users = new Map<
+    string,
+    { login: string; id: number; expiresAt: Date | null; client: UserSessionClient }
+  >();
   private readonly now: () => Date;
   /** Repos whose mirror is rebuilt from scratch on the next `mirror` (after `tamperPack`). */
   private readonly staleMirrors = new Set<string>();
@@ -183,6 +195,8 @@ export class FakeForge implements Forge {
   readonly statusWrites: FakeStatusWrite[] = [];
   /** v0.5: whether `merge` checks the owner's approval on the head (`FakeForgeOptions.mergeGuard`). */
   mergeGuard: boolean;
+  /** Remote MCP door: whether a remote door client is configured (`FakeForgeOptions.remoteDoor`). */
+  readonly remoteDoor: boolean;
   /** v0.5: every merge the guard refused (a test asserts this stays empty). */
   readonly mergeGuardTrips: { repo: Repo; prNumber: number }[] = [];
   /** v0.5: every merge that went through, in order (inv-43: one call site, owner-approved heads only). */
@@ -195,6 +209,7 @@ export class FakeForge implements Forge {
     this.appId = opts.appId ?? 900001;
     this.now = opts.now ?? (() => new Date());
     this.mergeGuard = opts.mergeGuard ?? true;
+    this.remoteDoor = opts.remoteDoor ?? true;
   }
 
   // ---- scripting (tests and e2e) ----
@@ -238,11 +253,21 @@ export class FakeForge implements Forge {
 
   /**
    * A user token `verifyUserSession` accepts. v0.3: with `expiresAt`, only before then (the fake
-   * IdP's tokens carry one).
+   * IdP's tokens carry one). Remote MCP door: `client` is the client the token comes from (default
+   * `identity`); it is accepted only when `verifyUserSession` asks for that client.
    */
-  addUser(token: string, user: { login: string; id: number }, opts: { expiresAt?: Date } = {}): void {
+  addUser(
+    token: string,
+    user: { login: string; id: number },
+    opts: { expiresAt?: Date; client?: UserSessionClient } = {},
+  ): void {
     if (this.reviewUsers.has(token)) throw new Error('a review token cannot also be a sign-in token');
-    this.users.set(token, { login: user.login, id: user.id, expiresAt: opts.expiresAt ?? null });
+    this.users.set(token, {
+      login: user.login,
+      id: user.id,
+      expiresAt: opts.expiresAt ?? null,
+      client: opts.client ?? 'identity',
+    });
   }
 
   /** v0.3: the token stops being accepted now, as an expired GitHub user token. */
@@ -865,10 +890,21 @@ export class FakeForge implements Forge {
       .map((c) => ({ ...c, createdAt: new Date(c.createdAt), truncated: false }));
   }
 
-  async verifyUserSession(userToken: string): Promise<{ login: string; id: number }> {
+  async verifyUserSession(
+    userToken: string,
+    o?: { client?: UserSessionClient },
+  ): Promise<{ login: string; id: number }> {
+    const client = o?.client ?? 'identity';
+    // Refused without a call, as GitHubForge does: an unknown client, or the remote door when off.
+    if (client !== 'identity' && client !== 'remote-door') {
+      throw new ForgeError('bad-token', 'the user session was not accepted');
+    }
+    if (client === 'remote-door' && !this.remoteDoor) {
+      throw new ForgeError('bad-token', 'the user session was not accepted');
+    }
     this.verifyCalls += 1;
-    const u = this.users.get(userToken);
-    if (!userToken || !u) throw new ForgeError('bad-token', 'the user session was not accepted');
+    const u = typeof userToken === 'string' && userToken ? this.users.get(userToken) : undefined;
+    if (!u || u.client !== client) throw new ForgeError('bad-token', 'the user session was not accepted');
     if (u.expiresAt !== null && u.expiresAt.getTime() <= this.now().getTime()) {
       throw new ForgeError('bad-token', 'the user session was not accepted');
     }

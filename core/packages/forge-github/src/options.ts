@@ -19,6 +19,14 @@ export interface GitHubForgeOptions {
    * required) that carries no OAuth scope. Without it, every user session is refused.
    */
   identityClient?: IdentityClient;
+  /**
+   * Remote MCP door (spec 5.2): the remote door App's client ID, a GitHub App with no permission that
+   * a normal Claude chat signs in with. `verifyUserSession(t, { client: 'remote-door' })` accepts only
+   * a `ghu_` token GitHub names as this client (`x-oauth-client-id`, required) that carries no OAuth
+   * scope. Never the factory App or the identity client. Without it, every remote door session is
+   * refused. It changes nothing for the identity client.
+   */
+  remoteDoorClientId?: string;
   /** Host folder for bare mirrors, one per repo (`<root>/<owner>/<name>.git`). */
   mirrorRoot: string;
   /** REST base URL. Default `https://api.github.com`. */
@@ -49,6 +57,9 @@ export interface IdentityClient {
   kind: IdentityClientKind;
 }
 
+/** The one token prefix the remote door client's tokens have: it is a GitHub App. */
+export const REMOTE_DOOR_TOKEN_PREFIX = 'ghu_';
+
 /** Token prefix GitHub gives a user token of each client kind. */
 export const IDENTITY_TOKEN_PREFIX: Readonly<Record<IdentityClientKind, string>> = {
   'github-app': 'ghu_',
@@ -62,6 +73,7 @@ export interface ResolvedOptions {
   privateKey: string;
   clientId: string | null;
   identityClient: IdentityClient | null;
+  remoteDoorClientId: string | null;
   mirrorRoot: string;
   apiBaseUrl: string;
   gitBaseUrl: string;
@@ -127,6 +139,16 @@ export function resolveOptions(o: GitHubForgeOptions): ResolvedOptions {
       throw new TypeError('the identity client must not be the factory App (its user tokens can write)');
     }
   }
+  const remoteDoor = o.remoteDoorClientId ?? null;
+  if (remoteDoor !== null) {
+    if (!CLIENT_ID_RE.test(remoteDoor)) throw new TypeError('remoteDoorClientId is malformed');
+    if (o.clientId !== undefined && remoteDoor === o.clientId) {
+      throw new TypeError('the remote door client must not be the factory App (its user tokens can write)');
+    }
+    if (identity && remoteDoor === identity.clientId) {
+      throw new TypeError('the remote door client must not be the identity client');
+    }
+  }
   const prefixes = o.userTokenPrefixes ?? (identity ? [IDENTITY_TOKEN_PREFIX[identity.kind]] : ['ghu_']);
   if (prefixes.length === 0 || prefixes.some((p) => p.length < 4)) throw new TypeError('userTokenPrefixes too loose');
   return {
@@ -134,6 +156,7 @@ export function resolveOptions(o: GitHubForgeOptions): ResolvedOptions {
     privateKey: o.privateKey,
     clientId: o.clientId ?? null,
     identityClient: identity ? { ...identity } : null,
+    remoteDoorClientId: remoteDoor,
     mirrorRoot: o.mirrorRoot,
     apiBaseUrl: checkBaseUrl(o.apiBaseUrl ?? DEFAULT_API_BASE_URL, 'apiBaseUrl'),
     gitBaseUrl: checkBaseUrl(o.gitBaseUrl ?? DEFAULT_GIT_BASE_URL, 'gitBaseUrl'),

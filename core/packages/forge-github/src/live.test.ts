@@ -16,6 +16,10 @@
 //   ASF_LIVE_USER_TOKEN    your ghu_ token from the identity App's device flow (the CLI's cache works)
 //   ASF_LIVE_REVIEW_TOKEN  a token that can review as you (e.g. `gh auth token`); the identity
 //                          token cannot, by design (review M1)
+// Optional (remote MCP door, spec 5.2 and 9.7 step 4; its case is skipped without both):
+//   ASF_LIVE_REMOTE_DOOR_CLIENT_ID  the remote door App's client ID
+//   ASF_LIVE_REMOTE_DOOR_TOKEN      a ghu_ token of that App, from a sign-in that asked for
+//                                   `scope=offline_access` as claude.ai does
 // The suite pushes `factory/ASF-*` branches, opens and merges pull requests (the review token
 // submits the reviews), and closes and deletes what it left behind.
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -107,6 +111,17 @@ if (!live) {
       expect(res.headers['x-oauth-client-id']).toBe(E.ASF_LIVE_IDENTITY_CLIENT_ID);
       expect(String(res.headers['x-oauth-scopes'] ?? '').trim()).toBe('');
     });
+
+    it.skipIf(!E.ASF_LIVE_REMOTE_DOOR_TOKEN || !E.ASF_LIVE_REMOTE_DOOR_CLIENT_ID)(
+      '(verify, spec 5.2) GitHub names the remote door client on its token, with no scopes',
+      async () => {
+        const rd = new Octokit({ auth: E.ASF_LIVE_REMOTE_DOOR_TOKEN, log: SILENT_LOG });
+        const res = await rd.rest.users.getAuthenticated();
+        expect(res.headers['x-oauth-client-id']).toBe(E.ASF_LIVE_REMOTE_DOOR_CLIENT_ID);
+        // If this fails with `offline_access`, every clean claude.ai sign-in is refused at the door.
+        expect(String(res.headers['x-oauth-scopes'] ?? '').trim()).toBe('');
+      },
+    );
 
     it('(verify) the identity token cannot review: it holds no permission', async () => {
       const { data: pulls } = await user.rest.pulls.list({ owner, repo: name, state: 'open', per_page: 1 });

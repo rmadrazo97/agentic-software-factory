@@ -21,6 +21,7 @@ import type {
   Repo,
   RepoAccess,
   Review,
+  UserSessionClient,
 } from '@asf/seams';
 import { FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
@@ -46,7 +47,7 @@ import {
   withClassicBlocks,
 } from './mapping.js';
 import { checkOrg, checkRepo, isFactoryBranch, isLogin, isSha, isTreePath, isValidBranchName } from './names.js';
-import { type GitHubForgeOptions, type ResolvedOptions, resolveOptions } from './options.js';
+import { type GitHubForgeOptions, REMOTE_DOOR_TOKEN_PREFIX, type ResolvedOptions, resolveOptions } from './options.js';
 import {
   advisoryOf,
   CODEOWNERS_MAX_BYTES,
@@ -805,8 +806,14 @@ export class GitHubForge implements Forge {
    * timeout, a network failure or any other status is `unavailable`. Neither says anything about
    * the token, so callers refuse with a retryable fault and keep the sign-in (fail closed).
    */
-  async verifyUserSession(userToken: string): Promise<{ login: string; id: number }> {
+  async verifyUserSession(
+    userToken: string,
+    o?: { client?: UserSessionClient },
+  ): Promise<{ login: string; id: number }> {
     const bad = (): ForgeError => new ForgeError('bad-token', 'the user session was not accepted');
+    const client = o?.client ?? 'identity';
+    if (client === 'remote-door') return this.verifyRemoteDoorSession(userToken);
+    if (client !== 'identity') throw bad();
     const identity = this.o.identityClient;
     if (identity === null) throw bad();
     if (typeof userToken !== 'string' || !TOKEN_RE.test(userToken)) throw bad();
@@ -828,6 +835,40 @@ export class GitHubForge implements Forge {
     const scopes = res.headers['x-oauth-scopes'];
     if (scopes !== undefined && (typeof scopes !== 'string' || scopes.trim() !== '')) throw bad();
     if (identity.kind === 'oauth-app' && scopes === undefined) throw bad();
+    const { id, login } = res.data;
+    if (!Number.isInteger(id) || id <= 0 || typeof login !== 'string' || login.length === 0) throw bad();
+    return { login, id };
+  }
+
+  /**
+   * Remote MCP door (spec 5.2): `verifyUserSession` asked for the remote door client by name. The
+   * token must be a GitHub App user token (`ghu_`) of the configured remote door App. Local first:
+   * the prefix, sane characters. Then one `GET /user` with it, no retry. Refused when no remote door
+   * client is configured, when GitHub does not name the client (`x-oauth-client-id` missing: fail
+   * closed), names another one (the identity client and the factory App included), or reports any
+   * OAuth scope (`offline_access` too: GitHub has not been shown to report it on such a token, so it
+   * is refused like any other until a live check shows otherwise). The token is never stored, logged
+   * or put into an error, and goes nowhere but `/user`.
+   */
+  private async verifyRemoteDoorSession(userToken: string): Promise<{ login: string; id: number }> {
+    const bad = (): ForgeError => new ForgeError('bad-token', 'the user session was not accepted');
+    const remoteDoor = this.o.remoteDoorClientId;
+    if (remoteDoor === null) throw bad();
+    if (typeof userToken !== 'string' || !TOKEN_RE.test(userToken)) throw bad();
+    if (!userToken.startsWith(REMOTE_DOOR_TOKEN_PREFIX)) throw bad();
+    let res: Awaited<ReturnType<Kit['rest']['users']['getAuthenticated']>>;
+    try {
+      res = await this.userKit.rest.users.getAuthenticated({ headers: { authorization: `token ${userToken}` } });
+    } catch {
+      throw bad();
+    }
+    const clientId = res.headers['x-oauth-client-id'];
+    if (typeof clientId !== 'string' || clientId !== remoteDoor) throw bad();
+    if (this.o.clientId !== null && clientId === this.o.clientId) throw bad();
+    if (this.o.identityClient !== null && clientId === this.o.identityClient.clientId) throw bad();
+    // A GitHub App user token has no scopes: the header is absent or empty.
+    const scopes = res.headers['x-oauth-scopes'];
+    if (scopes !== undefined && (typeof scopes !== 'string' || scopes.trim() !== '')) throw bad();
     const { id, login } = res.data;
     if (!Number.isInteger(id) || id <= 0 || typeof login !== 'string' || login.length === 0) throw bad();
     return { login, id };
