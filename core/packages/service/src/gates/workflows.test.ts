@@ -322,7 +322,95 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
     const failures = checkWorkflow('.github/workflows/core.yml', text);
     expect(failures.length).toBeGreaterThan(0);
     expect(new Set(failures.map((f) => f.rule))).toEqual(new Set(['workflow-self-hosted']));
-    expect(failures.length).toBe((text.match(/^ {4}runs-on: asf-ci$/gm) ?? []).length);
+    const runsOn = text.match(/^ {4}runs-on: \$\{\{ matrix\.runner \}\}$/gm) ?? [];
+    expect(runsOn).toHaveLength(Object.keys(parse(text).jobs).length);
+    expect(failures.length).toBe(runsOn.length);
+  });
+
+  // Hosted by default; the repo variable CI_RUNNER=asf-ci moves every job back to the owner's Mac.
+  // Each job lists both labels (literals, as rule 4 wants) and drops the one not in use by `exclude`.
+  describe('core.yml: the runner switch and the required checks', () => {
+    const text = read('.github/workflows/core.yml');
+    const { jobs } = parse(text);
+    const expr = (e: string) => `\${{ ${e} }}`;
+    const drop = expr("vars.CI_RUNNER == 'asf-ci' && 'ubuntu-24.04' || 'asf-ci'");
+    // The ruleset's required status checks (asf-default-branch), one job each.
+    const required = (name: string) => expr(`matrix.runner && '${name}'`);
+
+    it('has three jobs, each on one runner of the two by the variable', () => {
+      expect(Object.keys(jobs)).toEqual(['checks', 'tests', 'test']);
+      for (const job of Object.values(jobs) as { 'runs-on': string; strategy: { matrix: object } }[]) {
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression, not a template
+        expect(job['runs-on']).toBe('${{ matrix.runner }}');
+        expect(job.strategy.matrix).toMatchObject({ runner: ['ubuntu-24.04', 'asf-ci'], exclude: [{ runner: drop }] });
+      }
+      // Read in the three excludes only (and named in the comment above them).
+      expect(text.split(`- runner: ${drop}`)).toHaveLength(4);
+      expect(text.split('vars.')).toHaveLength(4);
+    });
+
+    it('carries each required check name on exactly one job, the whole name and nothing appended', () => {
+      expect(jobs.checks.name).toBe(required('Lint, licences, Envoy and sshd (root)'));
+      expect(jobs.test.name).toBe(required('Unit, contract, store and e2e'));
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression, not a template
+      expect(jobs.tests.name).toBe('Tests ${{ matrix.part }} on ${{ matrix.runner }}');
+    });
+
+    it('`tests`: four shards of the workspace and the vendored part, with the same setup in each', () => {
+      expect(Object.keys(jobs.tests)).toEqual([
+        'name',
+        'strategy',
+        'runs-on',
+        'timeout-minutes',
+        'services',
+        'env',
+        'steps',
+      ]);
+      expect(jobs.tests.strategy).toEqual({
+        'fail-fast': false,
+        matrix: {
+          runner: ['ubuntu-24.04', 'asf-ci'],
+          part: ['1/4', '2/4', '3/4', '4/4', 'vendored'],
+          exclude: [{ runner: drop }],
+        },
+      });
+      expect(jobs.tests.env).toEqual({ DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/postgres' });
+      const steps: { if?: string; env?: object; run?: string }[] = jobs.tests.steps;
+      // No `if` on the setup: Postgres, actionlint and diff-cover, user namespaces in every part.
+      const setup = steps.filter((s) => s.run && !s.if).map((s) => s.run?.split('\n')[0]);
+      expect(setup).toEqual([
+        'pnpm install --frozen-lockfile',
+        'pnpm run build',
+        "# Pinned per architecture: GitHub-hosted runners are x86_64; the owner's Mac runner (asf-ci) is arm64.",
+        'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0',
+      ]);
+      expect(steps.filter((s) => s.if)).toEqual([
+        {
+          name: expect.any(String),
+          if: "matrix.part != 'vendored'",
+          env: { SHARD: expr('matrix.part') },
+          run: 'pnpm test --shard="$SHARD"',
+        },
+        {
+          name: expect.any(String),
+          if: "matrix.part == 'vendored'",
+          run: expect.stringMatching(/^pnpm run test:ofs-packs /),
+        },
+        {
+          name: expect.any(String),
+          if: "matrix.part == 'vendored'",
+          run: "node --test '../packs/kit/test/*.test.mjs'",
+        },
+      ]);
+    });
+
+    it('`test` is red unless every part of `tests` passed, and always reports', () => {
+      expect(jobs.test).toMatchObject({ needs: 'tests', if: expr('always()') });
+      expect(jobs.test.steps).toHaveLength(1);
+      expect(jobs.test.steps[0].env).toEqual({ RESULT: expr('needs.tests.result') });
+      expect(jobs.test.steps[0].run).toContain('[ "$RESULT" = success ] || {');
+      expect(jobs.test.steps[0].run).toContain('exit 1; }');
+    });
   });
 
   // `checks`, `sshd` and `envoy` were three jobs, each on its own clean VM; they are one job now.
@@ -333,14 +421,14 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
     const steps: { id?: string; if?: string; run?: string }[] = jobs.checks.steps;
     const lines = (id: string) => (steps.find((s) => s.id === id)?.run ?? '').split('\n');
 
-    it('is one of two jobs and runs every step: lint as the normal user, then Envoy, then sshd', () => {
-      expect(Object.keys(jobs)).toEqual(['checks', 'test']);
+    it('runs every step: lint as the normal user, then Envoy, then sshd', () => {
+      expect(Object.keys(jobs)).toEqual(['checks', 'tests', 'test']);
       expect(text).not.toMatch(/^\s*(- )?continue-on-error:/m);
       // `bash` is `bash -eo pipefail`: a failed line fails its step.
       expect(defaults).toEqual({ run: { shell: 'bash', 'working-directory': 'core' } });
       expect(Object.keys(env)).toEqual(['NODE_VERSION']);
       // No `if` or `env` on the job, nor on its checkout, pnpm and Node steps.
-      expect(Object.keys(jobs.checks)).toEqual(['name', 'runs-on', 'timeout-minutes', 'steps']);
+      expect(Object.keys(jobs.checks)).toEqual(['name', 'strategy', 'runs-on', 'timeout-minutes', 'steps']);
       expect(steps.filter((s) => !s.run).map((s) => Object.keys(s))).toEqual(Array(3).fill(['uses', 'with']));
 
       // A root group's first step needs Build only, so it also runs after an earlier group failed.
@@ -393,6 +481,13 @@ sudo unshare -n bash -c 'ip link set lo up && bash scripts/envoy-firewall.sh ins
           if: after('build'),
           run: `n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
 sudo apt-get -o DPkg::Lock::Timeout=300 install -y openssh-server
+# The machine's own name resolves locally, as vm/provision.sh does in the VM: sudo looks it up
+# on every runner call, and on a hosted runner that DNS lookup made each ssh exec wait seconds.
+host=$(hostname)
+( time getent hosts "$host" ) 2>&1 | tr '\\n' ' '; echo
+if ! awk -v h="$host" '{ for (i = 2; i <= NF; i++) if ($i == h) f = 1 } END { exit !f }' /etc/hosts; then
+  printf '127.0.1.1 %s\\n' "$host" | sudo tee -a /etc/hosts >/dev/null
+fi
 sudo useradd --create-home --shell /bin/bash asf-run
 sudo useradd --create-home --shell /bin/bash asf-ctl
 key="$RUNNER_TEMP/asf-ctl"
