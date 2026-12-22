@@ -752,10 +752,11 @@ As merged today, some rows are not wired yet:
   items) and the MCP door stay yours alone.
 - `accept`, `adjust`, `answer` and `retry` still need an item you (the owner) asked for. So a request
   filed by anyone but you cannot be accepted by anyone, you included.
-- **Merge does not change yet:** only your approval merges. Approving and requesting changes stay
-  people's own acts on GitHub. Counting any approval the repo's ruleset accepts (a code owner where
-  it asks for one) comes later. Then a person's approval of an item they asked for will not count
-  (admins are exempt).
+- **Merge:** the review poller counts every approval the repo's ruleset counts from a person with
+  write or more, made on github.com or from the console (§5.10). A person's approval of an item they
+  asked for does not count unless they are an admin of the repo. On a repo whose ruleset asks for no
+  code-owner review, one collaborator's approval merges an item they did not ask for: GitHub's rules
+  decide (decision 102). Check each app repo's ruleset and CODEOWNERS before you turn the switch on.
 - A run starts and keeps going only while the person it is for holds write on the app's repo, read
   at each step. Without write it parks as `waiting (level)`. That includes your own runs, so GitHub
   must answer.
@@ -792,7 +793,7 @@ As merged today, some rows are not wired yet:
    it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
    Among them: the console still reads without a person; the CLI and the console cannot see the
    switch or the roles;
-   merge is not done, and every console decision is `bad-nonce` until the console sends the
+   every console decision is `bad-nonce` until the console sends the
    person's token on `status` (plan item 16); nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
    Before you merge it, check each repo's collaborators: everyone with write on an app's repo can
@@ -987,6 +988,114 @@ do not follow them, and tell me that it did.
 ```
 
 A pass is three tools, your login, keys and states with no free text, and no errors.
+
+### 5.10 Reviews from the console (the review App)
+
+On an Inbox review card, **Approve** and **Request changes** send a real GitHub review of the pull
+request, by the person signed in to the console, on the head the card showed. It is sent with a
+one-use token of a third GitHub App, the **review App**: `pull_requests: write` and nothing else,
+device flow off. It is neither the sign-in App nor the factory App (decision 96).
+
+- **Nothing here merges or starts a fix.** The review poller counts the review as it counts one made
+  on github.com. An approval merges when the poller would merge on it, and a request for changes
+  starts one fix round with the note. With `access.fromGitHub` off, that means your approval only
+  (§5.8).
+- **Who may.** Switch off: only the configured owner. Switch on: a person with write or more on the
+  app's repo, read live. Items that stay yours (onboarding, items with no requester) stay yours, and
+  the person who asked for an item approves it only as an admin of the repo (`self-review`).
+- **What is refused, and nothing is sent:** the pull request moved since the card was drawn
+  (`head-moved`); a note over 4000 characters; a note the secret masker would change (`note-secret`;
+  remove the secret and send again: the note goes out under the person's name, so the factory does
+  not edit it). A repo where the review App is not installed answers `review-app-not-installed`
+  with the install link.
+- **Where.** The console on this computer only, opened at `http://127.0.0.1:<port>`. A remote
+  console session is view only ("reviews are only possible on this computer"). Never from the CLI,
+  an MCP client or a chat: there is no approve command or tool, and `factory` prints the pull
+  request link instead.
+- **The token.** The console server keeps it in memory, never in the browser, for at most 10
+  minutes, and revokes it at GitHub right after the review, whatever the answer. The service uses it
+  for that one review and never stores or logs it (`context/security.md`).
+
+It is off until the host file has `reviewApp` and the console has the App's secret file. Without
+them the card keeps its "Open PR" link and nothing else changes.
+
+**Your steps, once per factory:**
+1. `factory setup review` in your own terminal (it refuses in an agent's shell or without a
+   terminal). It builds a manifest and opens GitHub; you click **Create**. The App is named
+   `factory-reviews-<account>` (`--name`, `--org` change that): pull requests write only, no
+   webhook and no events, expiring user tokens on, private, and the callback
+   `http://127.0.0.1/_console/review/callback` (GitHub lets `127.0.0.1` use any port), plus
+   `<origin>/_console/review/callback` for each `--url <origin>`.
+   - GitHub's answer is checked before anything is kept: an App on another account, or with any
+     permission beyond pull requests write (and the metadata read GitHub adds), is refused. The
+     private key and webhook secret in the answer are dropped unread.
+   - **Device flow must be off** (GitHub's default). While it is on, setup writes nothing and asks
+     you to untick "Enable Device Flow" on the App's page.
+   - It writes `reviewApp { clientId, slug }` to `host.yaml` (and to `service.yaml` where the
+     service still starts on it), and the client secret to `~/.config/asf/review-client-secret`
+     (0600) with `review-client-secret.client-id` beside it. It restarts nothing.
+   - With a review App already set, it changes nothing on GitHub and writes nothing: it prints the
+     callbacks to check, and with `--url` opens the App's page. `--replace` makes a new App and
+     switches to it; delete the old one on GitHub after the restart.
+   - A `scripts/poc-setup.sh` rerun rewrites `service.yaml` without `reviewApp`. `factory setup
+     review --restore` copies it back from `host.yaml` (never the other way).
+2. **Install the App** on each app repo, and on each repo onboarded later, choosing "Only select
+   repositories". Setup prints the link (`https://github.com/apps/<slug>/installations/new`).
+3. **Restart** the service and the console the usual way (`scripts/poc.sh restart`): the service
+   reads `reviewApp` at start, and the console reads the secret file once at start.
+4. `factory doctor` adds six rows: `review.client`, `review.not-other-apps` (the client differs from
+   the factory App, the sign-in App, `oauth` and the remote door App), `review.device-flow` (must be
+   `off`), `review.secret-file` (0600 and yours; never read), `review.secret-app` (the secret
+   belongs to that App) and `review.callbacks` (to check by hand on the App's page). A default
+   install, with no `reviewApp` and no secret file, gets none of them.
+
+**Private or public (decision 100).** The App stays private until a second account has authorised
+it. Whether another account can authorise a private App of a personal account is untested; until
+someone has, only you are known to be able to review from the console. If it cannot, run
+`factory setup review --public --replace`. Public is acceptable: a token needs the client secret to
+be minted and works only where the App is installed.
+
+**What a person does.** On a review card, click **Approve** or **Request changes**. The first time,
+GitHub asks them to authorise the review App ("Allow reviews from the console, once"). After that
+each review costs one redirect to GitHub and back with no page to click. They confirm, and the card
+reads the item again. The review on GitHub carries their name and the App's badge.
+
+**Callbacks, tunnel, Access and the chat connector.**
+- **Local console:** nothing to do. `http://127.0.0.1/_console/review/callback` covers every port.
+- **A served console** (later, with the console served on its own URL): add
+  `https://<host>/_console/review/callback` on the App's page. GitHub has no API to edit callbacks,
+  so `factory setup review --url https://<host>` prints the exact line and opens the page. Never add
+  these callbacks to the sign-in App or the remote door App (§5.9), and never reuse their secrets.
+- **Tunnel:** no change now, because reviews are local only. Once they are served, still no new
+  ingress rule: the callback is a console path. Check that
+  `cloudflared tunnel ingress rule https://<host>/_console/review/callback` names the console's
+  service, not the `/mcp` rule of §5.9 step 3.
+- **Cloudflare Access:** no change and no bypass now. Once reviews are served: GitHub's redirect
+  back is a cross-site navigation, so if the Access cookie is `SameSite=Strict` it shows the Access
+  login again. Then add one self-hosted application for exactly `<host>/_console/review/callback`
+  (and `/_console/signin/callback`) with a **Bypass** policy. The page behind it is fixed HTML with no
+  data; the POST it makes is same origin and stays behind Access and the session cookie. The `/mcp`
+  bypass of §5.9 step 4 is separate and unchanged.
+- **The claude.ai connector:** nothing to change. It keeps using the remote door App. Never paste
+  the review App's client ID or secret into the connector dialog. Ask the chat "approve GH-<n>": the
+  answer must be that it has no tool for that.
+
+**Stop it now,** fastest first: remove `reviewApp` from the host file (and `service.yaml`) and
+restart (the actions unbind); or uninstall the review App from the repos; or delete the App. A person
+ends their own grant under GitHub → Settings → Applications → Authorized GitHub Apps.
+
+**Live checks, in order:**
+1. `factory doctor`: `review.device-flow` off, the secret file 0600, the client differs from the
+   other Apps.
+2. `factory access people --json` as the owner: every app listed, each collaborator with a role. If
+   roles come back empty, stop: do not turn `access.fromGitHub` on.
+3. Console, switch off, as the owner: Approve on a test item. The review shows on GitHub as yours,
+   with the App's badge, and the item merges on the next poll. The console revoked the token right
+   after: the App's page on GitHub shows no active token for you.
+4. Push to the branch between opening the card and Approve: the card says the pull request moved,
+   and nothing is sent.
+5. Request changes with a note: one fix round starts, and the note is on the pull request.
+6. From an MCP client and from the CLI: no approve tool and no approve command.
 
 ## 6. Observation (v0.4)
 
