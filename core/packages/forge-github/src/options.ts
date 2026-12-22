@@ -27,6 +27,14 @@ export interface GitHubForgeOptions {
    * refused. It changes nothing for the identity client.
    */
   remoteDoorClientId?: string;
+  /**
+   * Console reviews (RV-4): the review App's client ID, a GitHub App with `pull_requests: write` and
+   * nothing else, whose one-use user token sends a person's own review. `verifyReviewSession`
+   * accepts only a `ghu_` token GitHub names as this client (`x-oauth-client-id`, required) that
+   * carries no OAuth scope, and `submitReview` sends nothing without it. Never the factory App, the
+   * identity client or the remote door client. Without it, every review session is refused.
+   */
+  reviewClientId?: string;
   /** Host folder for bare mirrors, one per repo (`<root>/<owner>/<name>.git`). */
   mirrorRoot: string;
   /** REST base URL. Default `https://api.github.com`. */
@@ -60,6 +68,9 @@ export interface IdentityClient {
 /** The one token prefix the remote door client's tokens have: it is a GitHub App. */
 export const REMOTE_DOOR_TOKEN_PREFIX = 'ghu_';
 
+/** The one token prefix the review client's tokens have: it is a GitHub App. */
+export const REVIEW_TOKEN_PREFIX = 'ghu_';
+
 /** Token prefix GitHub gives a user token of each client kind. */
 export const IDENTITY_TOKEN_PREFIX: Readonly<Record<IdentityClientKind, string>> = {
   'github-app': 'ghu_',
@@ -74,6 +85,7 @@ export interface ResolvedOptions {
   clientId: string | null;
   identityClient: IdentityClient | null;
   remoteDoorClientId: string | null;
+  reviewClientId: string | null;
   mirrorRoot: string;
   apiBaseUrl: string;
   gitBaseUrl: string;
@@ -149,6 +161,19 @@ export function resolveOptions(o: GitHubForgeOptions): ResolvedOptions {
       throw new TypeError('the remote door client must not be the identity client');
     }
   }
+  const review = o.reviewClientId ?? null;
+  if (review !== null) {
+    if (!CLIENT_ID_RE.test(review)) throw new TypeError('reviewClientId is malformed');
+    // One client, one token class: a review token must never pass as another client's, nor theirs as it.
+    if (o.clientId !== undefined && review === o.clientId) {
+      throw new TypeError('the review client must not be the factory App (its user tokens can write)');
+    }
+    if (identity && review === identity.clientId)
+      throw new TypeError('the review client must not be the identity client');
+    if (remoteDoor !== null && review === remoteDoor) {
+      throw new TypeError('the review client must not be the remote door client');
+    }
+  }
   const prefixes = o.userTokenPrefixes ?? (identity ? [IDENTITY_TOKEN_PREFIX[identity.kind]] : ['ghu_']);
   if (prefixes.length === 0 || prefixes.some((p) => p.length < 4)) throw new TypeError('userTokenPrefixes too loose');
   return {
@@ -157,6 +182,7 @@ export function resolveOptions(o: GitHubForgeOptions): ResolvedOptions {
     clientId: o.clientId ?? null,
     identityClient: identity ? { ...identity } : null,
     remoteDoorClientId: remoteDoor,
+    reviewClientId: review,
     mirrorRoot: o.mirrorRoot,
     apiBaseUrl: checkBaseUrl(o.apiBaseUrl ?? DEFAULT_API_BASE_URL, 'apiBaseUrl'),
     gitBaseUrl: checkBaseUrl(o.gitBaseUrl ?? DEFAULT_GIT_BASE_URL, 'gitBaseUrl'),

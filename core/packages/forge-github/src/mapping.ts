@@ -2,7 +2,8 @@
 // unknown state is never "success", "approved" or "no bypass".
 import type { BranchRules, FailureAnnotation, ForgeCheckStatus, Pr, Review, ReviewState } from '@asf/seams';
 import { FAILURE_ANNOTATION_LIMITS } from '@asf/seams';
-import { isSha } from './names.js';
+import { isPersonLogin, isSha } from './names.js';
+import { isoTime } from './v08.js';
 
 // ---- checks ----
 
@@ -144,10 +145,24 @@ export function mergeChecks(
 
 export interface ReviewLike {
   id: number;
-  user: { id: number } | null;
+  user: { id: number; login?: unknown } | null;
   state: string;
   commit_id: string | null;
   body: string | null;
+  /** Console reviews (RV-4): for the card's history; each is kept only when well formed. */
+  submitted_at?: unknown;
+  html_url?: unknown;
+}
+
+/** An `https:` web address as GitHub gives one, or null. A label for a link, never followed here. */
+export function httpsUrl(v: unknown): string | null {
+  if (typeof v !== 'string' || v.length > 2048) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && !u.username && !u.password ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -171,7 +186,14 @@ export function mapReview(r: ReviewLike): Review | null {
     default:
       return null;
   }
-  return { id: r.id, authorId: r.user.id, state, commitSha: r.commit_id ?? '', body: r.body ?? '' };
+  const out: Review = { id: r.id, authorId: r.user.id, state, commitSha: r.commit_id ?? '', body: r.body ?? '' };
+  // Console reviews (RV-4): labels for the card's history. Every decision reads `authorId`.
+  if (isPersonLogin(r.user.login)) out.authorLogin = r.user.login;
+  const at = isoTime(r.submitted_at);
+  if (at !== null) out.submittedAt = at;
+  const url = httpsUrl(r.html_url);
+  if (url !== null) out.url = url;
+  return out;
 }
 
 // ---- pull requests ----
