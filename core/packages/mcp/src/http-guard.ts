@@ -2,6 +2,9 @@
 // checks also stop a browser page from reaching it (DNS rebinding: the Host header names the
 // attacker's domain). v0.3 §3.6: any `Origin` header is refused (an agent's HTTP client sends
 // none; a browser always does), as is a non-loopback `Host`: both answer `bad-origin`.
+// Remote MCP door (spec 4, 5.1): `checkRequest` takes the listener it serves. The public listener
+// takes only its configured Host and listed Origins and serves `/mcp` and the metadata; while it is
+// configured the loopback listener also refuses a request that came through a proxy.
 import type { IncomingMessage } from 'node:http';
 import { MCP_PATH, MCP_PROTECTED_RESOURCE_PATH, MCP_SESSION_PATH } from '@asf/api';
 
@@ -44,13 +47,75 @@ function metadataRoute(path: string): DoorRoute | null {
 }
 
 export const BAD_ORIGIN: GuardRefusal = { status: 403, message: 'refused: bad-origin' };
+const NOT_FOUND: GuardRefusal = { status: 404, message: 'not found' };
+const NOT_ALLOWED: GuardRefusal = { status: 405, message: 'method not allowed' };
+
+/**
+ * Spec 5.1: headers a proxy or tunnel adds (Cloudflare, a CDN, a reverse proxy). A local agent's
+ * client sends none; an `ssh -R` forward adds none.
+ */
+export const PROXY_HEADERS = [
+  'cf-connecting-ip',
+  'cf-ray',
+  'cdn-loop',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'forwarded',
+] as const;
+
+/**
+ * The listener a request reached. `loopback`: the door's own port; `refuseProxyHeaders` is set only
+ * while the public listener is configured (spec 5.1, last paragraph). `public`: the remote door,
+ * with the configured host name (no port) and the exact `Origin` values it accepts.
+ */
+export type GuardListener =
+  | { kind: 'loopback'; refuseProxyHeaders: boolean }
+  | { kind: 'public'; host: string; origins: readonly string[] };
+
+export const LOOPBACK_GUARD: GuardListener = { kind: 'loopback', refuseProxyHeaders: false };
+
+/**
+ * Spec 4 and 5.1, in this order: the Host must be the configured host, or it with `:443` (a
+ * loopback Host is refused); an `Origin` must be listed exactly; then the routes: `GET` of the
+ * metadata of `/mcp`, `POST /mcp`. Any other method on those is 405; `/session` and every other
+ * path is 404 (the public side has no `/session` and no `/session` metadata).
+ */
+function checkPublic(
+  req: IncomingMessage,
+  l: Extract<GuardListener, { kind: 'public' }>,
+): { ok: true; route: DoorRoute } | { ok: false; refusal: GuardRefusal } {
+  const host = req.headers.host;
+  if (host === undefined || (host !== l.host && host !== `${l.host}:443`)) return { ok: false, refusal: BAD_ORIGIN };
+  const origin = req.headers.origin;
+  if (origin !== undefined && !l.origins.includes(origin)) return { ok: false, refusal: BAD_ORIGIN };
+
+  const path = (req.url ?? '').split('?')[0] ?? '';
+  if (path === MCP_PROTECTED_RESOURCE_PATH || path === `${MCP_PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
+    if (req.method !== 'GET') return { ok: false, refusal: NOT_ALLOWED };
+    return { ok: true, route: { kind: 'resource-metadata', endpoint: 'mcp' } };
+  }
+  if (path !== MCP_PATH) return { ok: false, refusal: NOT_FOUND };
+  if (req.method !== 'POST') return { ok: false, refusal: NOT_ALLOWED };
+  const type = req.headers['content-type'] ?? '';
+  if (!/^application\/json(?:\s*;|$)/i.test(type)) {
+    return { ok: false, refusal: { status: 415, message: 'unsupported media type' } };
+  }
+  return { ok: true, route: { kind: 'mcp', endpoint: 'mcp' } };
+}
 
 export function checkRequest(
   req: IncomingMessage,
+  listener: GuardListener = LOOPBACK_GUARD,
 ): { ok: true; route: DoorRoute } | { ok: false; refusal: GuardRefusal } {
+  if (listener.kind === 'public') return checkPublic(req, listener);
   const host = req.headers.host;
   if (host === undefined || !isLoopbackAuthority(host)) return { ok: false, refusal: BAD_ORIGIN };
   if (req.headers.origin !== undefined) return { ok: false, refusal: BAD_ORIGIN };
+  // Spec 5.1: with the public listener configured, a request that came through a proxy is not a
+  // local agent's (for example a tunnel pointed at this port with the Host rewritten).
+  if (listener.refuseProxyHeaders && PROXY_HEADERS.some((h) => req.headers[h] !== undefined)) {
+    return { ok: false, refusal: BAD_ORIGIN };
+  }
 
   const path = (req.url ?? '').split('?')[0] ?? '';
   const meta = metadataRoute(path);

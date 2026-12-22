@@ -67,7 +67,7 @@ const HANDOVER_DESCRIPTION =
 const STEP_INPUT_DESCRIPTION =
   'With a run token: the input of the current factory step. Signed in as the owner: the accepted brief of the item `key`.';
 
-function actionTool(n: McpActionName): DoorTool {
+export function actionTool(n: McpActionName): DoorTool {
   const def = ACTIONS[n];
   return {
     kind: 'action',
@@ -191,7 +191,8 @@ export function toolsFor(
     if (endpoint !== 'mcp') return [];
     return [actionTool('getStepInput'), ...sandboxTools.map(sandboxDoorTool), ...(mayRaise ? [RAISE_DOOR_TOOL] : [])];
   }
-  if (!invoke) return [];
+  // Remote MCP door: a public caller's tools are `public.ts`'s (`PUBLIC_DOOR_TOOLS`), never these.
+  if (!invoke || principal.remote === true) return [];
   if (endpoint === 'session') return MCP_SESSION_ACTION_NAMES.map(actionTool);
   return [
     ...MCP_ACTION_NAMES.map(actionTool),

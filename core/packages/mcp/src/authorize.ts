@@ -24,8 +24,12 @@ import {
 } from '@asf/api';
 import type { McpEndpoint } from './http-guard.js';
 
-/** A caller the door serves. */
-export type Principal = { kind: 'run'; token: string } | { kind: 'owner'; user: VerifiedUser };
+/**
+ * A caller the door serves. Remote MCP door (spec 5.3): an owner on the public listener carries
+ * `remote: true`; the door then lists and calls only `MCP_PUBLIC_TOOLS` and tells the invoker
+ * (`InvokeCaller.remote`). Never set on the loopback listener.
+ */
+export type Principal = { kind: 'run'; token: string } | { kind: 'owner'; user: VerifiedUser; remote?: true };
 
 /** Why a request was refused before any tool ran; `challenge`: the client should sign in (again). */
 export type AuthRefusal = {
@@ -50,6 +54,23 @@ const MAX_REFUSED = 1024;
 export const MCP_VERIFY_PER_MINUTE = 20;
 const MINUTE_MS = 60_000;
 
+/**
+ * The budgets of one `OwnerSessions`. The loopback door keeps `MCP_VERIFY_PER_MINUTE` and no
+ * re-check lane. Remote MCP door (spec 5.4): the public listener has its own instance with
+ * `MCP_PUBLIC_VERIFY_PER_MINUTE` and a lane for tokens that passed recently, so a flood of new
+ * bearers that fills the budget cannot sign the owner out.
+ */
+export interface SessionLimits {
+  /** Forge checks of tokens not cached and not in the lane, a rolling minute. */
+  perMinute: number;
+  /**
+   * A token that passed (owner ID included) within `windowMs` is re-checked outside `perMinute`,
+   * at most once per `MCP_USER_CACHE_MS` per token, for at most `maxTokens` tokens (oldest dropped).
+   * Absent: no lane.
+   */
+  recheck?: { windowMs: number; maxTokens: number };
+}
+
 /** `verifyUser` failures that are the forge's, not the token's: never cached, answered `unavailable`. */
 const FORGE_DOWN_CODES = new Set(['unavailable', 'rate-limited']);
 
@@ -68,10 +89,13 @@ export class OwnerSessions {
   private readonly refused = new Map<string, number>();
   /** When each recent forge check began (rolling minute). */
   private checks: number[] = [];
+  /** Token hashes that passed, with when they last passed and were last re-checked in the lane. */
+  private readonly passed = new Map<string, { at: number; recheckAt: number | null }>();
 
   constructor(
     private readonly check: OwnerCheck,
     private readonly now: () => Date,
+    private readonly limits: SessionLimits = { perMinute: MCP_VERIFY_PER_MINUTE },
   ) {}
 
   /** Number of cached sessions (tests: the token itself is never a key). */
@@ -83,18 +107,26 @@ export class OwnerSessions {
     return this.cache.has(key);
   }
 
+  /** Whether `key` is in the re-check lane (tests: the token itself is never a key). */
+  hasPassedKey(key: string): boolean {
+    return this.passed.has(key);
+  }
+
   async verify(token: string): Promise<{ ok: true; user: VerifiedUser } | { ok: false; refusal: AuthRefusal }> {
     const key = createHash('sha256').update(token, 'utf8').digest('hex');
     const t = this.now().getTime();
     let user = this.fresh(key, t);
     if (!user) {
       if (this.recentlyRefused(key, t)) return { ok: false, refusal: { ...EXPIRED } };
-      if (!this.mayCheck(t)) return { ok: false, refusal: { ...UNAVAILABLE } };
+      // The lane first: a token that passed recently is not counted against the budget.
+      if (!this.mayRecheck(key, t) && !this.mayCheck(t)) return { ok: false, refusal: { ...UNAVAILABLE } };
       try {
         const u = await this.check.verifyUser(token);
         user = { login: String(u.login), id: Number(u.id) };
       } catch (e) {
+        // A forge outage keeps the token in the lane; a refusal drops it.
         if (forgeDown(e)) return { ok: false, refusal: { ...UNAVAILABLE } };
+        this.passed.delete(key);
         this.rememberRefused(key, t);
         return { ok: false, refusal: { ...EXPIRED } };
       }
@@ -106,9 +138,41 @@ export class OwnerSessions {
       user.id <= 0 ||
       (user.id !== this.check.ownerId && this.check.anyPerson?.() !== true)
     ) {
+      this.passed.delete(key);
       return { ok: false, refusal: { status: 403, code: 'not-owner', challenge: null } };
     }
+    this.notePassed(key, t);
     return { ok: true, user };
+  }
+
+  /**
+   * Whether `key` may be checked in the re-check lane now (and counts it): it passed within the
+   * window and was not re-checked there in the last `MCP_USER_CACHE_MS`.
+   */
+  private mayRecheck(key: string, t: number): boolean {
+    const lane = this.limits.recheck;
+    const hit = this.passed.get(key);
+    if (!lane || !hit) return false;
+    if (t - hit.at >= lane.windowMs || t < hit.at) {
+      this.passed.delete(key);
+      return false;
+    }
+    if (hit.recheckAt !== null && t - hit.recheckAt < MCP_USER_CACHE_MS && t >= hit.recheckAt) return false;
+    hit.recheckAt = t;
+    return true;
+  }
+
+  private notePassed(key: string, t: number): void {
+    const lane = this.limits.recheck;
+    if (!lane) return;
+    const recheckAt = this.passed.get(key)?.recheckAt ?? null;
+    this.passed.delete(key);
+    while (this.passed.size >= lane.maxTokens) {
+      const oldest = this.passed.keys().next().value;
+      if (oldest === undefined) break;
+      this.passed.delete(oldest);
+    }
+    this.passed.set(key, { at: t, recheckAt });
   }
 
   private recentlyRefused(key: string, t: number): boolean {
@@ -134,7 +198,7 @@ export class OwnerSessions {
   /** Counts one forge check against the rolling minute; false (nothing counted) when it is full. */
   private mayCheck(t: number): boolean {
     this.checks = this.checks.filter((at) => t - at < MINUTE_MS && at <= t);
-    if (this.checks.length >= MCP_VERIFY_PER_MINUTE) return false;
+    if (this.checks.length >= this.limits.perMinute) return false;
     this.checks.push(t);
     return true;
   }

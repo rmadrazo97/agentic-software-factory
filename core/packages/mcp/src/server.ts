@@ -4,6 +4,8 @@
 // call. Two endpoints: `/mcp` (step runs with a run token; the owner's agent with an OAuth bearer)
 // and `/session` (the launcher's session: read-only tools only). The door is a resource server
 // only: it serves RFC 9728 metadata naming the authorization server and never issues a token.
+// Remote MCP door (spec 4, 5): with `McpDoorOptions.public` a second loopback listener serves the
+// public side (`public.ts`); without it nothing here changes and no second port is bound.
 import { createServer, type Server as HttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -38,10 +40,12 @@ import {
   bearerToken,
   checkRequest,
   ENDPOINT_PATHS,
+  type GuardListener,
   type GuardRefusal,
   type McpEndpoint,
   readJsonBody,
 } from './http-guard.js';
+import { type PublicListener, publicDeps, startPublicListener } from './public.js';
 import { isSandboxToolName, kindMayCall, sinkServes } from './sandbox.js';
 import { annotationsOf, type DoorTool, findTool, RAISE_DOOR_TOOL, sandboxDoorTool, toolsFor } from './tools.js';
 
@@ -55,6 +59,13 @@ interface DoorDeps extends CallDeps {
   onAuth: (outcome: DoorAuthOutcome) => void;
   /** `McpDoorOptions.onRunCall`, made safe (`safeOnRunCall`). */
   onRunCall: (call: McpRunCall) => void;
+  /** The loopback guard; refuses proxy headers while the public listener is configured (spec 5.1). */
+  guard: GuardListener;
+}
+
+/** The door as started; `publicUrl` only while the public listener is bound (`McpDoorOptions.public`). */
+export interface McpDoorHandle extends McpDoor {
+  readonly publicUrl?: string;
 }
 
 /** The `door.auth` outcome of a bearer refusal (request V3-5). */
@@ -310,7 +321,7 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, deps: DoorDeps): Promise<void> {
-  const checked = checkRequest(req);
+  const checked = checkRequest(req, deps.guard);
   if (!checked.ok) {
     if (checked.refusal === BAD_ORIGIN) deps.onAuth('bad-origin');
     return refuseGuard(res, checked.refusal);
@@ -373,10 +384,15 @@ function oauthDeps(opts: McpDoorOptions): { sessions: OwnerSessions | null; oaut
   };
 }
 
-/** Starts the MCP door on `127.0.0.1` only; any other host is refused before binding. */
-export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
+/**
+ * Starts the MCP door on `127.0.0.1` only; any other host is refused before binding. With
+ * `opts.public` the public listener is bound too, on its own port; its options are checked before
+ * either port is bound, and if it cannot bind the loopback door is closed again.
+ */
+export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoorHandle> {
   if (opts.host !== LOOPBACK_HOST) throw new Error(`MCP door binds ${LOOPBACK_HOST} only`);
   if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) throw new Error('MCP door port invalid');
+  const pub = publicDeps(opts);
   const invoke: ActionInvoker | null = opts.invoke ?? null;
   const deps: DoorDeps = {
     source: opts.source,
@@ -393,6 +409,7 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     slots: opts.slots ?? null,
     onAuth: safeOnAuth(opts.onAuth),
     onRunCall: safeOnRunCall(opts.onRunCall),
+    guard: { kind: 'loopback', refuseProxyHeaders: pub !== null },
     ...oauthDeps(opts),
   };
 
@@ -414,12 +431,28 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     http.close();
     throw new Error('MCP door is not bound to loopback');
   }
+  const closeLoopback = () =>
+    new Promise<void>((resolve, reject) => {
+      http.close((err) => (err ? reject(err) : resolve()));
+      http.closeAllConnections();
+    });
+  let listener: PublicListener | null = null;
+  if (pub !== null && opts.public !== undefined) {
+    try {
+      listener = await startPublicListener(opts.public.port, pub);
+    } catch (e) {
+      await closeLoopback().catch(() => undefined);
+      throw e;
+    }
+  }
+  const publicListener = listener;
   return {
     url: `http://${LOOPBACK_HOST}:${addr.port}${MCP_PATH}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        http.close((err) => (err ? reject(err) : resolve()));
-        http.closeAllConnections();
-      }),
+    ...(publicListener ? { publicUrl: publicListener.url } : {}),
+    close: async () => {
+      const r = await Promise.allSettled([closeLoopback(), ...(publicListener ? [publicListener.close()] : [])]);
+      const failed = r.find((x): x is PromiseRejectedResult => x.status === 'rejected');
+      if (failed) throw failed.reason;
+    },
   };
 }
