@@ -543,8 +543,19 @@ describe('one catalogue (inv-28)', () => {
     // plan-ofs WP7b: `operations`; WP7c: `settings` (`settings propose`). Optional actions, served only on an OFS install.
     // The context browser: `context` (`contextFiles`, `contextFile`).
     // The pipeline screen: `pipeline`. The Skills & tools screen: `skills`. The machines screen: `machines`.
-    // The Agents screen: `agents`.
-    const optional = ['ask', 'undo', 'operations', 'settings', 'context', 'pipeline', 'skills', 'machines', 'agents'];
+    // The Agents screen: `agents`. The Security & access screen: `access`.
+    const optional = [
+      'ask',
+      'undo',
+      'operations',
+      'settings',
+      'context',
+      'pipeline',
+      'skills',
+      'machines',
+      'agents',
+      'access',
+    ];
     expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(
       [...local, ...optional].sort(),
     );
