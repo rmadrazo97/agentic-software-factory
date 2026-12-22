@@ -1,5 +1,7 @@
 # Factory Runtime
 
+> Design record. For the system as built, see [docs/architecture.md](../architecture.md).
+
 > Final design, 2026-11-29, from [draft v0](drafts/v0.md) and reviews A, B, C in `drafts/`. Research: Q8 (S-253 to S-277), [F-011](../../research/findings/F-011-runtime.md). Fits the [factory-as-code spec](../factory-as-code/README.md), [identity](../identity/README.md), [agent requests](../agent-requests/README.md), ADR-0001 to ADR-0003. Claims marked *(unverified)* have no source record yet.
 
 ## Summary

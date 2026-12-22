@@ -109,9 +109,11 @@ export function notesPutBackLine(paths: number): string {
 
 /**
  * What became of the sentences the owner asked to remember: the change that carries them is still
- * open, it is merged and they are kept, or it ended and they are not.
+ * open, it is merged and they are kept, or it ended and they are not. `waiting` (context pull
+ * request split, docs/context/context-pr-split.md 3.8): the change is merged and its notes wait in
+ * their own pull request, opened after it.
  */
-export const REMEMBER_STATES = ['when-merged', 'remembered', 'not-merged'] as const;
+export const REMEMBER_STATES = ['when-merged', 'remembered', 'not-merged', 'waiting'] as const;
 export type RememberState = (typeof REMEMBER_STATES)[number];
 export const RemembersSchema = z
   .object({ count: z.number().int().positive(), state: z.enum(REMEMBER_STATES) })

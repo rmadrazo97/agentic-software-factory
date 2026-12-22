@@ -33,6 +33,7 @@ const NEED_WORDS: Readonly<Record<string, [string, string]>> = {
   'session-branch': ['branch without a pull request', 'branches without a pull request'],
   blocked: ['blocked run', 'blocked runs'],
   'level-wait': ['run waiting for a level', 'runs waiting for a level'],
+  'context-pr': ['notes pull request waiting', 'notes pull requests waiting'],
 };
 
 function plural(n: number, one: string, many = `${one}s`): string {

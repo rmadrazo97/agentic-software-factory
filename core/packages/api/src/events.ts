@@ -5,6 +5,14 @@
 import { z } from 'zod';
 import { ASK_REFUSALS } from './ask.js';
 import { CONTEXT_AUTO_MERGE_SETTING, CURATOR_AGENT } from './context-review.js';
+import {
+  ContextHeldLostSchema,
+  ContextHeldSchema,
+  ContextMergedSchema,
+  ContextSplitDecidedSchema,
+  ContextSplitEndedSchema,
+  ContextSplitOpenedSchema,
+} from './context-split.js';
 import { DOOR_KINDS, type DoorKind } from './door.js';
 import { NoOwnerSchema, ValueNoteDataSchema } from './heartbeat.js';
 import {
@@ -1280,6 +1288,24 @@ export const LOG_EVENTS = {
   'notes.given': NotesGivenSchema,
   /** A build or fix changed notes only the service writes: they went back to what they were. A count, never a path. */
   'publish.notes_put_back': NotesPutBackSchema,
+  /**
+   * Context pull request split (docs/context/context-pr-split.md 3.8): a split run's own notes wait
+   * on `factory/context-run/<key>-<run id>` and open as a second pull request after its code merges.
+   * An install that never turned `policy.spec.context.autoMerge` on writes none of these. Codes,
+   * SHAs, numbers and the branch name only.
+   */
+  /** The run's first publish decided once whether it is split, and why. */
+  'context.split_decided': ContextSplitDecidedSchema,
+  /** A publish of a split run: its notes wait at `headSha`, for the code at `codeHeadSha`. */
+  'context.held': ContextHeldSchema,
+  /** A failed context push, or a head a redone step cannot adopt: the split ends for the whole run. */
+  'context.held_lost': ContextHeldLostSchema,
+  /** The run's context pull request was opened after its code merged. */
+  'context.split': ContextSplitOpenedSchema,
+  /** The factory merged the run's context pull request (never a `merge.auto` row: a build run has an item). */
+  'context.merged': ContextMergedSchema,
+  /** The context pull request ended without the factory's merge: declined, taken back, expired, or merged by a person. */
+  'context.split_ended': ContextSplitEndedSchema,
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

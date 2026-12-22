@@ -1,5 +1,7 @@
 # 01. Install the factory on your machine
 
+> For the short path, read the [quickstart](../quickstart.md). This guide is the long form, with each App permission.
+
 > **In short**
 > - **You get:** the factory running on your machine in local mode, and a control repo whose `.factory/` the service has applied.
 > - **The one command:** `./scripts/poc-setup.sh` in `~/asf/core` (or `/factory-setup` in Claude Code to be walked through it).
@@ -109,9 +111,10 @@ Setup opens GitHub's "new App" page with the permissions filled in. Check them:
 | Commit statuses | Read and write |
 | Checks | Read |
 | Metadata | Read |
-| Issues | Read and write (the tracker repo only: install the App there too, step 6) |
 | Administration, Workflows, Secrets, Actions | **No access** |
 | Webhook | Inactive |
+
+The page leaves out **Issues: Read and write**. Local mode needs it for the tracker repo: you add it in [step 6](#6-turn-on-local-mode).
 
 On the page:
 1. Type a name (App names are global, for example `asf-<your login>`).
@@ -248,11 +251,10 @@ Fill the `AGENTS.md` stub in an ordinary pull request: install, build and test c
 
    Do not add `sandbox`, `proxy`, `seatBox`, `modelKey` or `organisation`: local mode refuses each and says which. [README](README.md#which-code-you-run-locally) lists every refusal.
 
-3. The same block in the control repo, `.factory/factory.yaml`, by a pull request you merge (or on the `asf-init` branch before you merge it):
+3. The same block in the control repo, `.factory/factory.yaml`, by a pull request you merge (or on the `asf-init` branch before you merge it). Paste it at the end, under the file's existing top-level `x-asf:` key: a second `x-asf:` line is refused as `duplicate-key`. Check with `factory validate .`.
 
    ```yaml
-   x-asf:
-     deployment:
+     deployment:                    # a new key under x-asf:, which is already there
        mode: local
        clientWork: false
        tracker:
@@ -280,7 +282,7 @@ factory status
 ```
 mode LOCAL MODE (seat route; owner's own repos only; off: …)
 ok · no open items
-runs today 0/10 · no live step
+runs today 0/1000 · no live step
 more: factory status --detail
 ```
 
