@@ -122,8 +122,8 @@ jobs:
         run: |
           n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
           sudo apt-get -o DPkg::Lock::Timeout=300 install -y openssh-server
-          # The machine's own name resolves locally, as vm/provision.sh does in the VM: sudo looks it up
-          # on every runner call, and on a hosted runner that DNS lookup made each ssh exec wait seconds.
+          # The machine's own name resolves locally, as vm/provision.sh does in the VM, so sudo (run on
+          # every runner call) never waits on DNS for it. getent prints how long the lookup takes.
           host=$(hostname)
           ( time getent hosts "$host" ) 2>&1 | tr '\n' ' '; echo
           if ! awk -v h="$host" '{ for (i = 2; i <= NF; i++) if ($i == h) f = 1 } END { exit !f }' /etc/hosts; then
@@ -245,11 +245,13 @@ jobs:
       # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
       - name: Unprivileged user namespaces for the fake E2B server
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # A test with no limit of its own gets 30 s here, not vitest's 5 s: on a hosted runner the
+      # CPU-heavy ones (the blueprint parse past 64 KiB, the replay grading) take 5 to 7 s.
       - name: Tests, shard ${{ matrix.part }} of the workspace
         if: matrix.part != 'vendored'
         env:
           SHARD: ${{ matrix.part }}
-        run: pnpm test --shard="$SHARD"
+        run: pnpm test --shard="$SHARD" --testTimeout=30000
       # plan-ofs WP4 (§6.5, §8.6): the tests that take `@asf/pack-core`'s corePack (the executor
       # harness `run/testing/env.ts`, the replay world and the direct importers) again, unchanged, with
       # a corePack built by packFromVendored from the packs' committed OFS output.
@@ -260,6 +262,7 @@ jobs:
           packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes
           packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals
           packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts
+          --testTimeout=30000
       # v0.8 (request ahead-v08-kit 1): node:test, no workspace; with CI=true a missing
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included
