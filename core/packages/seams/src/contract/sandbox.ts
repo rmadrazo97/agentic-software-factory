@@ -141,6 +141,8 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       await sb.destroy(h);
     });
 
+    // The four process tests below allow 90 s, as the ssh suites' own `testTimeout` does: over ssh on
+    // a GitHub-hosted runner each takes 10 to 40 s, and 40 s failed there in 2 runs of 4.
     it('timeout sets timedOut and leaves no process (double fork)', async () => {
       const h = await fresh();
       const marker = `977.${Math.floor(Math.random() * 1e6)}`;
@@ -150,7 +152,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       expect(Date.now() - t0).toBeLessThan(1500 + 20_000);
       expect(await processesMatching(env, marker)).toEqual([]);
       await sb.destroy(h);
-    }, 40_000);
+    }, 90_000);
 
     it('every exec ends every process it started, even after a clean exit', async () => {
       const h = await fresh();
@@ -160,7 +162,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       expect(res.stdout.trim()).toBe('done');
       expect(await processesMatching(env, marker)).toEqual([]);
       await sb.destroy(h);
-    }, 40_000);
+    }, 90_000);
 
     it('caps stdout and stderr', async () => {
       const h = await fresh();
@@ -176,7 +178,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       expect(Buffer.byteLength(res.stdout)).toBeLessThanOrEqual(EXEC_STDOUT_CAP_BYTES);
       expect(Buffer.byteLength(res.stdout)).toBeGreaterThan(0);
       await sb.destroy(h);
-    }, 40_000);
+    }, 90_000);
 
     it('destroy ends a running exec and every process of the step', async () => {
       const h = await fresh();
@@ -187,7 +189,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       const res = await pending;
       expect(res.exitCode === 0).toBe(false);
       expect(await processesMatching(env, marker)).toEqual([]);
-    }, 40_000);
+    }, 90_000);
 
     it('destroy is idempotent and leaves no folder', async () => {
       const r = run();
