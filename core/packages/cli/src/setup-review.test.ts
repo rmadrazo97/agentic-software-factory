@@ -26,15 +26,15 @@ const SLUG = 'factory-reviews-octo-org';
 
 let t: TestEnv;
 let dir: string;
-let device: 'on' | 'off' | 'unknown';
+let device: 'on' | 'off' | 'unknown' | 'down';
 let deviceCalls: number;
 let conversions: string[];
 let opened: string[];
 let rebind: number | null;
 let manifest: Record<string, unknown> | null;
 let formAction: string | null;
-let convOwner: { id: number; login: string };
-let convPermissions: Record<string, string>;
+let convOwner: { id: number; login: string } | undefined;
+let convPermissions: Record<string, string> | undefined;
 
 const OAUTH = `oauth:\n  issuer: ${ISSUER}\n  clientId: ${SIGNIN}\n  mode: direct\n`;
 
@@ -125,6 +125,7 @@ beforeEach(async () => {
     if (url === 'https://github.com/login/device/code') {
       deviceCalls += 1;
       expect(String(init?.body)).toMatch(/^client_id=[A-Za-z0-9.]+$/);
+      if (device === 'down') throw new Error('github.com cannot be reached');
       if (device === 'unknown') return new Response('{"error":"Not Found"}', { status: 404 });
       return new Response(
         JSON.stringify(
@@ -248,20 +249,57 @@ describe('RV-8: factory setup review', () => {
     for (const s of [SECRET, PEM, HOOK, CODE]) expect(seen()).not.toContain(s);
   });
 
-  it('--public makes a public App; without an organisation it is made on the owner’s own account', async () => {
-    await writeConfig(
-      hostYaml().replace('organisation: octo-org\n', '').replace('controlRepo: octo-org/', 'controlRepo: octo/'),
-      null,
-    );
+  it('--public only with --replace (D4); without an organisation the App is made on the owner’s own account', async () => {
+    const own = hostYaml()
+      .replace('organisation: octo-org\n', '')
+      .replace('controlRepo: octo-org/', 'controlRepo: octo/');
+    await writeConfig(own, null);
     convOwner = { id: 4242, login: 'octo' };
-    expect(await t.run('setup', 'review', '--public')).toBe(0);
+    // A first run is always private: --public, with or without --replace, is refused before GitHub.
+    expect(await t.run('setup', 'review', '--public')).toBe(1);
+    expect(await t.run('setup', 'review', '--public', '--replace')).toBe(1);
+    expect(t.stderr()).toContain('the review App starts private (D4)');
+    expect(conversions).toEqual([]);
+    expect(opened).toEqual([]);
+
+    expect(await t.run('setup', 'review')).toBe(0);
     expect(formAction).toMatch(/^https:\/\/github\.com\/settings\/apps\/new\?state=/);
     expect(manifest).toMatchObject({
       name: 'factory-reviews-octo',
-      public: true,
+      public: false,
       callback_urls: [REVIEW_LOOPBACK_CALLBACK],
     });
+
+    // Once one is set, --public --replace makes a public one.
+    expect(await t.run('setup', 'review', '--public', '--replace')).toBe(0);
+    expect(manifest).toMatchObject({ public: true });
     expect(t.stdout()).toContain('pull requests write only, public');
+
+    // A new App on another account than owner.id is refused before its secret is kept.
+    await writeConfig(own, null);
+    await rm(join(dir, REVIEW_SECRET_FILE));
+    await rm(join(dir, REVIEW_SECRET_APP_FILE));
+    convOwner = { id: 999, login: 'someone-else' };
+    const calls = deviceCalls;
+    expect(await t.run('setup', 'review')).toBe(2);
+    expect(t.stderr()).toContain("is on another GitHub account (someone-else), not the owner's");
+    expect(deviceCalls).toBe(calls);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).reviewApp).toBeUndefined();
+    await noReviewFiles();
+  });
+
+  it('device flow unreachable after the App exists: nothing is written', async () => {
+    await writeConfig(hostYaml(), null);
+    device = 'down';
+    t.answers.push('', '', '');
+    expect(await t.run('setup', 'review')).toBe(1);
+    expect(conversions).toEqual([CODE]);
+    expect(deviceCalls).toBe(4);
+    expect(t.stderr()).toContain('could not ask GitHub whether device flow is off');
+    expect(t.stderr()).toContain('nothing was written');
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).reviewApp).toBeUndefined();
+    await noReviewFiles();
+    expect(seen()).not.toContain(SECRET);
   });
 
   it('device flow on: nothing is written until it is unticked', async () => {
@@ -337,6 +375,17 @@ describe('RV-8: factory setup review', () => {
     convOwner = { id: 999, login: 'someone-else' };
     expect(await t.run('setup', 'review')).toBe(2);
     expect(t.stderr()).toContain('is on another GitHub account (someone-else), not octo-org');
+    // An answer that leaves out the owner or the permissions is refused too.
+    convOwner = undefined;
+    expect(await t.run('setup', 'review')).toBe(2);
+    expect(t.stderr()).toContain('does not say which account it is on');
+    convOwner = { id: 777, login: 'octo-org' };
+    convPermissions = undefined;
+    expect(await t.run('setup', 'review')).toBe(2);
+    expect(t.stderr()).toContain('does not say it has pull_requests: write');
+    convPermissions = { metadata: 'read' };
+    expect(await t.run('setup', 'review')).toBe(2);
+    expect(t.stderr()).toContain('does not say it has pull_requests: write');
     expect(deviceCalls).toBe(0);
     expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).reviewApp).toBeUndefined();
     await noReviewFiles();
@@ -369,6 +418,7 @@ describe('RV-8: factory setup review', () => {
 
     expect(await t.run('setup', 'review', '--replace')).toBe(0);
     expect(conversions).toEqual([CODE]);
+    expect(deviceCalls).toBe(1);
     expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).reviewApp).toEqual({ clientId: NEW, slug: SLUG });
     expect(await readFile(join(dir, REVIEW_SECRET_FILE), 'utf8')).toBe(SECRET);
     expect(await readFile(join(dir, REVIEW_SECRET_APP_FILE), 'utf8')).toBe(`${NEW}\n`);
@@ -377,21 +427,62 @@ describe('RV-8: factory setup review', () => {
 });
 
 describe('RV-8: after a scripts/poc-setup.sh rerun', () => {
-  it('reviewApp is copied back into service.yaml from host.yaml, with no GitHub call', async () => {
+  it('a plain run writes nothing and prints the lines; --restore copies host.yaml into service.yaml once device flow is off', async () => {
     useRealServiceCheck();
     await writeConfig(hostYaml(reviewBlock(NEW, SLUG)), serviceYaml());
     await writeSecret(NEW);
+    const service = await readFile(join(dir, 'service.yaml'), 'utf8');
     expect(await t.run('setup', 'review')).toBe(0);
-    expect(parse(await readFile(join(dir, 'service.yaml'), 'utf8')).reviewApp).toEqual({ clientId: NEW, slug: SLUG });
-    expect(t.stdout()).toContain(`Restored: reviewApp (client ID ${NEW}) in service.yaml`);
-    expect(conversions).toEqual([]);
+    expect(await readFile(join(dir, 'service.yaml'), 'utf8')).toBe(service);
+    expect(t.stderr()).toContain('Only host.yaml has reviewApp; service.yaml has none, and nothing was written');
+    expect(t.stderr()).toContain('If you removed it to stop reviews, remove it from host.yaml too');
+    expect(t.stderr()).toContain(`  clientId: ${NEW}`);
+    expect(t.stderr()).toContain('--restore');
     expect(deviceCalls).toBe(0);
-    expect(opened).toEqual([]);
-    // And the other way.
-    await writeConfig(hostYaml(), serviceYaml(reviewBlock(NEW, SLUG)));
-    expect(await t.run('setup', 'review')).toBe(0);
-    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).reviewApp).toEqual({ clientId: NEW, slug: SLUG });
+
+    // --restore asks GitHub first: on or unreachable, nothing is written.
+    device = 'on';
+    expect(await t.run('setup', 'review', '--restore')).toBe(1);
+    expect(t.stderr()).toContain('device flow is on');
+    device = 'down';
+    expect(await t.run('setup', 'review', '--restore')).toBe(1);
+    expect(t.stderr()).toContain('could not ask GitHub whether device flow is off');
+    expect(await readFile(join(dir, 'service.yaml'), 'utf8')).toBe(service);
+    expect(deviceCalls).toBe(2);
+
+    device = 'off';
+    expect(await t.run('setup', 'review', '--restore')).toBe(0);
+    expect(deviceCalls).toBe(3);
+    expect(parse(await readFile(join(dir, 'service.yaml'), 'utf8')).reviewApp).toEqual({ clientId: NEW, slug: SLUG });
+    expect(t.stdout()).toContain(`Restored: reviewApp (client ID ${NEW}) in service.yaml, copied from host.yaml`);
     expect(conversions).toEqual([]);
+    expect(opened).toEqual([]);
+  });
+
+  it('host.yaml without reviewApp (the spec’s stop) is never written from service.yaml', async () => {
+    useRealServiceCheck();
+    await writeConfig(hostYaml(), serviceYaml(reviewBlock(NEW, SLUG)));
+    const host = await readFile(join(dir, 'host.yaml'), 'utf8');
+    expect(await t.run('setup', 'review')).toBe(0);
+    expect(t.stderr()).toContain('Only service.yaml has reviewApp; host.yaml has none, and nothing was written');
+    expect(t.stderr()).toContain('remove it from service.yaml too');
+    expect(await t.run('setup', 'review', '--restore')).toBe(1);
+    expect(await t.run('setup', 'review', '--url', URL_)).toBe(0);
+    expect(await readFile(join(dir, 'host.yaml'), 'utf8')).toBe(host);
+    expect(deviceCalls).toBe(0);
+    expect(conversions).toEqual([]);
+  });
+
+  it('--restore with no App set, or with --replace, is refused before GitHub', async () => {
+    await writeConfig(hostYaml(), serviceYaml());
+    expect(await t.run('setup', 'review', '--restore')).toBe(1);
+    expect(t.stderr()).toContain('nothing to restore');
+    expect(await t.run('setup', 'review', '--restore', '--replace')).toBe(1);
+    expect(t.stderr()).toContain('does not go with --replace');
+    expect(conversions).toEqual([]);
+    expect(opened).toEqual([]);
+    expect(deviceCalls).toBe(0);
+    await noReviewFiles();
   });
 
   it('service.yaml only: the setup line says to put it back by hand', async () => {
@@ -477,7 +568,10 @@ describe('RV-8: factory doctor review rows', () => {
     r = await reviewRows('--offline');
     expect(r.rows.find((x) => x.check === 'review.client')).toMatchObject({ status: 'warn' });
     expect(r.rows.find((x) => x.check === 'review.client')?.detail).toContain('only host.yaml has reviewApp');
-    expect(r.rows.find((x) => x.check === 'review.client')?.detail).toContain('factory setup review copies it into');
+    expect(r.rows.find((x) => x.check === 'review.client')?.detail).toContain('remove it from host.yaml too');
+    expect(r.rows.find((x) => x.check === 'review.client')?.detail).toContain(
+      'factory setup review --restore copies it',
+    );
     expect(r.rows.find((x) => x.check === 'review.secret-file')).toMatchObject({ status: 'warn' });
   });
 });

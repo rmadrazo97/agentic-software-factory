@@ -11,6 +11,11 @@
 // back too: they are dropped unread and never written. Device flow must be off (GitHub's default): a
 // device-flow token needs no client secret, so while it is on nothing is written.
 //
+// An App already set is kept and nothing is written (spec 9.2), even when one file lacks `reviewApp`:
+// removing it from the host file is the spec's fastest stop (9.6), so it is never copied back on its
+// own. Only `--restore` copies it from host.yaml into service.yaml (a `scripts/poc-setup.sh` rerun
+// drops it there), and only once GitHub answers that device flow is off.
+//
 // Without `reviewApp` in a config file (and no review secret file), `factory doctor` adds no row.
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -68,6 +73,8 @@ export interface SetupReviewOptions {
   public?: boolean;
   /** Make a new review App and switch to it. */
   replace?: boolean;
+  /** Copy `reviewApp` from host.yaml into service.yaml (after a `scripts/poc-setup.sh` rerun). */
+  restore?: boolean;
   /** How long to wait for GitHub's redirect (default 10 minutes). */
   timeoutMs?: number;
 }
@@ -236,27 +243,63 @@ async function writeConfig(
   if (written.includes('service.yaml')) {
     deps.io.err(
       written.includes(HOST_CONFIG_FILE)
-        ? `A scripts/poc-setup.sh rerun rewrites service.yaml and drops reviewApp: run ${SETUP} after one, and it copies reviewApp back from host.yaml.`
+        ? `A scripts/poc-setup.sh rerun rewrites service.yaml and drops reviewApp: run ${SETUP} --restore after one to copy it back from host.yaml.`
         : `A scripts/poc-setup.sh rerun rewrites service.yaml and drops reviewApp: put it back by hand after one (clientId ${clientId}${slug ? `, slug ${slug}` : ''}).`,
     );
   }
 }
 
+/** The `reviewApp` lines to add by hand (a slug only when it is a valid one). */
+function reviewAppLines(clientId: string, slug: string | null): string[] {
+  return ['reviewApp:', `  clientId: ${clientId}`, ...(slug !== null ? [`  slug: ${slug}`] : [])];
+}
+
 /**
- * With both files, copies `reviewApp` into the one that lacks it (a `scripts/poc-setup.sh` rerun
- * drops it from `service.yaml`), where the service would still start on it. No GitHub call.
+ * With both files and only one holding `reviewApp`: says so and writes nothing, unless `--restore`
+ * asks to copy it from host.yaml into service.yaml (never the other way: host.yaml loses it only by
+ * hand, the spec's stop). That copy waits for GitHub to answer that device flow is off.
  */
-async function restoreMissing(deps: CliDeps, facts: ReviewFacts, clientId: string, slug: string | null): Promise<void> {
-  if (facts.target === null || facts.other === null) return;
-  const missing = facts.inTarget === null ? facts.target : facts.inOther === null ? facts.other : null;
-  if (missing === null) return;
-  const c = await candidate(deps, missing, clientId, slug);
-  if ('why' in c) {
-    deps.io.err(`${missing.name} has no reviewApp and is left as it was (${c.why}).`);
-    return;
+async function oneFileLacks(
+  deps: CliDeps,
+  facts: ReviewFacts,
+  clientId: string,
+  slug: string | null,
+  org: string | null,
+  restore: boolean,
+): Promise<ExitCode> {
+  if (facts.target === null || facts.other === null) return EXIT.ok;
+  if (facts.inTarget !== null && facts.inOther !== null) return EXIT.ok;
+  if (facts.inTarget === null && facts.inOther === null) return EXIT.ok;
+  const has = facts.inTarget !== null ? facts.target : facts.other;
+  const lacks = facts.inTarget !== null ? facts.other : facts.target;
+  if (!restore || lacks !== facts.other) {
+    deps.io.err(
+      `Only ${has.name} has reviewApp; ${lacks.name} has none, and nothing was written. If you removed it to stop reviews, remove it from ${has.name} too and restart. Otherwise ${
+        lacks === facts.other ? `run ${SETUP} --restore, or add` : 'add'
+      } these lines to ${lacks.path} by hand:`,
+    );
+    for (const l of reviewAppLines(clientId, slug)) deps.io.err(`  ${l}`);
+    return restore ? EXIT.refused : EXIT.ok;
   }
-  await writePrivateFile(missing.path, c.text);
-  deps.io.out(`Restored: reviewApp (client ID ${clientId}) in ${missing.name}, as the other file has it.`);
+  const c = await candidate(deps, lacks, clientId, slug);
+  if ('why' in c) {
+    deps.io.err(`${lacks.name} is left as it was (${c.why}).`);
+    return EXIT.refused;
+  }
+  const p = await probeDeviceFlow(deps, clientId);
+  if (p !== 'off') {
+    deps.io.err(
+      p === 'on'
+        ? `device flow is on for client ID ${clientId}: untick "Enable Device Flow" on ${appSettingsUrl(slug, org)} first; nothing was written`
+        : p === 'unknown-client'
+          ? `GitHub does not know client ID ${clientId}: nothing was written (${SETUP} --replace)`
+          : 'could not ask GitHub whether device flow is off; nothing was written',
+    );
+    return EXIT.refused;
+  }
+  await writePrivateFile(lacks.path, c.text);
+  deps.io.out(`Restored: reviewApp (client ID ${clientId}) in ${lacks.name}, copied from ${has.name}.`);
+  return EXIT.ok;
 }
 
 /** Waits for the owner to untick "Enable Device Flow", re-asking GitHub after each Enter. */
@@ -296,8 +339,8 @@ function sayNext(deps: CliDeps, slug: string | null, settings: string): void {
 }
 
 /**
- * An App already set, no `--replace`: nothing on GitHub changes (spec 9.2). The config changes only
- * where one of the two files lost `reviewApp`: it is copied back from the other.
+ * An App already set, no `--replace`: nothing on GitHub changes (spec 9.2) and no file is written,
+ * except service.yaml with `--restore` (see `oneFileLacks`).
  */
 async function keep(
   deps: CliDeps,
@@ -305,13 +348,18 @@ async function keep(
   current: RawReviewApp,
   org: string | null,
   urls: string[],
+  restore: boolean,
 ): Promise<ExitCode> {
   const id = shownId(current.clientId);
   const slug = shownSlug(current.slug);
   const settings = appSettingsUrl(slug, org);
   deps.io.out(`The review App already set (client ID ${id}) is kept; nothing on GitHub changed.`);
+  let code: ExitCode = EXIT.ok;
   if (current.clientId !== null && ClientIdSchema.safeParse(current.clientId).success) {
-    await restoreMissing(deps, facts, current.clientId, slug);
+    code = await oneFileLacks(deps, facts, current.clientId, slug, org, restore);
+  } else if (restore) {
+    deps.io.err('reviewApp.clientId is missing or malformed: nothing to restore, and nothing was written');
+    code = EXIT.refused;
   }
   const saved = await readSavedClientId(deps);
   if (saved !== current.clientId || !(await isFile(reviewSecretPath(deps)))) {
@@ -326,7 +374,7 @@ async function keep(
   if (urls.length > 0) void deps.openUrl?.(settings);
   if (slug !== null) deps.io.out(`Install it on each app repo ("Only select repositories"): ${installUrl(slug)}`);
   deps.io.out(`To make a new App instead: ${SETUP} --replace.`);
-  return EXIT.ok;
+  return code;
 }
 
 async function isFile(path: string): Promise<boolean> {
@@ -362,6 +410,10 @@ export async function setupReviewCommand(deps: CliDeps, o: SetupReviewOptions): 
   if (org !== null && !OrgSchema.safeParse(org).success) throw new CliError('--org is not a GitHub account name');
   const callbacks = reviewCallbackUrls(o.urls ?? []);
   const current = facts.inTarget ?? facts.inOther;
+  if (o.restore === true && (o.replace === true || o.public === true || o.name !== undefined)) {
+    deps.io.err('--restore copies the review App already set; it does not go with --replace, --public or --name');
+    return EXIT.refused;
+  }
   if (current !== null && o.replace !== true) {
     if (o.public === true || o.name !== undefined) {
       deps.io.err(
@@ -369,7 +421,18 @@ export async function setupReviewCommand(deps: CliDeps, o: SetupReviewOptions): 
       );
       return EXIT.refused;
     }
-    return keep(deps, facts, current, org, o.urls ?? []);
+    return keep(deps, facts, current, org, o.urls ?? [], o.restore === true);
+  }
+  if (o.restore === true) {
+    deps.io.err('no reviewApp in host.yaml or service.yaml: nothing to restore, and nothing was created');
+    return EXIT.refused;
+  }
+  // D4 (spec 8.2): private until a second account has tried to authorise it; only then --public --replace.
+  if (o.public === true && current === null) {
+    deps.io.err(
+      'the review App starts private (D4): once a second account cannot authorise it, run --public --replace',
+    );
+    return EXIT.refused;
   }
 
   if (!deps.io.isInteractive()) {
@@ -383,6 +446,11 @@ export async function setupReviewCommand(deps: CliDeps, o: SetupReviewOptions): 
   const pre = await candidate(deps, facts.target, PLACEHOLDER_CLIENT_ID, null);
   if ('why' in pre) throw new CliError(`${pre.why}; nothing was created`);
   const ownerId = configOwnerId(signIn);
+  if (org === null && ownerId === null) {
+    throw new CliError(
+      'no organisation and no owner.id in the config, so the new App’s account could not be checked: nothing was created',
+    );
+  }
   const code = await manifestCode(
     deps,
     (redirectUrl) =>
@@ -394,15 +462,22 @@ export async function setupReviewCommand(deps: CliDeps, o: SetupReviewOptions): 
   // The secret comes back once; it stays in memory until device flow is known to be off.
   let secret = '';
   const app = await convertManifest(deps, code, org, async (s, _id, made) => {
+    // GitHub's answer must name the account and the permissions: an answer without them is refused.
     const bad = made.permissions.filter((p) => !ALLOWED_PERMISSIONS.has(p));
     const foreign =
-      org !== null && made.ownerLogin !== null && made.ownerLogin.toLowerCase() !== org.toLowerCase()
-        ? `is on another GitHub account (${made.ownerLogin}), not ${org}`
-        : org === null && ownerId !== null && made.ownerId !== null && made.ownerId !== ownerId
-          ? `is on another GitHub account (${made.ownerLogin ?? 'unknown'}), not the owner's`
-          : bad.length > 0
-            ? `has permissions beyond pull_requests: write (${bad.join(', ')})`
-            : null;
+      org !== null && made.ownerLogin === null
+        ? 'does not say which account it is on'
+        : org !== null && made.ownerLogin !== null && made.ownerLogin.toLowerCase() !== org.toLowerCase()
+          ? `is on another GitHub account (${made.ownerLogin}), not ${org}`
+          : org === null && made.ownerId === null
+            ? 'does not say which account it is on'
+            : org === null && made.ownerId !== ownerId
+              ? `is on another GitHub account (${made.ownerLogin ?? 'unknown'}), not the owner's`
+              : bad.length > 0
+                ? `has permissions beyond pull_requests: write (${bad.join(', ')})`
+                : !made.permissions.includes('pull_requests:write')
+                  ? 'does not say it has pull_requests: write'
+                  : null;
     if (foreign !== null) {
       throw new CliError(
         `the App GitHub made ${foreign}: nothing was saved. Delete it on that account's GitHub Apps page and run ${SETUP} again`,
@@ -573,7 +648,7 @@ export async function reviewDoctorRows(
     const disagree =
       facts.other !== null && (t === null || s === null || t.clientId !== s.clientId)
         ? t === null || s === null
-          ? `only ${t === null ? 'service.yaml' : 'host.yaml'} has reviewApp: an OFS-format install reads host.yaml, a legacy-format one service.yaml (${SETUP} copies it into the other)`
+          ? `only ${t === null ? 'service.yaml' : 'host.yaml'} has reviewApp: an OFS-format install reads host.yaml, a legacy-format one service.yaml. If you removed it to stop reviews, remove it from ${t === null ? 'service.yaml' : 'host.yaml'} too; otherwise ${t === null ? 'add it to host.yaml by hand' : `${SETUP} --restore copies it into service.yaml`}`
           : 'host.yaml and service.yaml name a different reviewApp (host.yaml is checked here)'
         : null;
     rows.push(

@@ -1015,17 +1015,30 @@ export function buildProgram(
     )
     .option('--name <name>', 'the App’s name on GitHub (default factory-reviews-<account>)')
     .option('--org <org>', 'create it under this organisation (default: organisation in host.yaml)')
-    .option('--public', 'a public App (only once a second account could not authorise the private one)')
+    .option('--public', 'with --replace: a public App (only once a second account could not authorise the private one)')
     .option('--replace', 'make a new review App and switch to it')
+    .option(
+      '--restore',
+      'copy reviewApp from host.yaml into service.yaml after a scripts/poc-setup.sh rerun (device flow must be off)',
+    )
     .action(
-      run(async (o: { url: string[]; name?: string; org?: string; public?: boolean; replace?: boolean }) =>
-        setupReviewCommand(deps, {
-          urls: o.url,
-          ...(o.name !== undefined ? { name: o.name } : {}),
-          ...(o.org !== undefined ? { org: o.org } : {}),
-          ...(o.public ? { public: true } : {}),
-          ...(o.replace ? { replace: true } : {}),
-        }),
+      run(
+        async (o: {
+          url: string[];
+          name?: string;
+          org?: string;
+          public?: boolean;
+          replace?: boolean;
+          restore?: boolean;
+        }) =>
+          setupReviewCommand(deps, {
+            urls: o.url,
+            ...(o.name !== undefined ? { name: o.name } : {}),
+            ...(o.org !== undefined ? { org: o.org } : {}),
+            ...(o.public ? { public: true } : {}),
+            ...(o.replace ? { replace: true } : {}),
+            ...(o.restore ? { restore: true } : {}),
+          }),
       ),
     );
 
