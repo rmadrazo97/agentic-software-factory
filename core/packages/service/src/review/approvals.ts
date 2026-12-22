@@ -218,8 +218,11 @@ export async function requesterOf(
   }
 }
 
-/** The ruleset facts of `pr`'s base, read now; null when anything cannot be read. */
-async function readRules(ctx: Ctx, repo: Repo, pr: Pick<Pr, 'files' | 'baseRef'>): Promise<RulesFacts | null> {
+/**
+ * The ruleset facts of `pr`'s base, read now; null when anything cannot be read. RV-6: the review
+ * card reads them too, to say what an approval would lead to.
+ */
+export async function readRules(ctx: Ctx, repo: Repo, pr: Pick<Pr, 'files' | 'baseRef'>): Promise<RulesFacts | null> {
   try {
     const head = await ctx.forge.defaultBranch(repo);
     if (pr.baseRef !== undefined && pr.baseRef !== head.name) return null;

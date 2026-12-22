@@ -78,6 +78,8 @@ export const RUN_READ_ROLE_ACTIONS: ReadonlySet<RoleAction> = new Set<RoleAction
   'accessPeople',
   'accessChecks',
   'accessDecisions',
+  // The review card (RV-6): the app's `read`, of the item its `key` names.
+  'reviewCard',
   // Asking for work and the deciding actions item 7 left on the level (switch-on sweep).
   'request',
   'retry',

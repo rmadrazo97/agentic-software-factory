@@ -351,9 +351,12 @@ async function receivedRow(ctx: ServiceContext, run: Run, r: Review, headSha: st
 
 /**
  * The reviews this run has already recorded (and so acted on), as last recorded, in log order: a `fix.lost` row
- * (a fix lost to a crash, lifecycle review H1) reopens the review its fix acted on.
+ * (a fix lost to a crash, lifecycle review H1) reopens the review its fix acted on. RV-6: the review card reads them as the poller does.
  */
-async function receivedReviews(ctx: ServiceContext, runId: string): Promise<Map<number, Review['state']>> {
+export async function receivedReviews(
+  ctx: Pick<ServiceContext, 'store'>,
+  runId: string,
+): Promise<Map<number, Review['state']>> {
   const ids = new Map<number, Review['state']>();
   let afterId: number | undefined;
   for (;;) {

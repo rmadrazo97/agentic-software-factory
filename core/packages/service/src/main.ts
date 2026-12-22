@@ -125,6 +125,7 @@ import { whoami } from './people/whoami.js';
 import { type PipelineCtx, readPipeline } from './pipeline/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
+import { reviewCard } from './review/card.js';
 import { operationsServed, operationsView } from './run/operations-view.js';
 import { slotsView } from './run/status.js';
 import { createRunCallLog } from './run-call-log.js';
@@ -970,6 +971,9 @@ export async function startService(
         accessPeople: (input, caller, user) => accessView.people(input, caller, user),
         accessChecks: (input, caller, user) => accessView.checks(input, caller, user),
         accessDecisions: (input, caller, user) => accessView.decisions(input, caller, user),
+        // Reviews from the console (RV-6): the review card, always bound, `console` only. A read: it
+        // offers the buttons only while the review App is in the host config (`reviewApp`).
+        reviewCard: (input, _caller, user) => reviewCard(ctx, { reviewApp: () => hostApps.reviewApp }, input, user),
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
