@@ -74,6 +74,10 @@ export const RUN_READ_ROLE_ACTIONS: ReadonlySet<RoleAction> = new Set<RoleAction
   'externalStatus',
   'contextFiles',
   'contextFile',
+  // The Security & access reads (SA-5): `accessPeople` and `accessDecisions` cut their own rows.
+  'accessPeople',
+  'accessChecks',
+  'accessDecisions',
   // Asking for work and the deciding actions item 7 left on the level (switch-on sweep).
   'request',
   'retry',
@@ -95,6 +99,13 @@ const ROWS_CUT: ReadonlySet<RoleAction> = new Set<RoleAction>([
   'operations',
   'slots',
 ]);
+
+/**
+ * `rowsByApp` actions whose handler cuts its own rows per app, so it can count what it leaves out
+ * (`access-view/`: `hiddenApps`, `hidden`). The gate checks the control repository's role and
+ * passes the whole view; the handler reads the person's role per app (the same 60 s cache).
+ */
+const ROWS_CUT_BY_HANDLER: ReadonlySet<RoleAction> = new Set<RoleAction>(['accessPeople', 'accessDecisions']);
 
 /** Which apps' rows a person may see in this call's answer. */
 export type AppVisibility = { kind: 'all' } | { kind: 'some'; apps: ReadonlySet<string> };
@@ -305,6 +316,7 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
         };
       }
       if (need.rowsByApp === undefined) return pass(factoryRole, { kind: 'all' });
+      if (ROWS_CUT_BY_HANDLER.has(action) && opts.whole !== true) return pass(factoryRole, { kind: 'all' });
       const v = await visibleFor(need.rowsByApp);
       if (v === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
       if (opts.whole === true || !ROWS_CUT.has(action)) {

@@ -118,6 +118,7 @@ packages/service/src/pipeline/**                PIPE    standard
 packages/service/src/skills-catalogue/**        SKT     standard
 packages/service/src/machines/**                MACH    full
 packages/service/src/agents/**                  AGT     standard
+packages/service/src/access-view/**             SA      full
 e2e/**                                          WP-15   standard
 scripts/poc-setup.sh                            WP-16   standard
 scripts/poc.sh                                  WP-16   standard
