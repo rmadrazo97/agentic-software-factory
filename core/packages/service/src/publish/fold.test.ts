@@ -135,7 +135,8 @@ describe('the reserved note names of api fold as publish does', () => {
     }
     expect(differ).toEqual([]);
     expect(variants).toBeGreaterThan(1000);
-  });
+    // It walks all 1.1M code points: about 5 s on a GitHub-hosted runner, 7 s on a loaded Mac VM.
+  }, 30_000);
 
   it('for an app root', () => {
     for (const s of [
