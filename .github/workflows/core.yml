@@ -122,6 +122,13 @@ jobs:
         run: |
           n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
           sudo apt-get -o DPkg::Lock::Timeout=300 install -y openssh-server
+          # The machine's own name resolves locally, as vm/provision.sh does in the VM: sudo looks it up
+          # on every runner call, and on a hosted runner that DNS lookup made each ssh exec wait seconds.
+          host=$(hostname)
+          ( time getent hosts "$host" ) 2>&1 | tr '\n' ' '; echo
+          if ! awk -v h="$host" '{ for (i = 2; i <= NF; i++) if ($i == h) f = 1 } END { exit !f }' /etc/hosts; then
+            printf '127.0.1.1 %s\n' "$host" | sudo tee -a /etc/hosts >/dev/null
+          fi
           sudo useradd --create-home --shell /bin/bash asf-run
           sudo useradd --create-home --shell /bin/bash asf-ctl
           key="$RUNNER_TEMP/asf-ctl"
