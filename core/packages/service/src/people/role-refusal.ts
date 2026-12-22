@@ -14,7 +14,10 @@
 // - The check is one of the people rules the decision log already holds: no role is `not-a-member`,
 //   a role below the need `level-too-low`, GitHub unreadable `level-unreadable`. A call that named no
 //   app (`role-no-app`) or that a partial view cannot answer (`role-some-apps`, reads only) is about
-//   its input, not the person: no row, as before.
+//   its input, not the person: no row, as before. Nor does a call that named an item that does not
+//   exist or an app outside the configuration: no role was read for it, and a row with no app would
+//   show as factory-wide on the screen.
+// - Gap 3 changes nothing while the switch is off (`refusedActor` asks `rolesOn` first).
 // - Writing the row never changes the answer: a failed write is a service-log error and the caller
 //   still gets the same refusal.
 import {
@@ -92,9 +95,14 @@ export async function recordRoleRefusal(
       level: null,
       source: 'repo-role',
     };
+    const named = (typeof r.input === 'object' && r.input !== null ? r.input : {}) as {
+      key?: unknown;
+      app?: unknown;
+    };
+    if (typeof named.app === 'string' && judged.app !== named.app) return;
+    const item = typeof named.key === 'string' ? await ctx.store.getWorkItemByKey(named.key) : null;
+    if (typeof named.key === 'string' && item === null) return;
     const actor = await refusalActor(ctx, r.forgeId, r.door);
-    const key = typeof r.input === 'object' && r.input !== null ? (r.input as { key?: unknown }).key : undefined;
-    const item = typeof key === 'string' ? await ctx.store.getWorkItemByKey(key) : null;
     await ctx.store.appendLog({
       event: 'decision.refused',
       data: {

@@ -173,13 +173,15 @@ export async function roleActor(
 }
 
 /**
- * A refused person's row actor: the configured owner's own; a person who already has an opaque ID is
- * named by it (spec SA/RV SA-7, gap 3); anyone else is the service's. No opaque ID is minted (inv-78).
+ * A refused person's row actor: the configured owner's own, otherwise the service's (no opaque ID
+ * minted, inv-78). With `access.fromGitHub` on, a person who already has an opaque ID is named by it
+ * (spec SA/RV SA-7, gap 3); with it off, nothing changes.
  */
-export function refusedActor(
-  ctx: Pick<ServiceContext, 'config' | 'store'>,
+export async function refusedActor(
+  ctx: Pick<ServiceContext, 'config' | 'factory' | 'store'>,
   forgeId: number | null,
   door: Parameters<typeof ownerActor>[1],
 ): Promise<Actor> {
-  return refusalActor(ctx, forgeId, door);
+  if (rolesOn(ctx)) return refusalActor(ctx, forgeId, door);
+  return forgeId !== null && forgeId === ctx.config.owner.id ? ownerActor(forgeId, door) : 'service';
 }

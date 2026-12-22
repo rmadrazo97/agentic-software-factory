@@ -126,8 +126,8 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: answer on the decision doors', () 
   it('plan item 15, off: the owner’s nonce presented with another person’s token is bad-nonce, the service’s row', async () => {
     const p = await parkedOnAnswer(w);
     const proof = await consoleProof(w, p.key, OWNER);
-    const forgotten = await w.db.store.knownPersonId(HOLDER.id);
-    if (forgotten !== null) await w.db.store.forgetPerson(forgotten);
+    // SA-7 changes nothing with the switch off: even a person who has an opaque ID is not named.
+    await w.db.store.personId(HOLDER.id);
     const e = await refusal(answer({ key: p.key, answers: ANSWERS, ...proof, userToken: HOLDER_TOKEN }, onConsole()));
     expect(e.rule).toBe('bad-nonce');
     await stillParked(p.runId);
@@ -136,22 +136,6 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: answer on the decision doors', () 
       actor: 'service',
       data: { action: 'answer', check: 'bad-nonce', door: 'console' },
     });
-    expect(await w.db.store.knownPersonId(HOLDER.id)).toBeNull();
-  });
-
-  it('SA-7: the same refusal by a person the factory already knows names them (no door field)', async () => {
-    const p = await parkedOnAnswer(w);
-    const proof = await consoleProof(w, p.key, OWNER);
-    const holder = (await w.db.store.personId(HOLDER.id)).id;
-    const e = await refusal(answer({ key: p.key, answers: ANSWERS, ...proof, userToken: HOLDER_TOKEN }, onConsole()));
-    expect(e.rule).toBe('bad-nonce');
-    const row = await lastRow(w.db.store, p.item.id);
-    expect(row).toMatchObject({
-      event: 'decision.refused',
-      actor: `person:${holder}@console`,
-      data: { action: 'answer', check: 'bad-nonce' },
-    });
-    expect(row?.data).not.toHaveProperty('door');
   });
 
   it('CLI: a person’s own token through the CLI door is not the owner: not-owner, the run stays parked', async () => {

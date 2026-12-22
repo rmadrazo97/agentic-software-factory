@@ -782,6 +782,23 @@ describe('SA-7: the role gate’s refusals reach the list (gaps 2 and 3, owner d
           refusal: ROLE_GATE_REFUSALS.tooLow,
           judged: { scope: 'app', app: 'bakery', role: 'triage' },
         },
+        // A key or an app that names nothing: no row (it would show as factory-wide).
+        {
+          forgeId: WREN.id,
+          action: 'kill',
+          input: { key: 'NOPE-1' },
+          door: 'cli',
+          refusal: ROLE_GATE_REFUSALS.none,
+          judged: { scope: 'app', role: null },
+        },
+        {
+          forgeId: WREN.id,
+          action: 'resume',
+          input: { app: 'not-configured' },
+          door: 'console',
+          refusal: ROLE_GATE_REFUSALS.none,
+          judged: { scope: 'control', role: 'read' },
+        },
         // A stranger: the service's row, counted, never named.
         {
           forgeId: STRANGER.id,

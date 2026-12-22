@@ -146,7 +146,7 @@ describe('recordRoleRefusal', () => {
     await recordRoleRefusal(w.ctx, {
       forgeId: STRANGER,
       action: 'kill',
-      input: { app: 'web' },
+      input: { key: 'WEB-1' },
       door: 'cli',
       refusal: ROLE_GATE_REFUSALS.none,
     });
@@ -174,6 +174,27 @@ describe('recordRoleRefusal', () => {
     await recordRoleRefusal(w.ctx, { ...pauseTooLow(KNOWN), refusal: ROLE_GATE_REFUSALS.someApps });
     expect(w.rows).toEqual([]);
     expect(ROLE_GATE_CHECKS['role-no-app']).toBeNull();
+  });
+
+  it('an item that does not exist or an app outside the configuration writes nothing (no role was read)', async () => {
+    const w = world();
+    await recordRoleRefusal(w.ctx, {
+      forgeId: KNOWN,
+      action: 'kill',
+      input: { key: 'NOPE-1' },
+      door: 'cli',
+      refusal: ROLE_GATE_REFUSALS.none,
+      judged: { scope: 'app', role: null },
+    });
+    await recordRoleRefusal(w.ctx, {
+      forgeId: KNOWN,
+      action: 'resume',
+      input: { app: 'not-configured' },
+      door: 'console',
+      refusal: ROLE_GATE_REFUSALS.none,
+      judged: { scope: 'control', role: 'write' },
+    });
+    expect(w.rows).toEqual([]);
   });
 
   it('a failed write is a service-log error, never a throw', async () => {
