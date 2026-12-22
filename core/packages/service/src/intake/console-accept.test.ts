@@ -6,6 +6,7 @@
 // single-use nonce; on the CLI it returns none.
 // GitHub sign-in plan item 15: the sign-in age is no longer read nor written, and the nonce is bound
 // to the person whose token asked `status` (another verified person presenting it: `bad-nonce`).
+// Console reviews RV-5: and to the head of the item's run while that run is in review.
 import {
   type ActionOutput,
   ApiError,
@@ -20,6 +21,7 @@ import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { People } from '../launch-context.js';
 import { status } from '../run/status.js';
+import { decisionNoncesOf, type NonceBinding, nonceFitsHead } from './decision-nonce.js';
 import { intakeModule } from './index.js';
 import type { TestCtx, TestDb } from './testing/harness.js';
 import {
@@ -426,5 +428,97 @@ describe.skipIf(!hasDatabase)('GH-115 part 2: accept on the console door', () =>
       caller('cli'),
     );
     expect(out.state).toBe('queued');
+  });
+});
+
+describe.skipIf(!hasDatabase)('RV-5: the console nonce binds the head of a run in review', () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world('rvh');
+  });
+  afterAll(async () => {
+    await w?.db.drop();
+    await w?.forge.cleanup();
+  });
+
+  /** Spends `nonce` and hands back what it was bound to (and the person it names). */
+  function bindingOf(nonce: string | undefined) {
+    if (!nonce) throw new Error('no nonce');
+    let seen: Readonly<NonceBinding> | null = null;
+    const taken = decisionNoncesOf(w.t.ctx).take(nonce, w.t.clock.now(), (b) => {
+      seen = b;
+      return true;
+    });
+    return { binding: seen as Readonly<NonceBinding> | null, person: taken?.person };
+  }
+
+  it('running: no head; waiting on ci or review: the run head, re-read on every status; ended: no head', async () => {
+    const { key, brief } = await drafted(w);
+    const { runId } = await w.http.call(
+      'accept',
+      { key, confirmKey: key, version: brief.version, sha256: brief.sha256, userToken: USER_TOKEN },
+      caller(),
+    );
+    const s = w.db.store;
+    const H1 = '1'.repeat(40);
+    const H2 = '2'.repeat(40);
+    // Queued: the run is not in review.
+    expect(bindingOf((await shown(w, key, 'console', OWNER)).decisionNonce)).toEqual({
+      binding: { key, version: null, sha256: null, door: 'console', head: null },
+      person: OWNER.id,
+    });
+    await s.moveRun(runId, {
+      from: 'queued',
+      to: 'running',
+      actor: 'service',
+      item: { from: 'queued', to: 'running' },
+    });
+    await s.updateRun(runId, { prNumber: 41, headSha: H1 });
+    // Running with a head and a pull request: still not in review.
+    expect(bindingOf((await shown(w, key, 'console', OWNER)).decisionNonce).binding?.head).toBeNull();
+    await s.moveRun(runId, {
+      from: 'running',
+      to: 'waiting',
+      waitKind: 'ci',
+      expiresAt: new Date(w.t.clock.now().getTime() + DAY),
+      actor: 'service',
+      item: { from: 'running', to: 'in_review' },
+    });
+    // Waiting on CI: the head the view shows.
+    const onCi = await shown(w, key, 'console', OWNER);
+    expect(onCi.run?.headSha).toBe(H1);
+    expect(bindingOf(onCi.decisionNonce)).toEqual({
+      binding: { key, version: null, sha256: null, door: 'console', head: H1 },
+      person: OWNER.id,
+    });
+    await s.moveRun(runId, {
+      from: 'waiting',
+      to: 'waiting',
+      waitKind: 'review',
+      expiresAt: new Date(w.t.clock.now().getTime() + DAY),
+      actor: 'service',
+    });
+    // Waiting on review: bound to H1. A push moves the head to H2: the nonce shown before it does
+    // not fit H2 (and is spent), a fresh status binds H2.
+    const before = (await shown(w, key, 'console', OWNER)).decisionNonce;
+    if (!before) throw new Error('no nonce');
+    await s.updateRun(runId, { headSha: H2 });
+    expect(decisionNoncesOf(w.t.ctx).take(before, w.t.clock.now(), (b) => nonceFitsHead(b, H2))).toBeNull();
+    expect(decisionNoncesOf(w.t.ctx).take(before, w.t.clock.now(), (b) => nonceFitsHead(b, H1))).toBeNull();
+    const after = (await shown(w, key, 'console', OWNER)).decisionNonce;
+    if (!after) throw new Error('no nonce');
+    expect(decisionNoncesOf(w.t.ctx).take(after, w.t.clock.now(), (b) => nonceFitsHead(b, H2))).toEqual({
+      person: OWNER.id,
+    });
+    // The CLI gets no nonce at all.
+    expect(await shown(w, key, 'cli')).not.toHaveProperty('decisionNonce');
+    // Merged: the run is no longer in review.
+    await s.moveRun(runId, {
+      from: 'waiting',
+      to: 'done',
+      actor: 'service',
+      item: { from: 'in_review', to: 'merged' },
+    });
+    expect(bindingOf((await shown(w, key, 'console', OWNER)).decisionNonce).binding?.head).toBeNull();
   });
 });

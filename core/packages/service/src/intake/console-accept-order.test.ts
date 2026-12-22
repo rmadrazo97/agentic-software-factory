@@ -88,7 +88,11 @@ beforeEach(() => {
 
 /** An accept with a fresh nonce bound to `person` (the forge ID that asked `status`; default nobody). */
 function input(more: Record<string, unknown> = {}, person: number | null = null) {
-  const nonce = decisionNoncesOf(ctx).issue({ key: KEY, version: 2, sha256: SHA, door: 'console' }, NOW, person);
+  const nonce = decisionNoncesOf(ctx).issue(
+    { key: KEY, version: 2, sha256: SHA, door: 'console', head: null },
+    NOW,
+    person,
+  );
   return {
     key: KEY,
     confirmKey: KEY,
