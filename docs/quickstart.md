@@ -40,7 +40,7 @@ On macOS: `brew install lima postgresql@16 gh node@24`. Homebrew keeps `node@24`
 
 ## 1. Build
 
-Fork the repo on GitHub, then clone your fork's default branch. The service reads the core [pack](architecture.md#packs) from your fork, through the factory App you create in step 2. Setup pins the core pack to the commit you run, so that commit must be on your fork.
+Fork the repo on GitHub (you need read access to it: today it is private, so ask the owner to share it), then clone your fork's default branch. The service reads the core [pack](architecture.md#packs) from your fork, through the factory App you create in step 2. Setup pins the core pack to the commit you run, so that commit must be on your fork.
 
 ```sh
 git clone https://github.com/<you>/agentic-software-factory.git
@@ -57,7 +57,7 @@ pnpm run validate:examples       # ends with: validate-examples: startup: valid,
 node packages/cli/dist/bin.js --help   # Usage: factory [options] [command]
 ```
 
-The `multi-app` example prints refusals on purpose; the script still exits 0. `pnpm install` warns `Failed to create bin ... factory` until the first build. That is expected.
+The `multi-app` example prints refusals on purpose; the script still exits 0. `pnpm install` warns `Failed to create bin at .../node_modules/.bin/factory` (once or twice): the workspace links the `factory` command before `pnpm build` has made it. It is harmless, and setup links `factory` for you in step 2.
 
 ## 2. Setup
 
@@ -72,14 +72,14 @@ Run setup **in your own terminal, not through an agent**. It asks for secrets an
 | 1 Tools | Nothing. It links `factory` into `~/.local/bin`; add that folder to your `PATH` if it asks |
 | 2 VM | Wait. It creates the VM `asf` and pins Claude Code |
 | 3 Postgres | Nothing. Unix socket only, no TCP port |
-| 4 GitHub Apps: factory App | Create it in the page setup opens. Paste its App ID, Client ID and the path of its downloaded `.pem`. Install it on your fork and your app repo |
+| 4 GitHub Apps: factory App | Create it in the page setup opens; the permissions are filled in, Issues included. Paste its App ID, Client ID and the path of its downloaded `.pem`. Install it on your fork and your app repo |
 | 4 GitHub Apps: sign-in App | Create it in the page setup opens. Tick Enable Device Flow, keep the two callback URLs the page fills in, and paste only its Client ID. Install it nowhere |
 | 5 MCP door sign-in | Nothing, if the sign-in App kept `http://127.0.0.1/callback` and `http://localhost/callback` |
-| 6 `claude` login | Sign in with your own account: `limactl shell asf sudo -iu asf-run claude`, check `/status`, exit |
+| 6 `claude` login | Sign in with your own account: `limactl shell asf sudo -iu asf-run claude` (instance `trial`: VM `asf-trial`), check `/status`, exit |
 | 7 Extra usage | Check claude.ai settings, type `off` |
 | 8 Slack, 9 Langfuse | Optional. `--no-slack`, `--no-telemetry` skip them |
 | 10 Service config | Nothing. Writes `service.yaml`. Warns `no deploy block` until step 4 |
-| 11 User service | Answer `n` on a first run. A `y` starts the service now, and it refuses and retries every 30 seconds until step 4. Add it later: `./scripts/poc.sh install-service` |
+| 11 User service | Nothing on a first run: setup says `not yet` until `service.yaml` has its deploy block (step 4). To start the factory at login, run `./scripts/poc.sh install-service` after step 4 |
 | 12 Status | Read it. The service is not running yet |
 
 A finished step prints `ok` and is skipped on the next run. The [install guide](getting-started/01-install-local.md#3-run-setup) shows each App's permissions.
@@ -99,7 +99,7 @@ It asks for a session lane number (how many of your own session pull requests ge
 Setup does not write this. Without it, the service refuses to start.
 
 1. Create the tracker repo: `gh repo create <you>/factory-tracker --private`.
-2. In GitHub, add **Issues: Read and write** to the factory App's permissions (Settings → Developer settings → GitHub Apps → your App → Permissions & events). Setup's App page leaves it out. Install the App on `factory-tracker` and accept the new permission.
+2. Install the factory App on `factory-tracker` (GitHub → Settings → Developer settings → GitHub Apps → your App → Install App). The App needs **Issues: Read and write**. Setup's App page asks for it. An App you made with an older setup lacks it: add it under the App's Permissions & events, then accept the new permission on the installation.
 3. Add this to the end of `~/.config/asf/service.yaml`:
 
    ```yaml
@@ -148,6 +148,8 @@ The first start applies the control repo, then needs one restart to read its new
 factory status
 ```
 
+With an instance: `./scripts/poc.sh --instance trial restart`, then `factory-trial status`.
+
 A healthy factory answers:
 
 ```text
@@ -185,6 +187,8 @@ Follow it with `factory status GH-1 --watch` until it says `merged`.
 |---|---|---|
 | `Node.js >= 24.11 is required` | Node too old | Install Node 24, check `node -v` |
 | Service log: `start refused (deploy)`, naming `deploy.sandbox` | No `deploy` block | Step 4 |
+| `poc.sh` or `factory up`: `... has no deploy block` | No `deploy` block in `service.yaml` | Step 4.3 |
+| `--instance is given twice` | Two different instance names on one line | Give one |
 | `no API token at …: run scripts/poc-setup.sh first` | Setup has not finished | Rerun setup |
 | `factory validate`: `duplicate-key` | A second `x-asf:` line in `factory.yaml` | Step 4.4: one `x-asf:` key, `deployment:` under it |
 
@@ -192,13 +196,14 @@ Follow it with `factory status GH-1 --watch` until it says `merged`.
 
 ## A second factory on this Mac
 
-Give a trial factory its own instance from the first setup command. It gets its own VM, folders, services and ports, and needs its own control repo and tracker repo. Put `--instance trial` straight after the script name: placed later, the script ignores or refuses it, and an ignored flag acts on your first factory.
+Give a trial factory its own instance from the first setup command. It gets its own VM, folders, services and ports, and needs its own control repo and tracker repo. Use `factory-trial` wherever this page says `factory`, and add `--instance trial` to every `poc-setup.sh` and `poc.sh` command. The flag may stand before or after the command; two different names on one line are refused.
 
 | Thing | Default | With `--instance trial` |
 |---|---|---|
 | Setup | `./scripts/poc-setup.sh` | `./scripts/poc-setup.sh --instance trial` |
 | Restart | `./scripts/poc.sh restart` | `./scripts/poc.sh --instance trial restart`; the same for `install-service` |
-| CLI | `factory` | `factory-trial`; your `factory` stays as it was |
+| Control repo | `./scripts/poc-setup.sh --init-repo ~/src/my-app --push` | `./scripts/poc-setup.sh --instance trial --init-repo ~/src/trial-app --push` |
+| CLI | `factory` | `factory-trial` (or `factory --instance trial`); your `factory` stays as it was |
 | VM | `asf` | `asf-trial` |
 | Ports | 7461 (API), 7462 (MCP) | the first free block from 7471 |
 | `service.yaml` | `~/.config/asf/service.yaml` | `~/.config/asf/instances/trial/service.yaml` |

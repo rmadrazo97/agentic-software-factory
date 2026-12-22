@@ -109,12 +109,13 @@ Setup opens GitHub's "new App" page with the permissions filled in. Check them:
 | Contents | Read and write |
 | Pull requests | Read and write |
 | Commit statuses | Read and write |
+| Issues | Read and write (the tracker repo, [step 6](#6-turn-on-local-mode)) |
 | Checks | Read |
 | Metadata | Read |
 | Administration, Workflows, Secrets, Actions | **No access** |
 | Webhook | Inactive |
 
-The page leaves out **Issues: Read and write**. Local mode needs it for the tracker repo: you add it in [step 6](#6-turn-on-local-mode).
+An App made with an older setup lacks **Issues: Read and write**, which local mode needs for the tracker repo. Add it in the App's Permissions & events, then accept it on the installation ([step 6](#6-turn-on-local-mode)).
 
 On the page:
 1. Type a name (App names are global, for example `asf-<your login>`).
@@ -230,7 +231,7 @@ Fill the `AGENTS.md` stub in an ordinary pull request: install, build and test c
 
 **Where it lives in R1.** Until the control repo's OFS tree has applied once, the service starts from `service.yaml` in full, so it needs the `deploy` block there. Once the OFS tree has applied, start reads `host.yaml` and the applied code instead, and the same values must be in `x-asf.deployment` in `.factory/factory.yaml`. Write both.
 
-1. Create the tracker repo (private, in your own account) and install the factory App on it, with **Issues: Read and write** in the App's permissions (GitHub → Settings → Developer settings → your App → Permissions; then accept the new permission on the installation):
+1. Create the tracker repo (private, in your own account) and install the factory App on it. The App needs **Issues: Read and write**: setup's App page asks for it; an App made with an older setup gets it under GitHub → Settings → Developer settings → your App → Permissions & events (then accept the new permission on the installation):
 
    ```sh
    gh repo create <you>/factory-tracker --private
