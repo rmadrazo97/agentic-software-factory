@@ -62,11 +62,6 @@ describe('the action list (plan items 7 and 8)', () => {
         'chatLinkCode',
         'chatUnlink',
         'chatWhoami',
-        // The Security & access reads: no handler yet; SA-5 brings them under this gate with their
-        // own per-app cut (`hiddenApps`, `hidden`), which the generic cut cannot count.
-        'accessChecks',
-        'accessDecisions',
-        'accessPeople',
         // Reviews from the console: no handler yet. RV-6 brings the card under this gate; RV-7's
         // handler reads the role live itself, as the decisions do (item 7).
         'approve',
@@ -329,6 +324,30 @@ describe('createRoleGate: factory actions', () => {
       refusal: { rule: 'role-too-low' },
     });
     expect((await gate({ ...roles, api: 'maintain' }).g.check(ALICE, 'replay', { runner: 'r' })).ok).toBe(true);
+  });
+
+  it('the Security & access reads: the control repository’s read; the handler cuts its own rows (SA-5)', async () => {
+    // A person who reads the control repository and one app passes with the whole view: the
+    // handler (`access-view/`) cuts per app and counts what it hides. The gate reads no app role.
+    for (const action of ['accessPeople', 'accessDecisions', 'accessChecks'] as const) {
+      const { g, reads } = gate({ control: 'read', web: 'read', api: null });
+      const r = await g.check(ALICE, action, {});
+      expect(r).toMatchObject({ ok: true, visible: { kind: 'all' } });
+      expect(reads.map((x) => x.repo)).toEqual(['control']);
+      expect(reads.every((x) => x.cached)).toBe(true);
+    }
+    // A stranger: the public control repository's `read` counts only for a collaborator, so the
+    // role reader says none, and nothing is minted.
+    for (const action of ['accessPeople', 'accessDecisions', 'accessChecks'] as const) {
+      const { g, minted } = gate({ control: null, web: 'admin' });
+      expect(await g.check(ALICE, action, {})).toMatchObject({ ok: false, refusal: { rule: 'role-none' } });
+      expect(minted).toEqual([]);
+    }
+    // GitHub unreadable: refused (fail closed).
+    expect(await gate({ control: 'unreadable' }).g.check(ALICE, 'accessPeople', {})).toMatchObject({
+      ok: false,
+      refusal: { rule: 'role-unreadable' },
+    });
   });
 
   it('the configured owner acts at ship; everyone else is never ship', async () => {

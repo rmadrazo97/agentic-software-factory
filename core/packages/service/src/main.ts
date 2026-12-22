@@ -41,6 +41,7 @@ import { corePack } from '@asf/pack-core';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
 import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
 import { openStore, readAppliedSettings, readFactoryFormat, StoreFormatError } from '@asf/store';
+import { createAccessView } from './access-view/index.js';
 import { type AgentsCtx, type AgentsPackText, readAgents } from './agents/index.js';
 import {
   type ApplyPackSource,
@@ -842,6 +843,26 @@ export async function startService(
       log: ctx.log,
       ...slotStatsOf(adapters.sandbox),
     });
+    // The Security & access reads (SA-5), built once so their caches (collaborator lists 60 s, the
+    // last good list 24 h, the device-flow probe 15 min) hold across requests. The App facts come
+    // from the host config as loaded (`reviewApp` and `identityApp.slug`, H-1, are not on
+    // `ServiceConfig`'s type yet).
+    const hostApps = config as {
+      identityApp?: { clientId: string; kind: 'github-app' | 'oauth-app'; slug?: string };
+      reviewApp?: { clientId: string; slug?: string };
+    };
+    const accessView = createAccessView({
+      owner: config.owner,
+      controlRepo: config.controlRepo,
+      apps: () => factory.current()?.apps ?? null,
+      rolesOn: () => factory.current()?.policy.access?.fromGitHub === true,
+      roles: roleReaderOf(ctx),
+      forge: adapters.forge,
+      store,
+      identityApp: hostApps.identityApp,
+      reviewApp: hostApps.reviewApp,
+      log,
+    });
     // The Agents read's context: the pipeline's and the skills read's, the pack source's kit and card
     // read, the routes and sandbox (how a launch runs), and the ask switch as served.
     const agentsPackText = packSource as AgentsPackText;
@@ -893,6 +914,10 @@ export async function startService(
         machines: (input) => machines(input),
         // The Agents screen: always bound, no switch; `cli` and `console` only.
         agents: (input) => readAgents(agentsRead, input),
+        // The Security & access screen: always bound, no switch; `cli` and `console` only.
+        accessPeople: (input, caller, user) => accessView.people(input, caller, user),
+        accessChecks: (input, caller, user) => accessView.checks(input, caller, user),
+        accessDecisions: (input, caller, user) => accessView.decisions(input, caller, user),
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),

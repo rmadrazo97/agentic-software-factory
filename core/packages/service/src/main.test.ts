@@ -480,6 +480,40 @@ describe.skipIf(!baseUrl)('startService', () => {
     });
   });
 
+  it('SA-5: a default start serves accessChecks to the CLI with the host config’s App facts', async () => {
+    // The device-flow probe goes to github.com: answered here, loopback (the API client) passes through.
+    const realFetch = globalThis.fetch;
+    const probed: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith('https://github.com/')) {
+        probed.push(url);
+        return new Response(JSON.stringify({ error: 'device_flow_disabled' }), { status: 400 });
+      }
+      return realFetch(input, init);
+    }) as typeof fetch;
+    try {
+      svc = await start({
+        cfg: config({
+          identityApp: { clientId: 'Iv23liSignIn01', kind: 'github-app', slug: 'factory-signin-demo' },
+          reviewApp: { clientId: 'Iv23liReview01', slug: 'factory-review-demo' },
+        }),
+      });
+      const out = await cli(svc).accessChecks?.({});
+      expect(out?.signIn).toMatchObject({
+        clientId: 'Iv23liSignIn01',
+        kind: 'github-app',
+        slug: 'factory-signin-demo',
+        deviceFlow: 'off',
+      });
+      expect(out?.reviewApp).toEqual({ clientId: 'Iv23liReview01', slug: 'factory-review-demo', deviceFlow: 'off' });
+      expect(out?.mcp).toEqual({ public: null });
+      expect(probed).toEqual(['https://github.com/login/device/code', 'https://github.com/login/device/code']);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   it('ticks core and then the modules in order', async () => {
     svc = await start();
     await svc.tick();
