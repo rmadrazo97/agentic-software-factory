@@ -137,6 +137,13 @@ export interface OptionalActionHandlers {
   machines?: OptionalActionHandler<'machines'>;
   /** The Agents screen: the factory's agents and an app's view of them, bound always (`cli`, `console`). */
   agents?: OptionalActionHandler<'agents'>;
+  /**
+   * The Security & access screen: the people and their GitHub roles, the sign-in App, review App and
+   * remote MCP door, and recent decisions by person; bound always (`cli`, `console`).
+   */
+  accessPeople?: OptionalActionHandler<'accessPeople'>;
+  accessChecks?: OptionalActionHandler<'accessChecks'>;
+  accessDecisions?: OptionalActionHandler<'accessDecisions'>;
   /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
   undo?: (input: UndoInput, caller: Caller) => Promise<UndoOutput>;
 }
@@ -877,6 +884,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     machines: 'status',
     // The Agents screen: a read, at the level `pipeline` reads.
     agents: 'status',
+    // The Security & access screen: reads, as `status`.
+    accessPeople: 'status',
+    accessChecks: 'status',
+    accessDecisions: 'status',
     undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----

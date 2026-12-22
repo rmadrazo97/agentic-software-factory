@@ -109,6 +109,10 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
     expect(roleNeedFor('operations')).toEqual({ scope: 'factory', role: 'read', rowsByApp: 'read' });
     expect(roleNeedFor('slots')).toEqual({ scope: 'factory', role: 'maintain', rowsByApp: 'read' });
     expect(roleNeedFor('replay')).toEqual({ scope: 'factory', role: 'maintain', rowsByApp: 'maintain' });
+    // The Security & access screen: people and decisions only on the apps the person reads.
+    expect(roleNeedFor('accessPeople')).toEqual({ scope: 'factory', role: 'read', rowsByApp: 'read' });
+    expect(roleNeedFor('accessDecisions')).toEqual({ scope: 'factory', role: 'read', rowsByApp: 'read' });
+    expect(roleNeedFor('accessChecks')).toEqual({ scope: 'factory', role: 'read' });
   });
 
   it('orFactory below admin does not reach admin-only actions', () => {
