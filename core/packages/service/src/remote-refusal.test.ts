@@ -13,7 +13,7 @@ import {
 } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from './context.js';
-import { createHttpApi, type HttpApi, remoteRefusal } from './http.js';
+import { createHttpApi, type HttpApi, remoteInput, remoteRefusal } from './http.js';
 
 const OWNER = { login: 'owner', id: 4242 };
 const remote: InvokeCaller = { door: 'mcp', user: OWNER, remote: true };
@@ -73,7 +73,7 @@ describe('remote MCP door P6: the in-process invoker', () => {
   });
 
   function build(remotePolicy?: () => RemoteMcpPolicy) {
-    const calls: { name: string; caller: Caller }[] = [];
+    const calls: { name: string; caller: Caller; input?: unknown }[] = [];
     api = createHttpApi({
       apiToken: 'T'.repeat(48),
       owner: OWNER,
@@ -81,9 +81,10 @@ describe('remote MCP door P6: the in-process invoker', () => {
       ...(remotePolicy ? { remotePolicy } : {}),
     });
     for (const name of HTTP_ACTION_NAMES) {
-      const handler: ActionHandler<HttpActionName> = async (_input, caller) => {
-        calls.push({ name, caller });
+      const handler: ActionHandler<HttpActionName> = async (got, caller) => {
+        calls.push({ name, caller, input: got });
         if (name === 'request') return { key: 'ASF-1', state: 'created' } as never;
+        if (name === 'config') return {} as never;
         if (name === 'pause') return { paused: true } as never;
         throw new Error('unused');
       };
@@ -107,6 +108,16 @@ describe('remote MCP door P6: the in-process invoker', () => {
     p = REMOTE_MCP_OFF;
     await expect(api.invoker.call('request', input, remote)).rejects.toMatchObject({ rule: 'remote-door' });
     expect(calls).toHaveLength(3);
+  });
+
+  it('text on: a remote config never refreshes (refresh is dropped); a loopback one keeps it', async () => {
+    const { api, calls } = build(() => pol(true, false));
+    await api.invoker.call('config', { refresh: true }, remote).catch(() => undefined);
+    await api.invoker.call('config', { refresh: true }, { door: 'mcp', user: OWNER }).catch(() => undefined);
+    expect(calls.map((c) => c.input)).toEqual([{}, { refresh: true }]);
+    expect(remoteInput('config', { remote: true }, { refresh: true })).toEqual({});
+    expect(remoteInput('status', { remote: true }, { refresh: true })).toEqual({ refresh: true });
+    expect(remoteInput('config', {}, { refresh: true })).toEqual({ refresh: true });
   });
 
   it('no policy, or one that throws: refused before the handler runs', async () => {

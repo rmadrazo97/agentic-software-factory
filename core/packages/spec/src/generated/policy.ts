@@ -317,7 +317,7 @@ export interface RemoteMcpPolicy {
    */
   text?: boolean;
   /**
-   * true: the remote door also serves request, answer, pause, resume, retry, kill and close (answer only while mcp is a decision door; a request from it is never accepted by a standing rule: a person accepts it on the CLI or the console). With text false their answers are fields. ask needs both text and write. settings_propose, onboard, raise, the sandbox tools and get_step_input are never served there. Absent or false: nothing changes from the remote door.
+   * true: the remote door also serves request, answer, pause, resume, retry, kill and close (answer only while mcp is a decision door; a request from it is never accepted by a standing rule or the autopilot: a person accepts it). With text false their answers are fields. ask needs both text and write. settings_propose, onboard, raise, the sandbox tools and get_step_input are never served there. Absent or false: nothing changes from the remote door.
    */
   write?: boolean;
 }

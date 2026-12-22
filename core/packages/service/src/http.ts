@@ -88,6 +88,16 @@ import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE } from './sch
 import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
 
 /**
+ * Remote MCP door P6: a `remote` caller's input as the handler gets it. `config`'s `refresh` is
+ * dropped, so a call from the internet never makes the service read and apply the control repo.
+ */
+export function remoteInput(name: string, who: Pick<InvokeCaller, 'remote'>, input: unknown): unknown {
+  if (who.remote !== true || name !== 'config' || input === null || typeof input !== 'object') return input;
+  const { refresh: _refresh, ...rest } = input as { refresh?: unknown };
+  return rest;
+}
+
+/**
  * Remote MCP door (spec 5.3): the catalogue actions behind `MCP_PUBLIC_TOOLS`, one per tool (the
  * type keeps the two lists equal): what a `remote` caller (the public listener's) reaches with the
  * owner's `remoteMcp` switches off. P6: the switches widen it (`remoteMcpActions`); nothing else,
@@ -1291,6 +1301,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
       throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
     }
+    // P6: a remote `config` never makes the service read and apply the control repo (`refresh`).
+    const data: unknown = remoteInput(name, who, input.data);
     let out: unknown;
     try {
       const caller = await callerFor(
@@ -1299,7 +1311,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null,
         who.sessionUserId !== undefined ? { sessionUserId: who.sessionUserId } : {},
         false,
-        { action: name, input: input.data },
+        { action: name, input: data },
       );
       // v1.x ACC: the page's in-process accept (never reachable over HTTP: `via` is not a header).
       const withVia =
@@ -1309,7 +1321,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
             name === 'request' && who.remote === true
             ? { ...caller, remote: true as const }
             : caller;
-      out = await seenBy(caller, name, await handler(input.data as never, withVia));
+      out = await seenBy(caller, name, await handler(data as never, withVia));
     } catch (e) {
       if (e instanceof ApiError) {
         o.log.info('invoke.refused', { action: name, door: who.door, code: e.code, rule: e.rule ?? null });

@@ -41,6 +41,7 @@ import {
   MCP_PUBLIC_TOOLS,
   MCP_PUBLIC_UNAUTHED_PER_MINUTE,
   MCP_PUBLIC_VERIFY_PER_MINUTE,
+  MCP_PUBLIC_WRITE_CALLS_PER_MINUTE,
   MCP_REMOTE_WRITE_TOOLS,
   type McpActionName,
   type McpDoorOptions,
@@ -177,6 +178,8 @@ export interface PublicDeps {
   unauthed: MinuteWindow;
   /** 5.4: calls per passing token. */
   calls: PerKeyWindow;
+  /** P6: calls of the write tools and `ask` per passing token (`MCP_PUBLIC_WRITE_CALLS_PER_MINUTE`). */
+  writes: PerKeyWindow;
   /** P6: `McpPublicOptions.policy`; absent: `REMOTE_MCP_OFF`. */
   policy?: () => RemoteMcpPolicy;
   /** P6: `McpDoorOptions.ask`, served only with both switches and while `askOn`. */
@@ -252,6 +255,7 @@ export function publicDeps(opts: McpDoorOptions): PublicDeps | null {
     onAuth: safeHook(pub.onAuth),
     unauthed: new MinuteWindow(MCP_PUBLIC_UNAUTHED_PER_MINUTE),
     calls: new PerKeyWindow(MCP_PUBLIC_CALLS_PER_MINUTE),
+    writes: new PerKeyWindow(MCP_PUBLIC_WRITE_CALLS_PER_MINUTE),
     ...(typeof pub.policy === 'function' ? { policy: pub.policy } : {}),
     ask: opts.ask ?? null,
     askOn: () => !!opts.ask && opts.askOn?.() !== false,
@@ -369,13 +373,19 @@ export async function callPublicTool(
   principal: Extract<Principal, { kind: 'owner' }>,
   name: string,
   args: unknown,
-  d: Pick<PublicDeps, 'invoke' | 'origin'> & Partial<Pick<PublicDeps, 'policy' | 'ask' | 'askOn'>>,
+  d: Pick<PublicDeps, 'invoke' | 'origin'> &
+    Partial<Pick<PublicDeps, 'policy' | 'ask' | 'askOn'>> & {
+      /** P6: takes one write call from this token's `writes` window; false: over it. Absent: no cap. */
+      takeWrite?: () => boolean;
+    },
 ): Promise<CallToolResult> {
   const served = remoteServed({ policy: d.policy, askOn: d.askOn ?? (() => false) });
   if (principal.remote !== true || !(served.tools as readonly string[]).includes(name)) {
     return refusedResult('unknown-tool');
   }
   const tool = name as McpRemoteTool;
+  // P6: a tool that changes something has its own, much lower cap; over it nothing is called.
+  if ((tool === 'ask' || isWriteTool(tool)) && d.takeWrite && !d.takeWrite()) return refusedResult('unavailable');
   const text = served.policy.text;
   const caller: InvokeCaller = invokeCaller(principal, 'mcp');
   if (caller.remote !== true) return refusedResult('unavailable');
@@ -398,6 +408,10 @@ export async function callPublicTool(
   const action: McpActionName = REMOTE_TOOL_ACTIONS[tool];
   const parsed = ACTIONS[action].input.safeParse(args ?? {});
   if (!parsed.success) return { isError: true, content: [{ type: 'text', text: 'error: invalid-input' }] };
+  // P6: no HTML mock from the internet (the service refuses it too).
+  if (tool === 'request' && (parsed.data as { design?: unknown }).design !== undefined) {
+    return { isError: true, content: [{ type: 'text', text: 'error: forbidden' }] };
+  }
   let output: unknown;
   try {
     output = await d.invoke.call(action, parsed.data as never, caller);
@@ -421,7 +435,11 @@ export async function callPublicTool(
   return refusedResult('unavailable');
 }
 
-function buildPublicServer(principal: Extract<Principal, { kind: 'owner' }>, d: PublicDeps): Server {
+function buildPublicServer(
+  principal: Extract<Principal, { kind: 'owner' }>,
+  d: PublicDeps,
+  takeWrite: () => boolean,
+): Server {
   const server = new Server({ name: MCP_PUBLIC_RESOURCE_NAME, version: '0.3.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     // P6: the tools the policy serves now (by default `PUBLIC_DOOR_TOOLS`).
@@ -435,7 +453,7 @@ function buildPublicServer(principal: Extract<Principal, { kind: 'owner' }>, d: 
       })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req) =>
-    callPublicTool(principal, req.params.name, req.params.arguments, d),
+    callPublicTool(principal, req.params.name, req.params.arguments, { ...d, takeWrite }),
   );
   return server;
 }
@@ -480,7 +498,7 @@ async function handlePublic(req: IncomingMessage, res: ServerResponse, d: Public
     return refuseGuard(res, { status: 400, message: 'one JSON-RPC message per request' });
   }
 
-  const server = buildPublicServer(who.principal, d);
+  const server = buildPublicServer(who.principal, d, () => d.writes.take(key, d.now().getTime()));
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {
     void transport.close();

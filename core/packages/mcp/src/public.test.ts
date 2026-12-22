@@ -18,6 +18,7 @@ import {
   MCP_PUBLIC_TOOLS,
   MCP_PUBLIC_UNAUTHED_PER_MINUTE,
   MCP_PUBLIC_VERIFY_PER_MINUTE,
+  MCP_PUBLIC_WRITE_CALLS_PER_MINUTE,
   type McpDoorOptions,
   type StepInput,
   type StepInputSource,
@@ -1055,6 +1056,33 @@ describe('P6: the policy widens the public tool set', () => {
     expect(res.isError).toBeUndefined();
     expect(asked).toHaveLength(1);
     expect((asked[0] as { caller: unknown }).caller).toEqual({ door: 'mcp', user: OWNER, remote: true });
+  });
+
+  it(`the write tools and ask share a cap of ${MCP_PUBLIC_WRITE_CALLS_PER_MINUTE} a minute; reads go on`, async () => {
+    const r = await policyRig();
+    const t = ownerToken(r);
+    pol = { text: true, write: true, mcpDecides: true };
+    for (let i = 0; i < MCP_PUBLIC_WRITE_CALLS_PER_MINUTE - 1; i++) {
+      expect((await callPublic(t, 'kill', { all: true })).isError, `call ${i}`).toBeUndefined();
+    }
+    expect((await callPublic(t, 'ask', { question: 'how is it going?' })).isError).toBeUndefined();
+    const over = await callPublic(t, 'request', { app: 'shop', text: 'One more' });
+    expect(over).toEqual({ isError: true, content: [{ type: 'text', text: 'refused: unavailable' }] });
+    expect(r.invoker.calls.filter((c) => c.name === 'request')).toEqual([]);
+    expect((await callPublic(t, 'status', { key: 'GH-2' })).isError).toBeUndefined();
+  });
+
+  it('request with a design: forbidden, and the invoker is not called', async () => {
+    const r = await policyRig();
+    const t = ownerToken(r);
+    pol = { text: false, write: true, mcpDecides: false };
+    const res = await callPublic(t, 'request', {
+      app: 'shop',
+      text: 'A page',
+      design: { kind: 'html', body: '<p>hi</p>' },
+    });
+    expect(res).toEqual({ isError: true, content: [{ type: 'text', text: 'error: forbidden' }] });
+    expect(r.invoker.calls).toEqual([]);
   });
 
   it('answer: with write on and mcp a decision door', async () => {

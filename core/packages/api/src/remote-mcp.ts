@@ -67,6 +67,12 @@ export const MCP_PUBLIC_RECHECK_WINDOW_MS = 24 * 60 * 60_000;
 export const MCP_PUBLIC_RECHECK_MAX_TOKENS = 8;
 /** Tool calls a minute per passing token; over it: 429. */
 export const MCP_PUBLIC_CALLS_PER_MINUTE = 120;
+/**
+ * P6: calls a minute per passing token of the tools that change something (the `write` tools and
+ * `ask`), inside `MCP_PUBLIC_CALLS_PER_MINUTE`; over it: `refused: unavailable`, nothing is called.
+ * Each `request` opens an issue as the factory App and starts triage.
+ */
+export const MCP_PUBLIC_WRITE_CALLS_PER_MINUTE = 6;
 
 // ---- 4: the public side's fixed values ----
 

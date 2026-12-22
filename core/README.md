@@ -835,7 +835,10 @@ spec:
 
 With `write` on and `text` off, the write tools answer with fields too. `answer` also needs `mcp` in
 `decisionDoors`, and `ask` needs both switches. A request made from the chat is never accepted by a
-standing rule or the autopilot: you accept it on the CLI or the console. `settings_propose`,
+standing rule or the autopilot: you accept it as any request that waits (on a decision door, or with
+`/accept` on its issue while `acceptFromTracker` is on). Its issue ends with a fixed line naming the
+remote door, it cannot carry a design, and the write tools and `ask` have their own cap of 6 calls a
+minute. `config` from the chat never refreshes the control repo. `settings_propose`,
 `onboard`, `raise`, the sandbox tools, `get_step_input` and `accept` are never served there.
 
 It is off until the host file has an `mcp.public` block. `factory setup remote-mcp --url
