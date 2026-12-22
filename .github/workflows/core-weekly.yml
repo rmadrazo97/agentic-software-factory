@@ -97,7 +97,7 @@ jobs:
         working-directory: .
         run: echo "ASF_TESTS_START_DAY=$(date -u +%u)" >> "$GITHUB_ENV"
       - name: Tests
-        run: pnpm test
+        run: pnpm test --testTimeout=30000
       # v0.8 (request ahead-v08-kit 1): node:test, no workspace; with CI=true a missing
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included

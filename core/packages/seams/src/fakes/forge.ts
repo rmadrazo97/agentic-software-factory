@@ -12,6 +12,8 @@
 // them throw `ForgeError('unavailable')` (the fail-closed cases: forge down → non-member, no owner).
 // Item 3b: `failureAnnotations` (`setAnnotations`, on checks set with `setCheck`), and `Pr.mergeSha`.
 // Decision 60: `permission` (`setPermission`; unscripted, the repo's account owner is admin).
+// Spec SA §4.2: `collaborators` (`setCollaborator`, which scripts `permission` to agree; unscripted,
+// the repo's account owner alone, as admin), cut at `COLLABORATORS_LIMIT`.
 // Console reviews (RV-3): review-client tokens kept apart from sign-in tokens (`addReviewUser`),
 // `verifyReviewSession`, and `submitReview` (a person's review, listed by `reviews`; scripted
 // refusals with `refuseReviews`).
@@ -20,16 +22,18 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AuthorOf, ItemComment } from '@asf/api';
+import type { AuthorOf, GitHubRole, ItemComment } from '@asf/api';
 import { isFactoryBranch, LOCKFILE_MAX_DEPTH, LOCKFILE_TABLE, type LockfileName } from '@asf/api';
 import type { LockfileRef } from '../advisory.js';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
 import { type ProtectedTree, readTreeAt } from '../protected-tree.js';
-import { FAILURE_ANNOTATION_LIMITS } from '../rules.js';
+import { COLLABORATORS_LIMIT, FAILURE_ANNOTATION_LIMITS } from '../rules.js';
 import type {
   BranchRules,
   ClosedPr,
+  Collaborator,
+  Collaborators,
   FailureAnnotation,
   Forge,
   ForgeAdvisory,
@@ -1013,7 +1017,8 @@ export class FakeForge implements Forge {
 
   /**
    * Scripts `permission(repo, userId)`: the role of the same name (`none`: no role). Unscripted:
-   * the repo's account owner (its installation's owner ID) is `admin`, anyone else `none`.
+   * the repo's account owner (its installation's owner ID) is `admin`, anyone else `none`. Does
+   * not change `collaborators`: script anyone who must be listed there with `setCollaborator`.
    */
   setPermission(repo: Repo, userId: number, p: RepoPermission): void {
     this.setAccess(repo, userId, { permission: p, roleName: p === 'none' ? null : p });
@@ -1022,7 +1027,8 @@ export class FakeForge implements Forge {
   /**
    * GitHub sign-in, plan item 5: scripts both fields, for the roles `setPermission` cannot say
    * (`triage`, `maintain`) and for an account that reads a public repo with no role
-   * (`{ permission: 'read', roleName: null }`).
+   * (`{ permission: 'read', roleName: null }`). Does not change `collaborators`: script anyone
+   * who must be listed there, or an owner demoted there, with `setCollaborator`.
    */
   setAccess(repo: Repo, userId: number, access: RepoAccess): void {
     this.state(repo);
@@ -1145,6 +1151,45 @@ export class FakeForge implements Forge {
       : { permission: 'none', roleName: null };
   }
 
+  // ---- spec SA §4.2: the people with a role on a repo ----
+
+  /** Repo key → forge user ID → the person `collaborators` lists. Absent: the account owner alone. */
+  private readonly collaboratorsByRepo = new Map<string, Map<number, Collaborator>>();
+
+  /**
+   * Scripts `collaborators(repo)`: gives `user` the role `roleName` on `repo` (`null`: removes them),
+   * and scripts `permission` for them to agree, as GitHub's two answers do (`triage` reads `read`,
+   * `maintain` reads `write`; removed reads `none`). The account owner stays listed as admin unless
+   * scripted otherwise. The first call on a repo copies the owner's row as it stands then: a later
+   * change of the installation's owner ID is not reflected in the list.
+   */
+  setCollaborator(repo: Repo, user: { login: string; id: number }, roleName: GitHubRole | null): void {
+    const s = this.state(repo);
+    const k = key(repo);
+    const m = this.collaboratorsByRepo.get(k) ?? new Map(this.defaultCollaborators(repo, s).map((c) => [c.id, c]));
+    if (roleName === null) m.delete(user.id);
+    else m.set(user.id, { id: user.id, login: user.login, roleName });
+    this.collaboratorsByRepo.set(k, m);
+    const permission: RepoPermission =
+      roleName === null ? 'none' : roleName === 'triage' ? 'read' : roleName === 'maintain' ? 'write' : roleName;
+    this.setAccess(repo, user.id, { permission, roleName });
+  }
+
+  private defaultCollaborators(repo: Repo, s: RepoState): Collaborator[] {
+    const ownerId = s.installation.ownerId;
+    const login = ownerId === this.owner.id ? this.owner.login : repo.owner;
+    return [{ id: ownerId, login, roleName: 'admin' }];
+  }
+
+  async collaborators(r: Repo): Promise<Collaborators> {
+    this.down('collaborators');
+    const s = this.state(r);
+    const all = [...(this.collaboratorsByRepo.get(key(r))?.values() ?? this.defaultCollaborators(r, s))].sort(
+      (a, b) => a.id - b.id,
+    );
+    return { people: all.slice(0, COLLABORATORS_LIMIT).map((c) => ({ ...c })), more: all.length > COLLABORATORS_LIMIT };
+  }
+
   // ---- v1.x ASK (V1x contracts design §3): read access ----
 
   /** Repo key → forge user ID → login, for each user who may read the repo. */
@@ -1166,7 +1211,10 @@ export class FakeForge implements Forge {
   }
 }
 
-/** The v0.8 reads (and v1.x's `canRead`, item 3b's `failureAnnotations`) `FakeForge.failReads` can take down. */
+/**
+ * The v0.8 reads (and v1.x's `canRead`, item 3b's `failureAnnotations`, spec SA's `collaborators`)
+ * `FakeForge.failReads` can take down.
+ */
 export type FakeForgeRead =
   | 'teams'
   | 'codeowners'
@@ -1176,7 +1224,8 @@ export type FakeForgeRead =
   | 'permission'
   | 'lockfiles'
   | 'canRead'
-  | 'failureAnnotations';
+  | 'failureAnnotations'
+  | 'collaborators';
 
 /** Where GitHub looks for `CODEOWNERS`, in its order. */
 const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;

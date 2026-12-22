@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { forgeContract } from '../contract/forge.js';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse as revParseIn } from '../git.js';
+import { COLLABORATORS_LIMIT } from '../rules.js';
 import { FAKE_DEFAULT_RULES, FakeForge, fakeRepo } from './forge.js';
 
 forgeContract('FakeForge', async () => {
@@ -65,6 +66,10 @@ forgeContract('FakeForge', async () => {
       );
     },
     arrangeAnnotationOutage: async (down) => forge.failReads(new Set(down ? (['failureAnnotations'] as const) : [])),
+    arrangeCollaborators: {
+      add: async (u, roleName) => forge.setCollaborator(repo, u, roleName),
+      outage: async (down) => forge.failReads(new Set(down ? (['collaborators'] as const) : [])),
+    },
     cleanup: () => forge.cleanup(),
   };
 });
@@ -370,5 +375,82 @@ describe('FakeForge scripting', () => {
       expect((await forge.reviews(repo, n))[1]?.submittedAt).toEqual(at);
       await forge.cleanup();
     });
+  });
+});
+
+describe('FakeForge collaborators (spec SA §4.2)', () => {
+  it('unscripted, lists the account owner alone, as admin; permission agrees', async () => {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'a.txt': 'a\n' });
+    expect(await forge.collaborators(repo)).toEqual({
+      people: [{ id: forge.owner.id, login: forge.owner.login, roleName: 'admin' }],
+      more: false,
+    });
+    expect(await forge.permission(repo, forge.owner.id)).toEqual({ permission: 'admin', roleName: 'admin' });
+    await forge.cleanup();
+  });
+
+  it('setCollaborator lists the person beside the owner, scripts permission to agree, and removes with null', async () => {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'a.txt': 'a\n' });
+    const ana = { login: 'ana-example', id: 5001 };
+    forge.setCollaborator(repo, ana, 'maintain');
+    expect((await forge.collaborators(repo)).people).toEqual([
+      { id: forge.owner.id, login: forge.owner.login, roleName: 'admin' },
+      { id: 5001, login: 'ana-example', roleName: 'maintain' },
+    ]);
+    expect(await forge.permission(repo, 5001)).toEqual({ permission: 'write', roleName: 'maintain' });
+    forge.setCollaborator(repo, ana, 'triage');
+    expect(await forge.permission(repo, 5001)).toEqual({ permission: 'read', roleName: 'triage' });
+    forge.setCollaborator(repo, ana, null);
+    expect((await forge.collaborators(repo)).people.map((p) => p.id)).toEqual([forge.owner.id]);
+    expect(await forge.permission(repo, 5001)).toEqual({ permission: 'none', roleName: null });
+    await forge.cleanup();
+  });
+
+  it('setCollaborator on the owner demotes or removes the owner’s row, and permission agrees', async () => {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'a.txt': 'a\n' });
+    forge.setCollaborator(repo, forge.owner, 'write');
+    expect((await forge.collaborators(repo)).people).toEqual([
+      { id: forge.owner.id, login: forge.owner.login, roleName: 'write' },
+    ]);
+    expect(await forge.permission(repo, forge.owner.id)).toEqual({ permission: 'write', roleName: 'write' });
+    forge.setCollaborator(repo, forge.owner, null);
+    expect(await forge.collaborators(repo)).toEqual({ people: [], more: false });
+    expect(await forge.permission(repo, forge.owner.id)).toEqual({ permission: 'none', roleName: null });
+    await forge.cleanup();
+  });
+
+  it('cuts the list at COLLABORATORS_LIMIT and says more; one repo’s people are not another’s', async () => {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    const other = fakeRepo();
+    await forge.addRepo(repo, { 'a.txt': 'a\n' });
+    await forge.addRepo(other, { 'a.txt': 'a\n' });
+    for (let i = 0; i < COLLABORATORS_LIMIT - 1; i++)
+      forge.setCollaborator(repo, { login: `p-${i}`, id: 6000 + i }, 'write');
+    expect(await forge.collaborators(repo)).toMatchObject({ more: false });
+    expect((await forge.collaborators(repo)).people).toHaveLength(COLLABORATORS_LIMIT);
+    forge.setCollaborator(repo, { login: 'one-more', id: 7000 }, 'read');
+    const cut = await forge.collaborators(repo);
+    expect(cut.more).toBe(true);
+    expect(cut.people).toHaveLength(COLLABORATORS_LIMIT);
+    expect((await forge.collaborators(other)).people).toHaveLength(1);
+    await forge.cleanup();
+  });
+
+  it('failReads takes it down: unavailable, never an empty list; an unknown repo is not-found', async () => {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'a.txt': 'a\n' });
+    forge.failReads(new Set(['collaborators']));
+    await expect(forge.collaborators(repo)).rejects.toMatchObject({ code: 'unavailable' });
+    forge.failReads(new Set());
+    await expect(forge.collaborators(fakeRepo())).rejects.toMatchObject({ code: 'not-found' });
+    await forge.cleanup();
   });
 });

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
   GITHUB_ROLES,
+  type GitHubRole,
   isRepoWriter,
   LOCKFILE_MAX_DEPTH,
   LOCKFILE_TABLE,
@@ -15,7 +16,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
-import { FAILURE_ANNOTATION_LIMITS } from '../rules.js';
+import { COLLABORATORS_LIMIT, FAILURE_ANNOTATION_LIMITS } from '../rules.js';
 import type { BranchRules, FailureAnnotation, Forge, Repo, ReviewState } from '../types.js';
 
 export interface ForgeContractEnv {
@@ -94,6 +95,15 @@ export interface ForgeContractEnv {
   ): Promise<void>;
   /** Item 3b: takes `failureAnnotations` down, or back up. Optional: without it that case is skipped. */
   arrangeAnnotationOutage?(down: boolean): Promise<void>;
+  /**
+   * Spec SA §4.2: scripts `collaborators` for `repo`: gives `user` (created if the forge needs a user)
+   * role `roleName`, and takes the forge's answer down. Optional: without it, or on a forge without
+   * `collaborators`, only the owner's row is checked.
+   */
+  arrangeCollaborators?: {
+    add(user: { login: string; id: number }, roleName: GitHubRole): Promise<void>;
+    outage(down: boolean): Promise<void>;
+  };
   cleanup?: () => Promise<void>;
 }
 
@@ -664,6 +674,51 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       expect(typeof inst.ownerId).toBe('number');
       expect(typeof inst.private).toBe('boolean');
       expect(inst.permissions).not.toHaveProperty('administration');
+    });
+
+    // ---- spec SA §4.2: collaborators ----
+
+    describe('spec SA: collaborators', () => {
+      const list = () => f.collaborators?.(r);
+      const people = (roles: readonly GitHubRole[]) =>
+        roles.map((roleName, i) => ({ login: `asf-contract-person-${i}`, id: 9_200_001 + i, roleName }));
+
+      it('lists the owner with a role at least write; every row is a person with one of the five roles', async (ctx) => {
+        if (f.collaborators === undefined) return ctx.skip();
+        const got = await list();
+        if (got === undefined) throw new Error('unreachable');
+        expect(typeof got.more).toBe('boolean');
+        expect(got.people.length).toBeLessThanOrEqual(COLLABORATORS_LIMIT);
+        expect(new Set(got.people.map((p) => p.id)).size).toBe(got.people.length);
+        for (const p of got.people) {
+          expect(Number.isSafeInteger(p.id) && p.id > 0).toBe(true);
+          expect(p.login.length > 0 && !/\s/.test(p.login)).toBe(true);
+          expect(GITHUB_ROLES).toContain(p.roleName);
+          expect(Object.keys(p).sort()).toEqual(['id', 'login', 'roleName']);
+        }
+        const own = got.people.find((p) => p.id === env.user.id);
+        expect(own?.login.toLowerCase()).toBe(env.user.login.toLowerCase());
+        expect(['write', 'maintain', 'admin']).toContain(own?.roleName);
+      });
+
+      it('gives each arranged person their own role, never folded like permission', async (ctx) => {
+        if (f.collaborators === undefined || env.arrangeCollaborators === undefined) return ctx.skip();
+        const want = people(['read', 'triage', 'write', 'maintain', 'admin']);
+        for (const p of want) await env.arrangeCollaborators.add(p, p.roleName);
+        const got = await list();
+        for (const p of want) expect(got?.people).toContainEqual(p);
+        expect(got?.more).toBe(false);
+      });
+
+      it('an outage throws unavailable, never an empty list', async (ctx) => {
+        if (f.collaborators === undefined || env.arrangeCollaborators === undefined) return ctx.skip();
+        await env.arrangeCollaborators.outage(true);
+        try {
+          await isForgeError(list() as Promise<unknown>, 'unavailable');
+        } finally {
+          await env.arrangeCollaborators.outage(false);
+        }
+      });
     });
 
     // ---- v1.x ASK (V1x contracts design §3; spike ASK-S1): canRead ----
