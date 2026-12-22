@@ -10,6 +10,7 @@ import {
   type BriefBody,
   type EffectiveConfig,
   isFactoryBranch,
+  isRecentNotePath,
   isReservedNotePath,
   type Mask,
   type PublishCheck,
@@ -740,7 +741,21 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
             full.unshift({ path: noteSet.recentPath, text });
             learned = { path: noteSet.recentPath, lines: learnedLines(text) };
           }
-          return { kept, remembers, learned, full };
+          // A split run's branch shows every note it holds, also one this publish did not ask for (the
+          // stored answers gone after their time, or the brief redacted): the notes pull request still
+          // opens with it, so the reviewer reads it here. Its decisions count as kept.
+          let heldOnly = 0;
+          if (split && noteTree !== null) {
+            const shown = new Set(full.map((n) => n.path));
+            for (const p of await changedBetween(scratch.gitDir, run.appCommit, noteTree)) {
+              if (shown.has(p) || !isReservedNotePath(p, roots)) continue;
+              const id = await blobAt(scratch.gitDir, noteTree, p);
+              if (id === null) continue;
+              full.push({ path: p, text: (await reader.read(id)).toString('utf8') });
+              if (!isRecentNotePath(p, roots)) heldOnly += 1;
+            }
+          }
+          return { kept: kept + heldOnly, heldOnly, remembers, learned, full };
         };
         let facts = await readNotes(split ? (held?.tree ?? null) : exp.tree);
         // The app's notes the run changes besides the service's own (an agent may edit `context/`): named
@@ -755,7 +770,10 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         const leftOut = learnedLeftOut(learnedNow);
         // A split run whose notes could not be held (lost, or every one refused) counts its asked decisions as lost.
         const asked = (noteSet ?? notes)?.decisions.length ?? 0;
-        const rememberOf = () => (asked > 0 ? { kept: facts.kept, lost: asked - facts.kept } : null);
+        const rememberOf = () => {
+          const all = asked + facts.heldOnly;
+          return all > 0 ? { kept: facts.kept, lost: all - facts.kept } : null;
+        };
         const cooldown = await cooldownNote(
           {
             store: deps.store,

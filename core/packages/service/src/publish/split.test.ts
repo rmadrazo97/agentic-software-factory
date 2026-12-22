@@ -317,6 +317,27 @@ describe('the split at publish (setting on, review-optional app, rules held)', (
     expect(rows(e, 'publish.done')).toEqual([expect.not.objectContaining({ remember: expect.anything() })]);
   });
 
+  it('6: notes held by an earlier publish still show in full when the answers are gone', async () => {
+    const e = await start();
+    await e.step(edit('b\n'));
+    const head = (await headOf(e, branchOf(e))) as string;
+    // The stored answers expire: this publish asks for no note, the branch still holds both.
+    e.store.texts.delete(e.run().answerTextId as string);
+    const r = await e.step(edit('c\n'), 'fix');
+    expect(changed(r)).toEqual(['src/a.ts']);
+    expect(await headOf(e, branchOf(e))).toBe(head);
+    expect((rows(e, 'context.held') as { headSha: string }[]).map((h) => h.headSha)).toEqual([head, head]);
+    expect(rows(e, 'publish.done')).toMatchObject([
+      { remember: { kept: 2, lost: 0 } },
+      { remember: { kept: 2, lost: 0 } },
+    ]);
+    const text = body(e);
+    expect(text).toContain('### It will remember');
+    expect(text).toContain(branchOf(e));
+    expect(text).toContain('Decided: Amounts are in euros.');
+    expect(text).toContain('- Asked: Which page?');
+  });
+
   it('a spec route: the decision is made at the spec step, the first publish, and the build follows it', async () => {
     const e = await start({ route: 'spec' });
     const spec = await e.step((f) => {
@@ -428,6 +449,23 @@ describe('23: the push order, and a redo', () => {
     await e.step(edit('b\n'));
     expect(await changedOn(e, e.appCommit, (await headOf(e, branchOf(e))) as string)).toEqual(NOTES);
     expect(rows(e, 'context.held_lost')).toEqual([]);
+  });
+
+  it('a later publish that crashed before its push: the branch at an earlier held head is pushed on from there', async () => {
+    const e = await start();
+    await e.step(edit('b\n'));
+    const branch = branchOf(e);
+    const head = (await headOf(e, branch)) as string;
+    const [first] = e.store.logs.filter((l) => l.event === 'context.held');
+    if (!first) throw new Error('no held row');
+    // A second publish wrote its row for a head it never pushed.
+    e.store.logs.push({ ...first, data: { branch, headSha: 'f'.repeat(40), codeHeadSha: 'e'.repeat(40) } });
+    const r = await e.step(edit('c\n'), 'fix');
+    expect(changed(r)).toEqual(['src/a.ts']);
+    expect(rows(e, 'context.held_lost')).toEqual([]);
+    expect(await headOf(e, branch)).toBe(head);
+    expect((rows(e, 'context.held').at(-1) as { headSha: string }).headSha).toBe(head);
+    expect(body(e)).toContain('in a second pull request after this one merges');
   });
 
   it('a crash between the two pushes: the redo adopts the held head and the code goes out', async () => {
