@@ -100,7 +100,80 @@ describe('AU-11: --instance picks the instance every command talks to', () => {
     expect(t.stderr()).toContain('is not an instance name');
   });
 
-  it('only leading options are read: a request’s text keeps --instance', () => {
+  // Quickstart round 3: `factory status --instance trial` (the flag after the command) read the
+  // default instance's files and acted on the live factory.
+  it('after the command, --instance picks the instance just as before it', async () => {
+    await moveToAcme();
+    for (const line of [
+      ['status', '--instance', 'acme'],
+      ['status', '--instance=acme'],
+    ]) {
+      t.out.length = 0;
+      expect(await t.run(...line), line.join(' ')).toBe(0);
+      expect(t.out[0]).toBe(`instance       acme (api ${port}, mcp 1, pg -; ~/.config/asf/instances/acme)`);
+    }
+    expect(t.server.callsOf('status')).toHaveLength(2); // the stub refuses the default's token
+    expect(await t.run('up', '--instance', 'acme')).toBe(0);
+    expect(t.scripts.at(-1)).toEqual({ path: '/fake/scripts/poc.sh', args: ['--instance', 'acme', 'up'] });
+  });
+
+  it('a nested command with --instance after it, and --json beside it, goes to that instance', async () => {
+    await moveToAcme();
+    expect(await t.run('status', '--json', '--instance', 'acme')).toBe(0);
+    expect(t.server.callsOf('status')).toHaveLength(1); // the stub refuses the default's token
+    t.err.length = 0;
+    await t.run('vm', 'toolchain', 'sync', '--instance', 'Acme');
+    expect(t.stderr()).toContain('is not an instance name');
+  });
+
+  it('a request with --instance after its text goes to that instance, and the text stays whole', async () => {
+    await moveToAcme();
+    t.server.on('request', () => ({ key: 'ASF-1', state: 'created' }));
+    expect(await t.run('request', '--app', 'my-app', 'add', 'a', 'flag', '--instance', 'acme')).toBe(0);
+    expect(t.server.callsOf('request')[0]?.body).toEqual({ app: 'my-app', text: 'add a flag' });
+  });
+
+  it('a late --instance wins over ASF_INSTANCE, like a leading one', async () => {
+    await env({ env: { ASF_INSTANCE: 'acme' } });
+    expect(await t.run('up', '--instance', 'default')).toBe(0);
+    expect(t.scripts.at(-1)).toEqual({ path: '/fake/scripts/poc.sh', args: ['--instance', 'default', 'up'] });
+  });
+
+  it('two different names are refused before anything runs; the same name twice is fine', async () => {
+    await moveToAcme();
+    expect(await t.run('--instance', 'acme', 'status', '--instance', 'default')).toBe(2);
+    expect(t.stderr()).toContain('--instance is given twice, as "acme" and "default"');
+    expect(await t.run('--instance', 'acme', 'up', '--instance', 'other')).toBe(2);
+    expect(t.scripts).toHaveLength(0);
+    expect(t.server.calls).toHaveLength(0);
+    expect(await t.run('--instance', 'acme', 'status', '--instance', 'acme')).toBe(0);
+  });
+
+  it('two different names in one place are refused too, before or after the command', async () => {
+    for (const line of [
+      ['--instance', 'acme', '--instance', 'default', 'status'],
+      ['status', '--instance', 'acme', '--instance=default'],
+    ]) {
+      t.err.length = 0;
+      expect(await t.run(...line), line.join(' ')).toBe(2);
+      expect(t.stderr()).toContain('--instance is given twice, as "acme" and "default"');
+    }
+    expect(t.server.calls).toHaveLength(0);
+  });
+
+  it('after `--`, --instance is a request’s text', async () => {
+    t.server.on('request', () => ({ key: 'ASF-1', state: 'created' }));
+    expect(await t.run('request', '--app', 'my-app', '--', 'fix', '--instance', 'parsing')).toBe(0);
+    expect(t.server.callsOf('request')[0]?.body).toEqual({ app: 'my-app', text: 'fix --instance parsing' });
+  });
+
+  it('a bad name after the command is refused too', async () => {
+    expect(await t.run('status', '--instance', 'Acme')).toBe(2);
+    expect(t.stderr()).toContain('is not an instance name');
+    expect(t.server.calls).toHaveLength(0);
+  });
+
+  it('only leading options are split off here: a later --instance is left to commander', () => {
     expect(splitInstanceFlag(['--instance', 'acme', 'status'])).toEqual({ flag: 'acme', rest: ['status'] });
     expect(splitInstanceFlag(['--instance=acme', 'up', '--all'])).toEqual({ flag: 'acme', rest: ['up', '--all'] });
     expect(splitInstanceFlag(['request', 'add', '--instance', 'flag'])).toEqual({

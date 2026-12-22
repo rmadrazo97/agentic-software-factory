@@ -14,7 +14,8 @@
 # the first: its own folders (~/.config/asf/instances/<name>, ~/.local/share/asf/instances/<name>),
 # VM asf-<name>, user services, Postgres and the first free port block (7471-7474, 7481-7484, …:
 # API, MCP, accept page, then the Postgres socket number). Without it: instance `default`, today's
-# install. A port another instance claims is refused with that instance named.
+# install. A port another instance claims is refused with that instance named. The flag may come
+# anywhere on the line (also `--instance=<name>`); two different names are refused.
 #
 # Decision 93: --slots <n> (or ASF_VM_SLOTS), 1 to 4, is how many steps may be live at once: one
 # Lima VM per slot. Slot 1 is the VM above; slot k is VM asf-<k> (asf-<k>-<name> for a named
@@ -175,6 +176,9 @@ autopilot_flag=0
 slots_arg="${ASF_VM_SLOTS:-}"
 pending=()
 step_no=0
+# AU-11 (#18): the --instance name this line gave, if any.
+instance_picked=''
+instance_arg=''
 
 usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}" >&2
@@ -248,12 +252,23 @@ while [ "$#" -gt 0 ]; do
       slots_arg=$2
       shift
       ;;
-    --instance)
-      # AU-11 (#18): another factory on this machine (its folders, VM, services and ports).
-      if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
-      ASF_INSTANCE=$2
+    --instance | --instance=*)
+      # AU-11 (#18): another factory on this machine (its folders, VM, services and ports). Read
+      # anywhere on the line; two different names are refused.
+      if [ "$1" = --instance ]; then
+        if [ "$#" -lt 2 ] || [ -z "$2" ]; then asf_die "--instance needs a name"; fi
+        instance_arg=$2
+        shift
+      else
+        instance_arg=${1#--instance=}
+        [ -n "$instance_arg" ] || asf_die "--instance needs a name"
+      fi
+      if [ -n "$instance_picked" ] && [ "$instance_picked" != "$instance_arg" ]; then
+        asf_die "--instance is given twice, as '$instance_picked' and '$instance_arg': give one"
+      fi
+      instance_picked=$instance_arg
+      ASF_INSTANCE=$instance_arg
       asf_instance_paths
-      shift
       ;;
     -h | --help) usage ;;
     *) usage ;;
