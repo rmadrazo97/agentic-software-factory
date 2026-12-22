@@ -126,6 +126,34 @@ describe('reviews', () => {
       body: '',
     });
   });
+
+  it('RV-4: keeps the author login, time and web page for the history, each only when well formed', () => {
+    const at = '2026-12-22T10:00:00Z';
+    const url = 'https://github.com/o/r/pull/3#pullrequestreview-80';
+    expect(
+      mapReview({ ...base, user: { id: 1001, login: 'octo-cat' }, state: 'APPROVED', submitted_at: at, html_url: url }),
+    ).toEqual({
+      id: 80,
+      authorId: 1001,
+      state: 'approved',
+      commitSha: 'a'.repeat(40),
+      body: 'Here is the body for the review.',
+      authorLogin: 'octo-cat',
+      submittedAt: new Date(at),
+      url,
+    });
+    for (const [login, submitted_at, html_url] of [
+      ['bad login/../x', 'yesterday', 'http://github.com/o/r'],
+      [42, null, 'javascript:alert(1)'],
+      ['', '2026-13-45T99:00:00Z', 'https://user:pw@github.com/o/r'],
+      [undefined, undefined, 'not a url'],
+    ]) {
+      const m = mapReview({ ...base, user: { id: 1001, login }, state: 'APPROVED', submitted_at, html_url });
+      expect(m).not.toHaveProperty('authorLogin');
+      expect(m).not.toHaveProperty('submittedAt');
+      expect(m).not.toHaveProperty('url');
+    }
+  });
 });
 
 describe('pull requests', () => {

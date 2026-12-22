@@ -262,6 +262,13 @@ export class GitHubEmulator {
   readonly mintedPermissions: Record<string, string>[] = [];
   /** Installation-token calls refused for a missing permission: `<method> <path> <permission>`. */
   readonly permissionRefusals: string[] = [];
+  /**
+   * Console reviews (RV-4): the review Apps (by client ID) installed on each repo (`installReviewApp`).
+   * A user token of any other client cannot post a review there.
+   */
+  private readonly reviewApps = new Map<string, Set<string>>();
+  /** Console reviews (RV-4): the body of every `POST .../pulls/{n}/reviews` with a user token, as sent. */
+  readonly reviewPosts: Record<string, unknown>[] = [];
 
   constructor(o: EmulatorOptions = {}) {
     this.appId = o.appId ?? 4242;
@@ -407,6 +414,39 @@ export class GitHubEmulator {
     await git(['update-ref', ref, sha], { gitDir: e.origin });
     this.activity(e, ref, before ?? ZERO, sha, before ? 'push' : 'branch_creation', authorId);
     return sha;
+  }
+
+  /** Console reviews (RV-4): installs the review App `clientId` on `repo`, or removes it (`on` false). */
+  installReviewApp(repo: Repo, clientId: string, on = true): void {
+    const k = this.key(repo);
+    const set = this.reviewApps.get(k) ?? new Set<string>();
+    if (on) set.add(clientId);
+    else set.delete(clientId);
+    this.reviewApps.set(k, set);
+  }
+
+  /** Console reviews (RV-4): an open pull request a person opened from `branch` (pushed with `pushAs`). */
+  addPull(repo: Repo, o: { branch: string; authorId: number; title: string }): number {
+    const e = this.repoOf(repo);
+    const p: EPr = {
+      number: this.nextPr++,
+      id: this.nextId++,
+      head: o.branch,
+      base: e.defaultBranch,
+      title: o.title,
+      body: '',
+      authorId: o.authorId,
+      state: 'open',
+      merged: false,
+      mergedAt: null,
+      mergeSha: null,
+      frozenHead: null,
+      draft: false,
+      touched: null,
+      updatedAtPinned: null,
+    };
+    e.prs.set(p.number, p);
+    return p.number;
   }
 
   addReview(
@@ -972,6 +1012,67 @@ export class GitHubEmulator {
     return [200, slice, headers];
   }
 
+  private reviewJson(e: ERepo, p: EPr, r: EReview): Record<string, unknown> {
+    return {
+      id: r.id,
+      user: { id: r.authorId, login: this.usersById.get(r.authorId)?.login ?? 'someone', type: 'User' },
+      state: r.state,
+      commit_id: r.commitId,
+      body: r.body,
+      submitted_at: r.at,
+      html_url: `https://github.com/${e.repo.owner}/${e.repo.name}/pull/${p.number}#pullrequestreview-${r.id}`,
+    };
+  }
+
+  /**
+   * Console reviews (RV-4): a person's review, as GitHub takes it from a GitHub App user token. The
+   * token's App must be installed on the repo (else 404 on a private repo, 403 on a public one); the
+   * pull request open and not the person's own; `commit_id` a commit of the pull request; a request
+   * for changes needs a body. Any refusal is a 422.
+   */
+  private async postUserReview(e: ERepo, p: EPr, ctx: Ctx): Promise<Reply> {
+    const auth = this.auth(ctx);
+    if (auth?.kind !== 'user') return [404, { message: 'Not Found' }];
+    const u = auth.user;
+    const installed = u.clientId !== null && (this.reviewApps.get(this.key(e.repo))?.has(u.clientId) ?? false);
+    if (!installed) {
+      return e.private ? [404, { message: 'Not Found' }] : [403, { message: 'Resource not accessible by integration' }];
+    }
+    this.reviewPosts.push({ ...ctx.body });
+    const unprocessable = (message: string): Reply => [422, { message: 'Unprocessable Entity', errors: [message] }];
+    const event = ctx.body.event;
+    const body = typeof ctx.body.body === 'string' ? ctx.body.body : '';
+    if (event !== 'APPROVE' && event !== 'REQUEST_CHANGES' && event !== 'COMMENT') {
+      return unprocessable('event is not valid');
+    }
+    if (p.state !== 'open') return unprocessable('Can not review a closed pull request');
+    if (p.authorId === u.id && event !== 'COMMENT') return unprocessable('Can not approve your own pull request');
+    if (event !== 'APPROVE' && body.trim() === '') return unprocessable('Review body is required');
+    const commit = ctx.body.commit_id;
+    const { head, baseTip } = await this.pullShas(e, p);
+    const isAncestor = async (tip: string): Promise<boolean> =>
+      (await git(['merge-base', '--is-ancestor', String(commit), tip], { gitDir: e.origin, check: false })).code === 0;
+    if (
+      typeof commit !== 'string' ||
+      !/^[0-9a-f]{40}$/.test(commit) ||
+      !(await isAncestor(head)) ||
+      (await isAncestor(baseTip))
+    ) {
+      return unprocessable('commit_id is not part of the pull request');
+    }
+    const state = event === 'APPROVE' ? 'APPROVED' : event === 'REQUEST_CHANGES' ? 'CHANGES_REQUESTED' : 'COMMENTED';
+    const r: EReview = {
+      id: this.nextId++,
+      authorId: u.id,
+      state,
+      commitId: commit,
+      body,
+      at: new Date().toISOString(),
+    };
+    e.reviews.set(p.number, [...(e.reviews.get(p.number) ?? []), r]);
+    return [200, this.reviewJson(e, p, r)];
+  }
+
   private async sha(e: ERepo, ref: string): Promise<string | null> {
     return revParse(e.origin, ref);
   }
@@ -1232,16 +1333,10 @@ export class GitHubEmulator {
         return this.page(ctx, await this.diffFiles(e, base, head));
       }
       if (sub === '/reviews' && method === 'GET') {
-        const rows = (e.reviews.get(p.number) ?? []).map((r) => ({
-          id: r.id,
-          user: { id: r.authorId, login: this.usersById.get(r.authorId)?.login ?? 'someone', type: 'User' },
-          state: r.state,
-          commit_id: r.commitId,
-          body: r.body,
-          submitted_at: r.at,
-        }));
+        const rows = (e.reviews.get(p.number) ?? []).map((r) => this.reviewJson(e, p, r));
         return this.page(ctx, rows);
       }
+      if (sub === '/reviews' && method === 'POST') return this.postUserReview(e, p, ctx);
       if (sub === '/comments' && method === 'GET') {
         const rows = (e.reviewComments.get(p.number) ?? []).map((c) => ({
           id: c.id,

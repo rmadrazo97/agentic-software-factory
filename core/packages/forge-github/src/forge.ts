@@ -22,6 +22,7 @@ import type {
   Repo,
   RepoAccess,
   Review,
+  ReviewSubmission,
   UserSessionClient,
 } from '@asf/seams';
 import { COLLABORATORS_LIMIT, FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from '@asf/seams';
@@ -38,6 +39,7 @@ import {
   classicBlocks,
   FACTORY_STATUS_PREFIX,
   failedRuns,
+  httpsUrl,
   mapBranchRules,
   mapFailures,
   mapPull,
@@ -48,7 +50,13 @@ import {
   withClassicBlocks,
 } from './mapping.js';
 import { checkOrg, checkRepo, isFactoryBranch, isLogin, isSha, isTreePath, isValidBranchName } from './names.js';
-import { type GitHubForgeOptions, REMOTE_DOOR_TOKEN_PREFIX, type ResolvedOptions, resolveOptions } from './options.js';
+import {
+  type GitHubForgeOptions,
+  REMOTE_DOOR_TOKEN_PREFIX,
+  REVIEW_TOKEN_PREFIX,
+  type ResolvedOptions,
+  resolveOptions,
+} from './options.js';
 import {
   advisoryOf,
   CODEOWNERS_MAX_BYTES,
@@ -115,6 +123,29 @@ function cut(s: string, n: number): string {
 }
 
 const TOKEN_RE = /^[A-Za-z0-9_]{8,255}$/;
+
+/** Console reviews (RV-4): a review token's shape, checked before any call: `ghu_` and sane characters. */
+function isReviewTokenShape(t: unknown): t is string {
+  return typeof t === 'string' && TOKEN_RE.test(t) && t.startsWith(REVIEW_TOKEN_PREFIX);
+}
+
+/**
+ * Console reviews (RV-4): a failed `POST .../reviews` with the person's token, as a fixed-text
+ * `ForgeError`. 401: the token. A rate limit. 422: GitHub refused the review. 403 or 404 (the pull
+ * request was just read with the App's token, so it exists): the review App cannot reach the
+ * repository. Anything else, a network failure or a timeout: `unavailable`.
+ */
+function reviewFailure(e: unknown): ForgeError {
+  const s = statusOf(e);
+  if (s === 401) return new ForgeError('bad-token', 'the review session was not accepted');
+  if (isHttpFailure(e) && isRateLimited(e))
+    return new ForgeError('rate-limited', 'GitHub: POST review was rate limited');
+  if (s === 422) return new ForgeError('review-rejected', 'GitHub: the review was refused');
+  if (s === 403 || s === 404) {
+    return new ForgeError('not-accessible', 'GitHub: the review App cannot reach the repository');
+  }
+  return new ForgeError('unavailable', `GitHub: POST review failed${s === null ? '' : ` (HTTP ${s})`}`);
+}
 
 export class GitHubForge implements Forge {
   private readonly o: ResolvedOptions;
@@ -661,10 +692,12 @@ export class GitHubForge implements Forge {
     // Review M3: conditional; `needsYou` reads every session pull request's reviews on each answer.
     const rows = await this.conditional.list<{
       id: number;
-      user: { id: number } | null;
+      user: { id: number; login?: unknown } | null;
       state: string;
       commit_id: string | null;
       body: string;
+      submitted_at?: unknown;
+      html_url?: unknown;
     }>(kit, 'GET reviews', 'GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews', {
       owner: r.owner,
       repo: r.name,
@@ -675,10 +708,12 @@ export class GitHubForge implements Forge {
     for (const row of rows) {
       const m = mapReview({
         id: row.id,
-        user: row.user ? { id: row.user.id } : null,
+        user: row.user ? { id: row.user.id, login: row.user.login } : null,
         state: row.state,
         commit_id: row.commit_id,
         body: row.body,
+        submitted_at: row.submitted_at,
+        html_url: row.html_url,
       });
       if (m) out.push(m);
     }
@@ -832,6 +867,7 @@ export class GitHubForge implements Forge {
     const clientId = res.headers['x-oauth-client-id'];
     if (typeof clientId !== 'string' || clientId !== identity.clientId) throw bad();
     if (this.o.clientId !== null && clientId === this.o.clientId) throw bad();
+    if (this.o.reviewClientId !== null && clientId === this.o.reviewClientId) throw bad();
     // An OAuth App token always names its scopes; the identity client is asked for none. A GitHub
     // App user token has no scopes (the header is absent or empty).
     const scopes = res.headers['x-oauth-scopes'];
@@ -876,12 +912,96 @@ export class GitHubForge implements Forge {
     if (typeof clientId !== 'string' || clientId !== remoteDoor) throw bad();
     if (this.o.clientId !== null && clientId === this.o.clientId) throw bad();
     if (this.o.identityClient !== null && clientId === this.o.identityClient.clientId) throw bad();
+    if (this.o.reviewClientId !== null && clientId === this.o.reviewClientId) throw bad();
     // A GitHub App user token has no scopes: the header is absent or empty.
     const scopes = res.headers['x-oauth-scopes'];
     if (scopes !== undefined && (typeof scopes !== 'string' || scopes.trim() !== '')) throw bad();
     const { id, login } = res.data;
     if (!Number.isInteger(id) || id <= 0 || typeof login !== 'string' || login.length === 0) throw bad();
     return { login, id };
+  }
+
+  /**
+   * Console reviews (RV-4): the twin of `verifyUserSession` for the review client. The token must be
+   * a GitHub App user token (`ghu_`) of the configured review App. Local first: the prefix, sane
+   * characters. Then one `GET /user` with it, no retry. Refused (`bad-token`) on any failure: when no
+   * review client is configured (without a call), when GitHub does not name the client
+   * (`x-oauth-client-id` missing: fail closed), names another one (the factory App, the identity
+   * client and the remote door client included), or reports any OAuth scope. A review token is never
+   * accepted as identity, and an identity token never as a review token. The token is never stored,
+   * logged or put into an error, and goes nowhere but `/user` and `submitReview`'s one call.
+   */
+  async verifyReviewSession(reviewToken: string): Promise<{ login: string; id: number }> {
+    const bad = (): ForgeError => new ForgeError('bad-token', 'the review session was not accepted');
+    const review = this.o.reviewClientId;
+    if (review === null) throw bad();
+    if (!isReviewTokenShape(reviewToken)) throw bad();
+    let res: Awaited<ReturnType<Kit['rest']['users']['getAuthenticated']>>;
+    try {
+      res = await this.userKit.rest.users.getAuthenticated({ headers: { authorization: `token ${reviewToken}` } });
+    } catch {
+      throw bad();
+    }
+    const clientId = res.headers['x-oauth-client-id'];
+    if (typeof clientId !== 'string' || clientId !== review) throw bad();
+    if (this.o.clientId !== null && clientId === this.o.clientId) throw bad();
+    if (this.o.identityClient !== null && clientId === this.o.identityClient.clientId) throw bad();
+    if (this.o.remoteDoorClientId !== null && clientId === this.o.remoteDoorClientId) throw bad();
+    // A GitHub App user token has no scopes: the header is absent or empty.
+    const scopes = res.headers['x-oauth-scopes'];
+    if (scopes !== undefined && (typeof scopes !== 'string' || scopes.trim() !== '')) throw bad();
+    const { id, login } = res.data;
+    if (!Number.isInteger(id) || id <= 0 || typeof login !== 'string' || login.length === 0) throw bad();
+    return { login, id };
+  }
+
+  /**
+   * Console reviews (RV-4): `POST /repos/{o}/{r}/pulls/{n}/reviews` with the person's review token,
+   * `commit_id` = `i.commitSha` and `event` APPROVE or REQUEST_CHANGES, once (no retry, no
+   * throttling queue holding the token). The note is sent as written: never cut (it goes out under
+   * the person's name), refused when over GitHub's limit. Before it, one read of the pull request with
+   * the App's own token: missing is `not-found`, not open is `review-rejected`; so a later 404 on the
+   * person's call means their review App cannot see the repository (`not-accessible`, as a 403
+   * "Resource not accessible by integration" does on a public one). GitHub's 422 (a commit not in the
+   * pull request, the person's own pull request, a request for changes without a note) is
+   * `review-rejected`. The error never holds the token, the note or GitHub's message.
+   */
+  async submitReview(r: Repo, n: number, i: ReviewSubmission): Promise<{ id: number; url: string }> {
+    checkRepo(r);
+    const bad = (): ForgeError => new ForgeError('bad-token', 'the review session was not accepted');
+    const rejected = (): ForgeError => new ForgeError('review-rejected', 'GitHub: the review was refused');
+    if (this.o.reviewClientId === null || !isReviewTokenShape(i.token)) throw bad();
+    if (!Number.isSafeInteger(n) || n <= 0) throw new ForgeError('not-found', 'pull request not found');
+    if (i.event !== 'APPROVE' && i.event !== 'REQUEST_CHANGES') throw rejected();
+    if (!isSha(i.commitSha)) throw rejected();
+    const body = i.body ?? '';
+    if (typeof body !== 'string' || body.length > TEXT_LIMITS.body) throw rejected();
+    if (i.event === 'REQUEST_CHANGES' && body.trim() === '') throw rejected();
+    const kit = this.kit(r);
+    const { data: pull } = await call('GET pull request', () =>
+      kit.rest.pulls.get({ owner: r.owner, repo: r.name, pull_number: n }),
+    );
+    if (pull.state !== 'open' || pull.merged) throw rejected();
+    let data: { id?: unknown; html_url?: unknown };
+    try {
+      ({ data } = await this.userKit.request('POST /repos/{owner}/{repo}/pulls/{pull_number}/reviews', {
+        owner: r.owner,
+        repo: r.name,
+        pull_number: n,
+        commit_id: i.commitSha,
+        event: i.event,
+        ...(body !== '' ? { body } : {}),
+        headers: { authorization: `token ${i.token}` },
+      }));
+    } catch (e) {
+      // Fixed text only: Octokit's error holds the request, with the token and the note.
+      throw reviewFailure(e);
+    }
+    const url = httpsUrl(data.html_url);
+    if (typeof data.id !== 'number' || !Number.isSafeInteger(data.id) || data.id <= 0 || url === null) {
+      throw new ForgeError('unavailable', 'GitHub: POST review answered off its shape');
+    }
+    return { id: data.id, url };
   }
 
   async installation(r: Repo): Promise<{ permissions: Record<string, string>; ownerId: number; private: boolean }> {

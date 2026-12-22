@@ -12,15 +12,30 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 /** Remote MCP door (spec 5.2): the remote door App and one of its user tokens, for the owner. */
 const REMOTE_DOOR_CLIENT_ID = 'Iv23liREMOTEDOOR';
 const REMOTE_DOOR_TOKEN = 'ghu_remoteDoorContractToken01';
+/** Console reviews (RV-4): the review App, installed on the repo, and a reviewer (not the owner) with its token. */
+const REVIEW_CLIENT_ID = 'Iv23liREVIEWAPP';
+const REVIEWER = { login: 'reviewer', id: 2002 } as const;
+const REVIEW_TOKEN = 'ghu_reviewContractToken0001';
 
 forgeContract('GitHubForge on nock fixtures', async () => {
-  const env = await makeEnv({ collaboratorsPageSize: 100, forge: { remoteDoorClientId: REMOTE_DOOR_CLIENT_ID } });
+  const env = await makeEnv({
+    collaboratorsPageSize: 100,
+    forge: { remoteDoorClientId: REMOTE_DOOR_CLIENT_ID, reviewClientId: REVIEW_CLIENT_ID },
+  });
   env.emu.addUser(REMOTE_DOOR_TOKEN, { ...OWNER }, { clientId: REMOTE_DOOR_CLIENT_ID });
+  env.emu.addUser(REVIEW_TOKEN, { ...REVIEWER }, { clientId: REVIEW_CLIENT_ID });
+  env.emu.installReviewApp(env.repo, REVIEW_CLIENT_ID);
   return {
     forge: env.forge,
     repo: env.repo,
     user: { token: OWNER_TOKEN, ...OWNER },
     remoteDoorUser: { token: REMOTE_DOOR_TOKEN, ...OWNER },
+    reviewUser: { token: REVIEW_TOKEN, ...REVIEWER },
+    arrangeReviewUserPr: async () => {
+      const branch = `reviewer-own-${Date.now()}`;
+      const headSha = await env.emu.pushAs(env.repo, branch, REVIEWER.id, { 'own.txt': 'own\n' });
+      return { n: env.emu.addPull(env.repo, { branch, authorId: REVIEWER.id, title: 'own' }), headSha };
+    },
     defaultBranchRules: {
       requiresPR: true,
       approvals: 1,
