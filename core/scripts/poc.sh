@@ -1146,9 +1146,13 @@ asf_unit_installed() { [ "$(asf_state_get user-service)" = installed ]; }
 # its deployment from the applied tree, so it is not judged here). Quickstart round 3: a user
 # service installed before the block existed restarted a refusing service every 30 s.
 asf_deploy_missing() {
+  local found=0 bom=$'\xEF\xBB\xBF'
   [ -f "$ASF_SERVICE_YAML" ] || return 1
   [ ! -f "$ASF_HOST_YAML" ] || return 1
-  grep -q '^deploy:' "$ASF_SERVICE_YAML" && return 1
+  # A top-level `deploy` key, quoted or not (a BOM before the first line too); an unreadable file
+  # (grep status 2) is not judged here.
+  grep -Eq "^($bom)?[\"']?deploy[\"']?[[:space:]]*:" "$ASF_SERVICE_YAML" || found=$?
+  [ "$found" = 1 ] || return 1
   printf '%s has no deploy block, and the service refuses to start without one (docs/quickstart.md step 4 adds it)\n' "$ASF_SERVICE_YAML"
 }
 

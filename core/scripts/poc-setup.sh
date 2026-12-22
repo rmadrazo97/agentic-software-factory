@@ -1152,7 +1152,8 @@ step_github() {
     cat <<EOF
    Create the factory's GitHub App. The page opens with these permissions filled in:
      Contents, Pull requests, Issues, Commit statuses: read and write. Checks, Metadata: read.
-     (Issues is for the tracker repo, where local mode files each request as an issue.)
+     (Issues: local mode files each request as an issue in your tracker repo, and an app set to
+     ask on its own issues needs it there. Install the App on selected repositories only.)
      Administration, Workflows, Secrets, Actions: none. Webhook: inactive.
    On the page:
      1. Type a name (App names are global, e.g. "asf-$(asf_state_get owner-login)").
@@ -1760,7 +1761,7 @@ step_service_config() {
       asf_ok "local mode (decision 80): the Lima VM, open egress, the seat route, your own repos only"
     elif [ "$out" = "ok no-deploy" ]; then
       asf_warn "no deploy block: this v0.6 service refuses to start without one (README §8.1)"
-      todo "add the local block (docs/getting-started/01-install-local.md step 6), or the cloud deploy block (README §8.2)"
+      todo "add the local block (docs/quickstart.md step 4), or the cloud deploy block (README §8.2)"
     fi
   else
     asf_warn "the service refuses it: $out"

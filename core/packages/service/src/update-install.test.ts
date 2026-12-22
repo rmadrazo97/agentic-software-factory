@@ -575,9 +575,27 @@ describe('no deploy block yet: every start path says so, and the user service wa
     expect(r.out).not.toContain('EXEC service');
   });
 
-  it('an OFS install (host.yaml beside it) is not judged here', async () => {
+  it('an OFS install (host.yaml beside it) is not judged here: the service starts', async () => {
     await writeFile(join(home, '.config/asf/host.yaml'), 'version: 1\n');
     const r = await sh('asf_poc_main run-service');
+    expect(r.code, r.out).toBe(0);
     expect(r.out).not.toContain(NO_DEPLOY);
+    expect(r.out).toContain('EXEC service');
+  });
+
+  it('reads a top-level deploy key in any common form; a nested one does not count', async () => {
+    const forms: [string, boolean][] = [
+      ['version: 1\r\ndeploy:\r\n  mode: local\r\n', true],
+      ['version: 1\ndeploy: { mode: local }\n', true],
+      ['"deploy":\n  mode: local\n', true],
+      ["'deploy' :\n  mode: local\n", true],
+      ['\uFEFFdeploy:\n  mode: local\n', true],
+      ['run:\n  deploy:\n    mode: local\n', false],
+    ];
+    for (const [text, present] of forms) {
+      await writeFile(join(home, '.config/asf/service.yaml'), text);
+      const r = await sh('asf_deploy_missing || echo PRESENT');
+      expect(r.out.includes('PRESENT'), JSON.stringify(text)).toBe(present);
+    }
   });
 });
