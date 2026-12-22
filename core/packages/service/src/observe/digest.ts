@@ -524,7 +524,7 @@ async function revertsOrNull(
  * "Needs you" as the reader's door sees it (`needsYou`), cut to key, app, kind and age: never a
  * title. Rows keep the action's order; the total adds the briefs and raised items beyond the
  * action's own rows. Age: days
- * since the item's last state move; a session row with no item key has no age source and reads 0.
+ * since the item's last state move (a `context-pr` row: since its wait began); a session row with no item key has no age source and reads 0.
  * The sweep is shared with the other builds of the door (`share`); the ages are this build's own.
  */
 async function needsYou(
@@ -542,13 +542,22 @@ async function needsYou(
   const rows: DigestView['needsYou'] = await Promise.all(
     out.rows
       .slice(0, DIGEST_NEEDS_YOU_MAX)
-      .map(async (r) => ({ key: keyOf(r), app: r.app, kind: r.kind, ageDays: await ageDays(ctx, keyOf(r), now) })),
+      .map(async (r) => ({ key: keyOf(r), app: r.app, kind: r.kind, ageDays: await rowAgeDays(ctx, r, now) })),
   );
   return { rows, total };
 }
 
 function keyOf(r: NeedsYouRow): string | null {
   return r.key !== null && WorkItemKeySchema.safeParse(r.key).success ? r.key : null;
+}
+
+/**
+ * A row's age. Context pull request split (3.7): a `context-pr` row is as old as its wait (`since`:
+ * the open, or the loss), never its item's last move, which was the code merge.
+ */
+async function rowAgeDays(ctx: DigestContext, r: NeedsYouRow, now: Date): Promise<number> {
+  if (r.kind === 'context-pr') return Math.max(0, Math.floor((now.getTime() - Date.parse(r.since)) / DAY_MS));
+  return ageDays(ctx, keyOf(r), now);
 }
 
 async function ageDays(ctx: DigestContext, key: string | null, now: Date): Promise<number> {
