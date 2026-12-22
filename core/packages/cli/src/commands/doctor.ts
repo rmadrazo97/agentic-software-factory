@@ -5,12 +5,14 @@
 // GitHub's API does not show (the callback URLs, wildcard matching) is listed for a look by hand.
 // Remote MCP door P5: with an `mcp.public` block, the block, the public listener on loopback, the
 // remote door App, and a client-secret file left behind (`remote-mcp.ts`).
+// Console reviews RV-8: with `reviewApp` set, the six `review.*` rows (`setup-review.ts`).
 import { lstat } from 'node:fs/promises';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line } from '../render.js';
 import type { DoctorOptions, DoctorRow } from './doctor-row.js';
 import { remoteMcpDoctorRows } from './remote-mcp.js';
+import { reviewDoctorRows } from './setup-review.js';
 import {
   appSettingsUrl,
   LOOPBACK_CALLBACKS,
@@ -141,6 +143,8 @@ export async function doctorRows(deps: CliDeps, o: DoctorOptions = {}): Promise<
   // Remote MCP door (spec 6, 9.2): rows only when a file has the mcp.public block, or its secret
   // file is still here; a default install sees the same rows as before.
   rows.push(...(await remoteMcpDoctorRows(deps, facts, o)));
+  // The review App (SA/RV spec 4.4): rows only when a file has reviewApp, or its secret file is here.
+  rows.push(...(await reviewDoctorRows(deps, facts, o)));
   return rows;
 }
 

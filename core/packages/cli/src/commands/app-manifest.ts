@@ -23,8 +23,8 @@ export interface ManifestLabels {
 export const ClientIdSchema = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/);
 /** The manifest code GitHub puts in the redirect (opaque, short-lived, single-use). */
 const CodeSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-/** A GitHub App's client secret (40 hex characters today; kept loose). */
-export const SecretSchema = z.string().regex(/^[A-Za-z0-9._-]{8,256}$/);
+/** A GitHub App's client secret (40 hex characters today; kept loose, within the console reader's 20-255). */
+export const SecretSchema = z.string().regex(/^[A-Za-z0-9._-]{20,255}$/);
 
 /**
  * What the conversion answers that setup keeps. `pem` and `webhook_secret` are not in it: zod drops
