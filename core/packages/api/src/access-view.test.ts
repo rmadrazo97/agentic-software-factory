@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ACCESS_GITHUB_ROLES,
   ACCESS_LIMITS,
+  ACCESS_REFUSED_ACTIONS,
+  ACCESS_REFUSED_RULES,
   ACCESS_SIGN_IN_KINDS,
   AccessChecksInputSchema,
   AccessChecksOutputSchema,
@@ -14,6 +16,7 @@ import {
   LOOPBACK_CALLBACKS,
 } from './access-view.js';
 import { ACTION_NAMES, MCP_SESSION_ACTION_NAMES, OPTIONAL_ACTIONS } from './actions.js';
+import { LOG_EVENTS } from './events.js';
 import { GitHubAppSlugSchema, IdentityAppSchema, ReviewAppSchema } from './host.js';
 import { ACTION_ROLES, GITHUB_ROLES } from './roles.js';
 
@@ -253,6 +256,16 @@ describe('accessDecisions', () => {
     expect(r({ role: 'none' })).toBe(false);
     expect(r({ actor: 'person:abc' })).toBe(false);
     expect(r({ key: '#12' })).toBe(false);
+  });
+
+  it('a refusal row takes every check and action the stored refusal events can hold', () => {
+    const rules = new Set<string>(ACCESS_REFUSED_RULES);
+    for (const e of ['brief.refused', 'decision.refused', 'request.refused'] as const) {
+      for (const c of LOG_EVENTS[e].shape.check.options) expect(rules.has(c), `${e} ${c}`).toBe(true);
+    }
+    const actions = new Set<string>(ACCESS_REFUSED_ACTIONS);
+    for (const a of LOG_EVENTS['decision.refused'].shape.action.options) expect(actions.has(a), a).toBe(true);
+    expect(actions.has('accept') && actions.has('request')).toBe(true);
   });
 
   it('caps the rows', () => {
