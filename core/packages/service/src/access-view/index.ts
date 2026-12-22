@@ -154,10 +154,19 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
   const probe = createDeviceFlowProbe({ fetch: deps.fetch ?? ((u, i) => fetch(u, i)), now });
 
   // ---- GitHub's answers, as this module last saw them ----
+  // Settled once per call, after all its reads: any failed read in the call keeps GitHub
+  // `not-answering` (its `since` the first failure), so the order parallel reads finish in never
+  // flips it, and one repository that always fails does not make it flicker.
   let failingSince: number | null = null;
-  const sawGitHub = (ok: boolean): void => {
-    if (ok) failingSince = null;
-    else if (failingSince === null) failingSince = now();
+  /** What one call's reads saw. */
+  interface Seen1 {
+    ok: boolean;
+    failed: boolean;
+  }
+  const settle = (b: Seen1): void => {
+    if (b.failed) {
+      if (failingSince === null) failingSince = now();
+    } else if (b.ok) failingSince = null;
   };
 
   // ---- collaborator lists: 60 s, single-flight, the last good one kept 24 h ----
@@ -174,7 +183,14 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
     return l;
   }
 
-  async function listOf(repo: Repo): Promise<ListReading> {
+  async function listOf(repo: Repo, b: Seen1): Promise<ListReading> {
+    const r = await listRead(repo);
+    if (r.state === 'ok') b.ok = true;
+    else b.failed = true;
+    return r;
+  }
+
+  async function listRead(repo: Repo): Promise<ListReading> {
     const key = repoKey(repo);
     const started = now();
     const hit = lists.get(key);
@@ -187,10 +203,8 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
       try {
         const list = cleanList(await read.call(deps.forge, repo), started);
         lists.set(key, list);
-        sawGitHub(true);
         return { state: 'ok', list };
       } catch {
-        sawGitHub(false);
         deps.log.warn('access.collaborators_unreadable');
         return { state: 'unreadable', last: lastGood(key, started) };
       }
@@ -227,15 +241,15 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
   }
 
   /** The repositories `viewer` holds `read` or more on (cached role reads; the owner reads none). */
-  async function seenBy(viewer: Viewer): Promise<Seen> {
+  async function seenBy(viewer: Viewer, b: Seen1): Promise<Seen> {
     const all = allShown();
     const appNames = all.flatMap((s) => (s.app === null ? [] : [s.app]));
     if (viewer.kind === 'owner') return { shown: all, hiddenApps: 0, apps: new Set(appNames), unconfigured: true };
     const held = await Promise.all(
       all.map(async (s) => {
         const r = await deps.roles.roleFor(viewer.id, s.repo, { cached: true });
-        if (r.kind === 'unreadable') sawGitHub(false);
-        else if (r.kind === 'role' || r.kind === 'none') sawGitHub(true);
+        if (r.kind === 'unreadable') b.failed = true;
+        else if (r.kind === 'role' || r.kind === 'none') b.ok = true;
         return r.kind === 'role' ? r.role : null;
       }),
     );
@@ -252,9 +266,9 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
   }
 
   /** Forge ID → login, from the lists of the repositories shown (and the owner). */
-  async function loginsOf(shown: readonly Shown[]): Promise<Map<number, string>> {
+  async function loginsOf(shown: readonly Shown[], b: Seen1): Promise<Map<number, string>> {
     const out = new Map<number, string>([[deps.owner.id, deps.owner.login]]);
-    const read = await Promise.all(shown.map((s) => listOf(s.repo)));
+    const read = await Promise.all(shown.map((s) => listOf(s.repo, b)));
     for (const r of read) {
       const list = r.state === 'ok' ? r.list : r.last;
       for (const p of list?.people ?? []) if (!out.has(p.id)) out.set(p.id, p.login);
@@ -275,10 +289,12 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
       // Switch off: the owner only, and nothing is read from GitHub.
       return { fromGitHub: false, owner, readAt: null, apps: [], people: [], hiddenApps: 0, more: false };
     }
-    const seen = await seenBy(viewer);
+    const b: Seen1 = { ok: false, failed: false };
+    const seen = await seenBy(viewer, b);
     let more = seen.shown.length > ACCESS_LIMITS.apps;
     const shown = seen.shown.slice(0, ACCESS_LIMITS.apps);
-    const read = await Promise.all(shown.map((s) => listOf(s.repo)));
+    const read = await Promise.all(shown.map((s) => listOf(s.repo, b)));
+    settle(b);
 
     const apps: AccessApp[] = [];
     const byId = new Map<number, AccessPerson>();
@@ -370,11 +386,13 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
     const limit = Math.min(input.limit ?? DECISIONS_DEFAULT, ACCESS_LIMITS.decisions);
     const want = input.person?.toLowerCase();
     // Switch off: no forge call; only the owner is named.
+    const b: Seen1 = { ok: false, failed: false };
     const seen: Seen = on
-      ? await seenBy(viewer)
+      ? await seenBy(viewer, b)
       : { shown: [], hiddenApps: 0, apps: new Set(Object.keys(deps.apps() ?? {})), unconfigured: true };
     const configured = new Set(Object.keys(deps.apps() ?? {}));
-    const logins = on ? await loginsOf(seen.shown) : new Map([[deps.owner.id, deps.owner.login]]);
+    const logins = on ? await loginsOf(seen.shown, b) : new Map([[deps.owner.id, deps.owner.login]]);
+    if (on) settle(b);
 
     const log = await deps.store.recentLog({ events: DECISION_EVENTS, limit: DECISIONS_READ });
     const itemIds = [...new Set(log.flatMap((r) => (r.workItemId === null ? [] : [r.workItemId])))];
@@ -395,7 +413,17 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
       }
       return p;
     };
-    const sees = (app: string): boolean => (configured.has(app) ? seen.apps.has(app) : seen.unconfigured);
+    /**
+     * Whether the viewer sees a row of `app`. A row that names an item or a run whose app is not
+     * known (an item gone, a run-only row) is shown in the full view only (fail closed); a row that
+     * names neither is factory-wide (the gate checked the control repository).
+     */
+    const sees = (app: string | undefined, r: RunLogEntry): boolean => {
+      if (app === undefined) return r.workItemId === null && r.runId === null ? true : seen.unconfigured;
+      return configured.has(app) ? seen.apps.has(app) : seen.unconfigured;
+    };
+    /** Newer rows that one act wrote beside an older one (see `companionOf`), by actor and item. */
+    const acts = new Map<string, number>();
 
     const rows: AccessDecisionRow[] = [];
     let hidden = 0;
@@ -404,19 +432,29 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
     for (const r of log) {
       const meaning = meaningOf(r);
       if (meaning === null) continue;
-      const item = r.workItemId === null ? undefined : items.get(r.workItemId);
-      const app = item?.app ?? meaning.app;
-      if (app !== undefined && !sees(app)) {
-        hidden++;
-        continue;
+      // One act, one row: a cancel writes `item.cancelled` beside its run's `kill_switch` or the
+      // agent item's `raise.closed`; `kill {all}` writes `kill_switch` beside `factory.paused`.
+      const pair = companionOf(r);
+      const actKey = `${r.actor}|${r.workItemId ?? ''}|`;
+      if (pair.part !== undefined) {
+        const at = acts.get(actKey + pair.part);
+        if (at !== undefined && at - r.at.getTime() <= ONE_ACT_MS) continue;
       }
+      if (pair.whole !== undefined) acts.set(actKey + pair.whole, r.at.getTime());
+
       const door = doorOfActor(r.actor);
       if (door === null) {
         // `service`: a refusal of someone the log does not name (a stranger gets no opaque ID).
+        // Counted apart, never folded into `hidden` (which means "on apps you hold no role on").
         if (meaning.verb === 'refused' && want === undefined) unnamedRefusals++;
         continue;
       }
-      if (rows.length >= limit) continue;
+      const item = r.workItemId === null ? undefined : items.get(r.workItemId);
+      const app = item?.app ?? meaning.app;
+      if (!sees(app, r)) {
+        hidden++;
+        continue;
+      }
       const forgeId = await forgeIdOf(r);
       const isOwner = forgeId === deps.owner.id;
       // Switch off: the owner decides alone; anything else is not listed (a refusal is counted).
@@ -424,6 +462,7 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
         if (meaning.verb === 'refused' && want === undefined) unnamedRefusals++;
         continue;
       }
+      if (rows.length >= limit) continue;
       const login = forgeId === null ? null : (logins.get(forgeId) ?? null);
       if (want !== undefined && login?.toLowerCase() !== want) continue;
       const role = roleOf(r, on, isOwner);
@@ -451,6 +490,26 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
     checks: () => checks(),
     decisions,
   };
+}
+
+/** How far apart (ms) two rows of one act may be: they are written in one call, usually one transaction. */
+const ONE_ACT_MS = 60_000;
+
+/**
+ * The rows one act writes beside each other, newest first: `whole` is the row that names the act,
+ * `part` a row of the same actor and item it wrote just before (dropped from the list).
+ */
+function companionOf(r: RunLogEntry): { whole?: string; part?: string } {
+  if (r.event === 'item.cancelled') return { whole: 'cancel' };
+  if (r.event === 'raise.closed') return { part: 'cancel' };
+  if (r.event === 'kill_switch') {
+    const scope = (r.data as { scope?: unknown }).scope;
+    if (scope === 'run') return { part: 'cancel' };
+    if (scope === 'factory') return { whole: 'kill-all' };
+    return {};
+  }
+  if (r.event === 'factory.paused') return { part: 'kill-all' };
+  return {};
 }
 
 /** The role a row was judged on: its `access.role`, the approver's at a merge, or `owner`. */

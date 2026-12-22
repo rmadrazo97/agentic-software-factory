@@ -295,6 +295,24 @@ describe('accessPeople', () => {
     expect((await view.checks({}, cli(), null)).since).toBeUndefined();
   });
 
+  it('GitHub stays not-answering while any read of a call fails, whichever finishes last', async () => {
+    const h = harness();
+    // The first repo in the list fails; the two after it answer.
+    h.set.lists({ ...LISTS, 'factory-control': 'fail' });
+    const view = createAccessView(h.deps);
+    await view.people({}, cli(), null);
+    const first = AccessChecksOutputSchema.parse(await view.checks({}, cli(), null));
+    expect(first).toMatchObject({ github: 'not-answering' });
+    h.clock.t += PEOPLE_CACHE_MS;
+    await view.people({}, cli(), null);
+    // Still failing: the same `since`, no flicker.
+    expect(await view.checks({}, cli(), null)).toEqual(first);
+    // Switch off: no read, so no change either way.
+    h.set.on(false);
+    await view.people({}, cli(), null);
+    expect(await view.checks({}, cli(), null)).toEqual(first);
+  });
+
   it('a forge with no collaborators read: every repo unreadable (fail closed)', async () => {
     const h = harness({ forge: {} });
     const out = AccessPeopleOutputSchema.parse(await createAccessView(h.deps).people({}, cli(), null));
@@ -588,6 +606,73 @@ describe('accessDecisions', () => {
     // The stranger's and the other person's refusals: counted, never named.
     expect(out.unnamedRefusals).toBe(2);
     expect(out.hidden).toBe(0);
+  });
+
+  it('a stranger’s refusal on a hidden app counts as unnamed, not hidden; limit does not move the counts', async () => {
+    const h = harness();
+    h.set.lists(LISTS);
+    h.set.log([
+      row(
+        'decision.refused',
+        { action: 'retry', check: 'not-owner', unverified: true, door: 'cli' },
+        'service',
+        ITEM_L,
+      ),
+      row('decision.refused', { action: 'retry', check: 'not-owner' }, `person:${WREN_P}@cli`, ITEM_B),
+      row('brief.accepted', acceptData('admin'), `person:${OWNER_P}@cli`, ITEM_B),
+      row('brief.accepted', acceptData('admin'), `person:${OWNER_P}@cli`, ITEM_L),
+    ]);
+    h.set.roles({ [WREN.id]: { 'factory-control': 'read', 'bakery-site': 'write', ledger: null } });
+    const view = createAccessView(h.deps);
+    const viewer = AccessDecisionsOutputSchema.parse(await view.decisions({}, cli(WREN), WREN));
+    expect(viewer).toMatchObject({ hidden: 1, unnamedRefusals: 1 });
+    h.set.on(false);
+    const all = AccessDecisionsOutputSchema.parse(await view.decisions({}, cli(), null));
+    const one = AccessDecisionsOutputSchema.parse(await view.decisions({ limit: 1 }, cli(), null));
+    expect(all.unnamedRefusals).toBe(2);
+    expect(one.unnamedRefusals).toBe(2);
+    expect(one.rows.length).toBe(1);
+  });
+
+  it('a row whose item is gone, or that names a run only, is shown in the full view only', async () => {
+    const h = harness();
+    h.set.lists(LISTS);
+    const gone = '77777777-7777-4777-8777-777777777777';
+    const runOnly = { ...row('run.answered', { count: 1 }, `person:${OWNER_P}@cli`), runId: gone };
+    h.set.log([
+      row('brief.adjusted', { mode: 'triage', version: 1, sha256: 'c'.repeat(64) }, `person:${OWNER_P}@cli`, gone),
+      runOnly,
+    ]);
+    h.set.roles({ [WREN.id]: { 'factory-control': 'read', 'bakery-site': 'write', ledger: 'read' } });
+    const view = createAccessView(h.deps);
+    const viewer = AccessDecisionsOutputSchema.parse(await view.decisions({}, cli(WREN), WREN));
+    expect(viewer.rows).toEqual([]);
+    expect(viewer.hidden).toBe(2);
+    const owner = AccessDecisionsOutputSchema.parse(await view.decisions({}, cli(), null));
+    expect(owner.rows.map((r) => [r.verb, r.app ?? null, r.key ?? null])).toEqual([
+      ['adjusted', null, null],
+      ['answered', null, null],
+    ]);
+  });
+
+  it('one act, one row: a cancel’s stop or close, and kill {all}’s pause, are not listed twice', async () => {
+    const h = harness();
+    h.set.lists(LISTS);
+    const owner = `person:${OWNER_P}@cli`;
+    h.set.log([
+      row('item.cancelled', { via: 'run' }, owner, ITEM_B, '2026-12-22T09:00:02.000Z'),
+      row('kill_switch', { scope: 'run', killLive: false }, owner, ITEM_B, '2026-12-22T09:00:01.000Z'),
+      row('item.cancelled', { via: 'close', reason: 'wrong' }, owner, ITEM_L, '2026-12-22T08:00:02.000Z'),
+      row('raise.closed', { reason: 'wrong' }, owner, ITEM_L, '2026-12-22T08:00:01.000Z'),
+      row('kill_switch', { scope: 'factory', killLive: true }, owner, null, '2026-12-22T07:00:02.000Z'),
+      row('factory.paused', { killLive: true }, owner, null, '2026-12-22T07:00:01.000Z'),
+      // A pause on its own, two hours after the kill: listed.
+      row('factory.paused', { killLive: false }, owner, null, '2026-12-22T05:00:00.000Z'),
+      // A kill of one item with no cancel beside it: listed.
+      row('kill_switch', { scope: 'run', killLive: true }, owner, ITEM_B, '2026-12-22T04:00:00.000Z'),
+    ]);
+    const out = AccessDecisionsOutputSchema.parse(await createAccessView(h.deps).decisions({}, cli(), null));
+    expect(out.rows.map((r) => r.verb)).toEqual(['cancelled', 'cancelled', 'stopped', 'paused', 'stopped']);
   });
 
   it('a stored row off its shape is skipped, never a failed read', async () => {
