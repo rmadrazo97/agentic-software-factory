@@ -15,6 +15,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
 - A role counts only for a confirmed collaborator. On a public repo GitHub answers `read` for any account, so `read` counts only when the collaborator check answers 204. The role comes from `user.permissions`, never from the legacy `permission` field or `role_name`.
 - A change (a decision, run control, a request) reads the role live from GitHub. A read may reuse an answer for at most 60 s. If GitHub cannot be read, the action is refused. The owner's stop (`kill`, `pause`) from the CLI falls back to the door token after at most 5 s; the owner's stop from the console needs GitHub.
 - A person's GitHub token only proves who they are. The sign-in App has no permission. The factory never acts with a person's token: runs, pushes and merges use the factory App. No GitHub user token goes into the VM, a prompt, a log or the database.
+- The public MCP listener (`mcp.public`, the remote MCP door) serves fields only and changes nothing unless the owner's policy says otherwise. It takes only the remote door App's tokens. It never takes a run token. The remote door App is this factory's own: no permission, not installed anywhere, never the sign-in App or the factory App. Its client secret stays in the owner's chat connector; the service never holds it. The token comes from GitHub, not from the factory (owner decision D1). The listener is off unless the host file has the block, and it is owner-only today.
 - The sign-in App's client secret stays on the console host, in a 0600 file. It is sent only to GitHub. `factory setup signin` asks for it and writes it; `factory login` and `factory logout` never read it, so `factory logout` deletes the local sign-in and cannot revoke it at GitHub.
 
 ## Open today
@@ -27,6 +28,10 @@ From the security review of 2026-12-12 (design only, except where it says "today
 - **Evidence from the build sandbox is not proof.** The builder writes the test and controls that sandbox. Only CI on the commit counts.
 - **Request text can carry instructions,** and triage's rewording does not remove them. Later steps must treat a brief as data.
 - **The bare CLI token still acts as the owner** for `request`, `retry`, `close`, `resume`, `onboard`, `replay`, `undo` and `settingsPropose`, and `kill` and `close` cover most of what `cancel` does. `answer` is also open on the Slack DM and MCP doors, where the door token or session answers as the owner. The MCP door now admits only the configured owner's session.
+- **A stolen remote door token works for 8 hours,** or 6 months with the refresh token and the client secret Anthropic holds. Revoke the App's authorization at GitHub: every token dies within 60 s.
+- **Cloudflare reads the remote door's traffic,** bearers included, as it does the console's.
+- **Six made-up `ghu_` bearers a minute keep the owner out of the remote door** while their token is new (it is renewed every 8 hours): each takes one of the 6 GitHub checks a minute. A token that passed in the last 24 h is not affected. Limiting the Access bypass to Anthropic's ranges narrows who can send them; nothing in code stops it.
+- **Text the owner's chat reads elsewhere** (mail, documents) can make it call the remote door's three read tools. It cannot change anything there.
 - **Do not turn `access.fromGitHub` on yet.** What is merged reads roles, but these gaps are still open:
   - The console sends its reads with its own key and no person, so they get the owner's full view.
   - `request`, `retry`, `close`, `onboard`, `settingsPropose` and `whoami` still use the decision-60 level (below). That level is read on the control repo, so a control-repo writer can `request`, `retry`, `close` and `onboard` on any app, and a reader can `request` on any app.
@@ -41,7 +46,6 @@ From the security review of 2026-12-12 (design only, except where it says "today
   - Every existing collaborator with write on an app's repo can decide on that app's items the owner asked for the day the switch turns on, and every control-repo writer can request, retry, close and onboard on any app. Check the collaborator lists first.
 
 ## Solve before building these
-- **Remote MCP door:** a token per person and per deployment, from that person's GitHub sign-in to this factory's own sign-in App (never shared with another factory), HTTPS, limits, and no agent-written text by default. The person's chat app may also hold their mail.
 - **Approve, accept or undo from chat or the console:** needs its own reason to merge and its own decision. Decision 24a covers accept, adjust and cancel only.
 - **Blueprints that run the engine:** the service, not the file, decides what a blueprint may do (read, change, ship). A file must not be able to give itself the right to ship, skip the review, or rename a builder so it checks its own work.
 - **Agents proposing blueprints or prompts:** list the protected files first, including prompts shared with the security check.

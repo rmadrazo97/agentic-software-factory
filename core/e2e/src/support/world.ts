@@ -15,6 +15,7 @@ import {
   createApiClient,
   type DraftBrief,
   LOCAL_FILES,
+  MCP_PUBLIC_ISSUER,
   type Repo,
   type ReviewBrief,
   type StepReport,
@@ -57,6 +58,7 @@ import {
 } from './key-route.js';
 import { FakeModelApi } from './model-api.js';
 import { corePackFiles, lockText, publishNewProductPack, publishPack, publishSecurityPack } from './pack.js';
+import { IDENTITY_CLIENT_ID, PUBLIC_ORIGIN, REMOTE_CLIENT_ID, RemoteDoorIdp } from './remote-mcp.js';
 import { APP, appFiles, E2E_ROUTE, type E2eRoute, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
 import { ScriptedSandbox } from './sandbox.js';
 import { ColocatedSeatHost, SEAT, SEAT_PORT, type SeatRunnerRig, userModeSeatRunner } from './seat.js';
@@ -268,6 +270,12 @@ export interface WorldOptions extends FactoryOptions {
   /** v0.3 §3.6: an `oauth` block naming a loopback fake IdP (the MCP door's owner sessions). */
   oauth?: boolean;
   /**
+   * Remote MCP door (spec 3.1): an `mcp.public` block (GitHub as `oauth.issuer`, the sign-in App,
+   * the remote door App) and a loopback fake of GitHub for the remote door App, whose issuer the
+   * public listener's metadata names (`StartOptions.mcpPublicIssuer`). Not with `oauth`.
+   */
+  remoteMcp?: boolean;
+  /**
    * v0.4: the `OTEL_*` variables the service is started with (as `main` reads them), e.g. the
    * collector fake's endpoint. Absent: no endpoint, export off.
    */
@@ -387,6 +395,8 @@ export class World {
   readonly clock = new OffsetClock();
   /** v0.3: the fake authorization server, with `oauth`. */
   idp: FakeIdp | null = null;
+  /** Remote MCP door: GitHub for the remote door App, with `remoteMcp`. */
+  remoteIdp: RemoteDoorIdp | null = null;
   readonly repo: Repo;
   /** v0.8: the tracker repo (private, in `repoOwner`'s account). */
   readonly trackerRepo: Repo;
@@ -488,6 +498,10 @@ export class World {
     if (this.opts.oauth) {
       this.idp = await FakeIdp.forForge(this.forge, { clientId: OAUTH_CLIENT_ID, now: () => this.clock.now() });
     }
+    if (this.opts.remoteMcp) {
+      if (this.opts.oauth) throw new Error('remoteMcp names GitHub as oauth.issuer: not with oauth');
+      this.remoteIdp = await RemoteDoorIdp.start(this.forge, () => this.clock.now());
+    }
     await this.opts.prepare?.(this.forge);
     this.home = await mkdtemp(join(tmpdir(), 'asf-e2e-home-'));
     await mkdir(join(this.home, LOCAL_FILES.dir), { recursive: true, mode: 0o700 });
@@ -588,6 +602,14 @@ export class World {
       slackTeamApiTokenPath: join(this.home, LOCAL_FILES.slackTeamApiToken),
       workerId: 'asf-e2e',
       ...(this.idp ? { oauth: { issuer: this.idp.issuer, clientId: OAUTH_CLIENT_ID, mode: 'direct' } } : {}),
+      ...(this.remoteIdp
+        ? {
+            identityApp: { clientId: IDENTITY_CLIENT_ID, kind: 'github-app' },
+            oauth: { issuer: MCP_PUBLIC_ISSUER, clientId: IDENTITY_CLIENT_ID, mode: 'direct' },
+            // Port 0: the listener binds a free port; the tunnel stand-in is told the bound one.
+            mcp: { public: { url: PUBLIC_ORIGIN, clientId: REMOTE_CLIENT_ID, port: 0 } },
+          }
+        : {}),
       telemetry: otlp.settings,
       deploy: await this.deploy(),
     });
@@ -648,6 +670,7 @@ export class World {
         sessionPollSeconds: 0,
         log: this.log,
         ...(o.store ? { store: o.store } : {}),
+        ...(this.remoteIdp ? { mcpPublicIssuer: this.remoteIdp.issuer } : {}),
         ...o.options,
         // v0.8 agentic defence: the hooks route on a free port, the watch ticked by hand.
         defence: { hooksPort: 0, auto: false, ...o.options?.defence },
@@ -876,6 +899,7 @@ export class World {
     this.harness.cleanup();
     await this.forge.cleanup().catch(() => undefined);
     await this.idp?.close().catch(() => undefined);
+    await this.remoteIdp?.close().catch(() => undefined);
     await this.modelApi?.close().catch(() => undefined);
     if (this.home) await rm(this.home, { recursive: true, force: true });
     await this.db.drop().catch(() => undefined);

@@ -582,3 +582,142 @@ describe('decision 93: run.maxLiveSteps', () => {
     expect(parsed.vm.slots).toEqual([{ sshTarget: 'asf-ctl@asf-2-vm', sshKeyPath: '/k/vm-2' }]);
   });
 });
+
+describe('Remote MCP door (spec 3.1): mcp.public', () => {
+  const ISSUER = 'https://github.com/login/oauth';
+  const V = {
+    ...VALID,
+    identityApp: { clientId: 'Iv23liIDENTITY' },
+    oauth: { issuer: ISSUER, clientId: 'Iv23liIDENTITY', mode: 'direct' },
+  };
+  const PUB = { url: 'https://factory.example.com', clientId: 'Iv23liREMOTE' };
+
+  /** The refusal's fields and message (never a value). */
+  function refusal(raw: unknown): { code: string; fields: string[]; message: string } {
+    try {
+      parseServiceConfig(raw);
+    } catch (e) {
+      if (!(e instanceof ServiceConfigError)) throw e;
+      return { code: e.code, fields: e.fields, message: e.message };
+    }
+    throw new Error('accepted');
+  }
+
+  it('the block round-trips with its defaults; absent, nothing is set', () => {
+    const c = parseServiceConfig({ ...V, mcp: { public: PUB } });
+    expect(c.mcp).toEqual({
+      public: { url: 'https://factory.example.com', clientId: 'Iv23liREMOTE', port: 7465, origins: [] },
+    });
+    const full = { ...PUB, url: 'https://factory.example.com/', port: 7466, origins: ['https://claude.ai'] };
+    const again = parseServiceConfig({ ...V, mcp: { public: full } });
+    expect(again.mcp?.public).toEqual({ ...full, url: 'https://factory.example.com' });
+    // Parsed twice (the OFS merge parses the host file's block again): the same.
+    expect(parseServiceConfig({ ...V, mcp: again.mcp }).mcp).toEqual(again.mcp);
+    expect(parseServiceConfig(V)).not.toHaveProperty('mcp');
+    expect(parseServiceConfig({ ...V, mcp: {} }).mcp).toEqual({});
+  });
+
+  it('each refusal names its field, with the reason, never a value', () => {
+    const cases: [unknown, string, RegExp][] = [
+      [{ ...V, mcp: { public: { ...PUB, url: 'http://factory.example.com' } } }, 'mcp.public.url', /must be https/],
+      [{ ...V, mcp: { public: { ...PUB, url: 'https://factory.example.com/mcp' } } }, 'mcp.public.url', /origin only/],
+      [{ ...V, mcp: { public: { ...PUB, url: 'https://127.0.0.1' } } }, 'mcp.public.url', /./],
+      [{ ...V, mcp: { public: { ...PUB, origins: ['https://*.claude.ai'] } } }, 'mcp.public.origins.0', /./],
+      [{ ...V, mcp: { public: { ...PUB, secret: 'x' } } }, 'mcp.public', /./],
+      [{ ...V, mcp: { public: PUB, path: '/x' } }, 'mcp', /./],
+      [{ ...VALID, mcp: { public: PUB } }, 'oauth', /oauth required with mcp\.public/],
+      [
+        { ...V, oauth: { ...V.oauth, issuer: 'http://127.0.0.1:4567', clientId: 'test' }, mcp: { public: PUB } },
+        'oauth.issuer',
+        /must be https:\/\/github\.com\/login\/oauth with mcp\.public/,
+      ],
+      [{ ...V, mcp: { public: { ...PUB, clientId: 'Iv1.abc123' } } }, 'mcp.public.clientId', /the factory App/],
+      [{ ...V, mcp: { public: { ...PUB, clientId: 'Iv23liIDENTITY' } } }, 'mcp.public.clientId', /identityApp/],
+      [{ ...V, mcp: { public: { ...PUB, port: 7461 } } }, 'mcp.public.port', /ports\.api and ports\.mcp/],
+      [{ ...V, mcp: { public: { ...PUB, port: 7462 } } }, 'mcp.public.port', /ports\.api and ports\.mcp/],
+      [{ ...V, mcp: { public: { ...PUB, port: 7463 } } }, 'mcp.public.port', /accept page's port/],
+      [{ ...V, mcp: { public: { ...PUB, port: 7475 } } }, 'mcp.public.port', /port block/],
+      [{ ...V, mcp: { public: { ...PUB, port: 70000 } } }, 'mcp.public.port', /./],
+    ];
+    for (const [raw, field, why] of cases) {
+      const r = refusal(raw);
+      expect(r.code, field).toBe('invalid');
+      expect(r.fields, field).toContain(field);
+      if (r.fields.length === 1 && field.startsWith('mcp.public.') && !field.endsWith('.0')) {
+        expect(r.message, field).toMatch(why);
+      }
+      expect(r.message).not.toContain('Iv23liREMOTE');
+    }
+    // The refinement's reasons are in the message.
+    expect(refusal({ ...VALID, mcp: { public: PUB } }).message).toMatch(/oauth required with mcp\.public/);
+  });
+
+  it('mode: proxy still refuses to start, whichever key sets it', () => {
+    const proxy = refusal({ ...V, oauth: { ...V.oauth, mode: 'proxy' }, mcp: { public: PUB } });
+    expect(proxy).toMatchObject({ code: 'invalid', fields: ['oauth.mode'] });
+    expect(proxy.message).toMatch(/oauth\.mode must be direct with mcp\.public/);
+    const spike = refusal({
+      ...V,
+      oauth: { issuer: ISSUER, clientId: 'Iv23liIDENTITY' },
+      spikeS3: { mcpAuthMode: 'proxy' },
+      mcp: { public: PUB },
+    });
+    expect(spike).toMatchObject({ code: 'invalid', fields: ['spikeS3.mcpAuthMode'] });
+    // `oauth.mode: direct` wins over the spike's answer, as at start.
+    const direct = { ...V, spikeS3: { mcpAuthMode: 'proxy' }, mcp: { public: PUB } };
+    expect(parseServiceConfig(direct).mcp?.public?.port).toBe(7465);
+    // Without the block, proxy is refused at door start as before, not here.
+    expect(parseServiceConfig({ ...V, oauth: { ...V.oauth, mode: 'proxy' } }).oauth?.mode).toBe('proxy');
+  });
+
+  it("refuses the accept page's, the hooks route's and the seat proxy's ports; port 0 (tests) skips the port rules", () => {
+    const accept = { url: 'https://accept.example.com', oauthClient: 'identity' };
+    const withAccept = (listen?: { host: '127.0.0.1'; port: number }) => ({
+      ...V,
+      ports: { api: 7461, mcp: 7462 },
+      deploy: { mode: 'local', clientWork: false, accept: { ...accept, ...(listen ? { listen } : {}) } },
+      mcp: { public: { ...PUB, port: 7466 } },
+    });
+    expect(parseServiceConfig(withAccept()).mcp?.public?.port).toBe(7466);
+    expect(refusal(withAccept({ host: '127.0.0.1', port: 7466 })).message).toMatch(/deploy\.accept\.listen\.port/);
+    // A non-default instance (AU-11: its own port block) must move the public port with it.
+    const second = { ...V, ports: { api: 7471, mcp: 7472 } };
+    expect(refusal({ ...second, mcp: { public: PUB } }).fields).toEqual(['mcp.public.port']);
+    expect(parseServiceConfig({ ...second, mcp: { public: { ...PUB, port: 7475 } } }).mcp?.public?.port).toBe(7475);
+    expect(parseServiceConfig({ ...V, ports: { api: 0, mcp: 0 }, mcp: { public: { ...PUB, port: 0 } } }).mcp).toEqual({
+      public: { ...PUB, port: 0, origins: [] },
+    });
+  });
+
+  it('loadServiceConfig reads the block as the runbook writes it', async () => {
+    const base = [
+      'controlRepo: octo/my-app',
+      'owner: { login: octo, id: 4242 }',
+      'githubApp: { appId: 12, clientId: Iv1.abc123, privateKeyPath: /k/app.pem }',
+      'identityApp: { clientId: Iv23liIDENTITY }',
+      "postgres: { url: 'postgresql://asf@localhost/asf?host=/tmp/pg' }",
+      'vm: { sshTarget: asf-ctl@lima-asf, sshKeyPath: /k/vm }',
+      'harnessBinaryPath: /opt/asf/harness/2.1.7/claude',
+      'oauth: { issuer: "https://github.com/login/oauth", clientId: Iv23liIDENTITY, mode: direct }',
+      'mcp:',
+      '  public:',
+      '    url: https://factory.example.com',
+      '    clientId: Iv23liREMOTE',
+      '    port: 7465',
+      '    origins: []',
+      '',
+    ].join('\n');
+    const c = await loadServiceConfig(await file('mcp-public.yaml', base), '/home/octo');
+    expect(c.mcp?.public).toEqual({
+      url: 'https://factory.example.com',
+      clientId: 'Iv23liREMOTE',
+      port: 7465,
+      origins: [],
+    });
+    const proxy = base.replace('mode: direct', 'mode: proxy');
+    await expect(loadServiceConfig(await file('mcp-public-proxy.yaml', proxy), '/home/octo')).rejects.toMatchObject({
+      code: 'invalid',
+      fields: ['oauth.mode'],
+    });
+  });
+});

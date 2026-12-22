@@ -196,6 +196,14 @@ export interface ServiceConfig {
    */
   oauth?: { issuer: string; clientId: string; mode?: McpAuthMode };
   /**
+   * Remote MCP door (spec 3.1): the public listener a normal Claude chat reaches through the tunnel.
+   * `url` is the https origin (the door serves `<url>/mcp`), `clientId` the remote door App's (never
+   * the factory App, the sign-in App or `oauth.clientId`), `port` its loopback port, `origins` the
+   * exact `Origin` values it accepts. No secret: the App's client secret stays in the owner's
+   * connector. Needs `oauth` with GitHub's issuer, `mode: direct`. Absent: no second listener.
+   */
+  mcp?: { public?: { url: string; clientId: string; port: number; origins: string[] } };
+  /**
    * v0.3 §3.5: the pack cache folder (files keyed by content hash, rebuilt from the forge).
    * Default `~/.cache/asf/packs`. Holds no secret.
    */
@@ -1544,6 +1552,11 @@ export interface DepWatchSummary {
 export interface RunningService {
   readonly apiUrl: string;
   readonly mcpUrl: string;
+  /**
+   * Remote MCP door (spec 3.1): the public listener's loopback `/mcp` URL (the tunnel's target), or
+   * null when `mcp.public` is absent and no second port is bound.
+   */
+  readonly mcpPublicUrl?: string | null;
   readonly ctx: ServiceContext;
   /**
    * v0.8 (3.1): the operations parts (`ops/index.ts`): the session-hook socket and the minute tick.

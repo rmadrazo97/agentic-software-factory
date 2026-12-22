@@ -984,6 +984,8 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     clientId: config.githubApp.clientId,
     // Review M1: user sessions are proved with the identity-only client, never the factory App.
     ...(config.identityApp ? { identityClient: { ...config.identityApp } } : {}),
+    // Remote MCP door (spec 5.2): the public listener's bearers must belong to this App, by name.
+    ...(config.mcp?.public ? { remoteDoorClientId: config.mcp.public.clientId } : {}),
     privateKey,
     mirrorRoot: opts.mirrorRoot ?? config.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'), // AU-11
   });

@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +30,7 @@ import {
   type ServiceLogger,
 } from './context.js';
 import type { ServiceParts } from './loop.js';
-import { main, mcpOAuthOptions, ServiceStartError, type StartOptions, startService } from './main.js';
+import { main, mcpOAuthOptions, mcpPublicOptions, ServiceStartError, type StartOptions, startService } from './main.js';
 
 const run = promisify(execFile);
 const baseUrl = process.env.DATABASE_URL;
@@ -182,6 +183,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       telemetry?: Telemetry;
       raises?: ServiceParts['raises'];
       raise?: StartOptions['raise'];
+      log?: ServiceLogger;
     } = {},
   ) =>
     startService(
@@ -201,7 +203,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         ...(o.real ? {} : { parts: () => parts(o.omit, o.raises) }),
         loop: { auto: false },
         store,
-        log: quiet,
+        log: o.log ?? quiet,
         ...(o.raise ? { raise: o.raise } : {}),
       },
     );
@@ -211,6 +213,8 @@ describe.skipIf(!baseUrl)('startService', () => {
     svc = await start();
     expect(svc.apiUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(svc.mcpUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    // Remote MCP door: no `mcp.public`, no second listener.
+    expect(svc.mcpPublicUrl).toBeNull();
     const head = (await forge.defaultBranch(REPO)).sha;
     const view = await cli(svc).config({});
     expect(view).toMatchObject({
@@ -656,6 +660,93 @@ describe.skipIf(!baseUrl)('startService', () => {
       spikeS3: { mcpAuthMode: 'proxy' },
     });
     expect(mcpOAuthOptions(proxy, { forge }, { invoker }, onAuth).oauth?.mode).toBe('proxy');
+  });
+
+  // Remote MCP door (spec 3.1, 5): the service side of the public listener.
+  const PUBLIC_DOOR = {
+    identityApp: { clientId: 'Iv23liIDENTITY' },
+    oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY', mode: 'direct' },
+    mcp: { public: { url: 'https://factory.example.com', clientId: 'Iv23liREMOTE', port: 0 } },
+  };
+
+  it('remote MCP door: the public options follow mcp.public; bearers go to the forge as the remote door client', async () => {
+    const onAuth = () => {};
+    expect(mcpPublicOptions(config(), { forge }, onAuth)).toEqual({});
+    const o = mcpPublicOptions(config(PUBLIC_DOOR), { forge }, onAuth);
+    expect(o.public).toMatchObject({
+      url: 'https://factory.example.com',
+      port: 0,
+      origins: [],
+      issuer: 'https://github.com/login/oauth',
+      onAuth,
+    });
+    expect(mcpPublicOptions(config(PUBLIC_DOOR), { forge }, onAuth, 'http://127.0.0.1:9').public?.issuer).toBe(
+      'http://127.0.0.1:9',
+    );
+    const remote = `ghu_${'r'.repeat(36)}`;
+    const signIn = `ghu_${'s'.repeat(36)}`;
+    forge.addUser(remote, OWNER, { client: 'remote-door' });
+    forge.addUser(signIn, OWNER);
+    const verify = o.public?.verifyUser ?? (() => Promise.reject(new Error('none')));
+    await expect(verify(remote)).resolves.toEqual(OWNER);
+    // The sign-in App's token is not the remote door's: refused.
+    await expect(verify(signIn)).rejects.toMatchObject({ code: 'bad-token' });
+    // A config that skipped the parser's rules still cannot start the listener on `proxy`.
+    const proxy = { ...config(PUBLIC_DOOR), oauth: { ...config(PUBLIC_DOOR).oauth, mode: 'proxy' } } as ServiceConfig;
+    expect(() => mcpPublicOptions(proxy, { forge }, onAuth)).toThrow(ServiceStartError);
+  });
+
+  it('remote MCP door: the listener is bound and logged; a public caller reaches the three read actions only', async () => {
+    const lines: Record<string, unknown>[] = [];
+    const log: ServiceLogger = { ...quiet, info: (event, fields) => void lines.push({ event, ...fields }) };
+    svc = await start({ real: true, cfg: config(PUBLIC_DOOR), log });
+    const publicUrl = svc.mcpPublicUrl ?? '';
+    expect(publicUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(publicUrl).not.toBe(svc.mcpUrl);
+    expect(lines.find((l) => l.event === 'startup.mcp_public')).toEqual({
+      event: 'startup.mcp_public',
+      port: Number(new URL(publicUrl).port),
+      url: 'https://factory.example.com/mcp',
+      origins: 0,
+    });
+    // The metadata names the configured URL and GitHub; a loopback Host is refused (`bad-origin`).
+    const get = (path: string, host: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = httpRequest(`${new URL(publicUrl).origin}${path}`, { headers: { host } }, (res) => {
+          let body = '';
+          res.on('data', (c) => {
+            body += c;
+          });
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    const meta = await get('/.well-known/oauth-protected-resource/mcp', 'factory.example.com');
+    expect(meta.status).toBe(200);
+    expect(JSON.parse(meta.body)).toMatchObject({
+      resource: 'https://factory.example.com/mcp',
+      authorization_servers: ['https://github.com/login/oauth'],
+    });
+    expect((await get('/.well-known/oauth-protected-resource/mcp', new URL(publicUrl).host)).status).toBe(403);
+    // The service's own layer: a `remote` caller reaches whoami, needsYou and status, nothing else.
+    const ctx = svc.ctx;
+    const remote = { door: 'mcp' as const, user: OWNER, remote: true as const };
+    for (const action of ['config', 'request', 'kill', 'pause'] as const) {
+      await expect(ctx.invoker.call(action, {} as never, remote), action).rejects.toMatchObject({
+        code: 'forbidden',
+        rule: 'remote-door',
+      });
+    }
+    await expect(ctx.invoker.call('config', {}, { door: 'mcp', remote: true })).rejects.toMatchObject({
+      rule: 'remote-door',
+    });
+    await expect(ctx.invoker.call('config', {}, { door: 'cli', user: OWNER, remote: true })).rejects.toMatchObject({
+      rule: 'remote-door',
+    });
+    await expect(ctx.invoker.call('status', {}, remote)).resolves.toMatchObject({ kind: 'factory' });
+    // Without `remote` the same caller is served as before.
+    expect((await ctx.invoker.call('config', {}, { door: 'mcp', user: OWNER })).controlRepo).toEqual(REPO);
   });
 
   it('refuses to start when an action has no handler', async () => {

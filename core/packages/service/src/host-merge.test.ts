@@ -95,6 +95,20 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     expect(mergeHostConfig(host(apps), APPLIED, HOME)).toEqual(legacy);
   });
 
+  it('Remote MCP door: mcp.public goes across as service.yaml has it, and its rules hold again', async () => {
+    const door = {
+      oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY', mode: 'direct' },
+      mcp: { public: { url: 'https://factory.example.com', clientId: 'Iv23liREMOTE', origins: ['https://claude.ai'] } },
+    };
+    const d = await folder({ 'service.yaml': { ...LEGACY, ...door } });
+    const legacy = await loadServiceConfig(join(d, 'service.yaml'), HOME);
+    expect(legacy.mcp?.public).toEqual({ ...door.mcp.public, port: 7465 });
+    expect(mergeHostConfig(host(door), APPLIED, HOME)).toEqual(legacy);
+    // A rule only the service config holds (the instance's port block) is refused at the merge.
+    const away = host({ ...door, ports: { api: 7471, mcp: 7472 } });
+    expect(() => mergeHostConfig(away, APPLIED, HOME)).toThrow(/mcp\.public\.port/);
+  });
+
   it('no enabled ask automation: Ask is off (fail closed)', () => {
     const { ask: _ask, ...rest } = APPLIED;
     expect(mergeHostConfig(host(), rest, HOME).deploy?.ask).toBe(false);
