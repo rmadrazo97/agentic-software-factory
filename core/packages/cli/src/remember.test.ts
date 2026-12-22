@@ -19,6 +19,7 @@ describe('status of one item: the notes', () => {
     [1, 'when-merged', 'will remember: 1 answer, when the change is merged'],
     [2, 'remembered', 'remembered: 2 answers'],
     [2, 'not-merged', 'not remembered: 2 answers'],
+    [1, 'waiting', 'will remember: 1 answer, when its notes pull request is merged'],
   ] as const)('%s %s', (count, state, text) => {
     expect(renderItemHeader({ ...itemStatus({}), remembers: { count, state } }, NOW)).toContain(`\n${text}`);
   });
