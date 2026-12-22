@@ -949,13 +949,15 @@ revoke `factory-mcp-<account>` (every token dies within 60 s). Or remove the tun
 4. Connect in claude.ai and read the service log's `door.auth` lines with `listener: public` (one
    line per outcome a minute, with a count):
    - `bad-origin`: claude.ai sends an `Origin`. Add that exact value to `origins` and restart.
-   - `bad-token` after a clean GitHub sign-in: the client ID in the host file is not the App's,
-     GitHub reports a scope on the token, or GitHub failed or rate-limited that one check (the forge
-     reads any error there as a bad token today; check githubstatus.com and call again). claude.ai asks for `offline_access`, and the door refuses
+   - `bad-token` after a clean GitHub sign-in: the client ID in the host file is not the App's, or
+     GitHub reports a scope on the token. claude.ai asks for `offline_access`, and the door refuses
      any scope; nobody has checked yet what GitHub reports. Have the person holding the token run
      `curl -sI -H "authorization: token <it>" https://api.github.com/user` and read
      `x-oauth-client-id` and `x-oauth-scopes`. Never paste the token anywhere else. A scope there
      needs a code change (the remote door client may carry exactly that one), not a config change.
+   - `unavailable`: GitHub failed or rate-limited the check, the door's 6 checks a minute were
+     used up, or a request cap was hit (429). A token that passed before keeps its place. Check
+     githubstatus.com and call again in a minute.
    - GitHub shows an error page: a callback URL is missing on the App.
    - "Authorization with the MCP server failed" and no `/mcp` call after sign-in: the secret is
      wrong, or claude.ai could not use GitHub's token endpoint.

@@ -379,8 +379,8 @@ export function mcpPublicOptions(
         try {
           return await adapters.forge.verifyUserSession(token, { client: 'remote-door' });
         } catch (e) {
-          // The remote door client answers `bad-token` for any `GET /user` failure today (an outage
-          // too). A ForgeError passes through so `unavailable`/`rate-limited` work once it separates them.
+          // A ForgeError passes through: `bad-token` only when GitHub refused the token (a 401 or a
+          // failed check), `unavailable`/`rate-limited` for an outage or a rate limit (SA-2).
           if (e instanceof ForgeError) throw e;
           throw new ForgeError('bad-token', 'the token could not be verified');
         }

@@ -851,6 +851,11 @@ export class GitHubForge implements Forge {
    * OAuth scope (`offline_access` too: GitHub has not been shown to report it on such a token, so it
    * is refused like any other until a live check shows otherwise). The token is never stored, logged
    * or put into an error, and goes nowhere but `/user`.
+   *
+   * As the identity path (sign-in audit SA-2): only GitHub's `401` (and the checks after a `200`)
+   * says the token is bad. A rate limit is `rate-limited`; an outage, a timeout, a network failure
+   * or any other status is `unavailable`. The door answers those `unavailable` and keeps the token
+   * in its re-check lane, so a GitHub blip does not drop a token that passed.
    */
   private async verifyRemoteDoorSession(userToken: string): Promise<{ login: string; id: number }> {
     const bad = (): ForgeError => new ForgeError('bad-token', 'the user session was not accepted');
@@ -861,8 +866,11 @@ export class GitHubForge implements Forge {
     let res: Awaited<ReturnType<Kit['rest']['users']['getAuthenticated']>>;
     try {
       res = await this.userKit.rest.users.getAuthenticated({ headers: { authorization: `token ${userToken}` } });
-    } catch {
-      throw bad();
+    } catch (e) {
+      if (statusOf(e) === 401) throw bad();
+      if (isHttpFailure(e) && isRateLimited(e))
+        throw new ForgeError('rate-limited', 'GitHub: GET /user was rate limited');
+      throw new ForgeError('unavailable', 'GitHub: GET /user failed');
     }
     const clientId = res.headers['x-oauth-client-id'];
     if (typeof clientId !== 'string' || clientId !== remoteDoor) throw bad();
