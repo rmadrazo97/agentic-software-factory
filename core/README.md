@@ -742,6 +742,13 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 
 The decision's "triage: close your own requests" has no row: it is not built.
 
+**Merge.** With the switch on, the review poller counts every approval the repo's ruleset counts
+from a person with write or more, made on github.com or from the console (§5.10). A person's
+approval of an item they asked for does not count unless they are an admin of the repo. On a repo
+whose ruleset asks for no code-owner review, one collaborator's approval merges an item they did not
+ask for: GitHub's rules decide (decision 102). Check each app repo's ruleset and CODEOWNERS before
+you turn the switch on.
+
 As merged today, some rows are not wired yet:
 - `request`, `retry`, `close`, `onboard`, `settings propose` and `whoami` still use the decision-60
   level (§9.8, People), read on the control repo. So a control-repo writer can `request`, `retry`,
@@ -752,11 +759,6 @@ As merged today, some rows are not wired yet:
   items) and the MCP door stay yours alone.
 - `accept`, `adjust`, `answer` and `retry` still need an item you (the owner) asked for. So a request
   filed by anyone but you cannot be accepted by anyone, you included.
-- **Merge:** the review poller counts every approval the repo's ruleset counts from a person with
-  write or more, made on github.com or from the console (§5.10). A person's approval of an item they
-  asked for does not count unless they are an admin of the repo. On a repo whose ruleset asks for no
-  code-owner review, one collaborator's approval merges an item they did not ask for: GitHub's rules
-  decide (decision 102). Check each app repo's ruleset and CODEOWNERS before you turn the switch on.
 - A run starts and keeps going only while the person it is for holds write on the app's repo, read
   at each step. Without write it parks as `waiting (level)`. That includes your own runs, so GitHub
   must answer.
@@ -1010,8 +1012,7 @@ device flow off. It is neither the sign-in App nor the factory App (decision 96)
   with the install link.
 - **Where.** The console on this computer only, opened at `http://127.0.0.1:<port>`. A remote
   console session is view only ("reviews are only possible on this computer"). Never from the CLI,
-  an MCP client or a chat: there is no approve command or tool, and `factory` prints the pull
-  request link instead.
+  an MCP client or a chat: there is no approve command or tool.
 - **The token.** The console server keeps it in memory, never in the browser, for at most 10
   minutes, and revokes it at GitHub right after the review, whatever the answer. The service uses it
   for that one review and never stores or logs it (`context/security.md`).
