@@ -124,4 +124,42 @@ export class ConditionalCache {
     }
     return out;
   }
+
+  /**
+   * Spec SA §4.2: the distinct items of a listing's first `max` rows (`key` names an item; a later
+   * duplicate, as when a list shifts between pages, is dropped), each page conditional. The bound
+   * is on rows read, kept or not, and on pages: reading stops once `max` rows are in or after
+   * `ceil(max / 100)` pages, so with `max` 300 it is at most three requests whatever `items` leaves
+   * out and whatever page size the forge answers with. `more` is true when the forge holds more
+   * than was read (a `next` page remains) or than `max` (a page went past it).
+   */
+  async listUpTo<T>(
+    kit: Kit,
+    what: string,
+    route: string,
+    params: Record<string, unknown>,
+    o: { max: number; key: (item: T) => unknown; items?: (data: unknown) => T[] },
+  ): Promise<{ items: T[]; more: boolean }> {
+    const items = o.items ?? ((d: unknown) => (Array.isArray(d) ? (d as T[]) : []));
+    let url: string | null = kit.request.endpoint(route, params).url;
+    const seen = new Set<unknown>();
+    const out: T[] = [];
+    const pages = Math.max(1, Math.ceil(o.max / PAGE));
+    let rows = 0;
+    let n = 0;
+    while (url !== null && n < pages) {
+      const page = await this.get(kit, what, url);
+      for (const item of items(page.data)) {
+        const k = o.key(item);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(item);
+      }
+      rows += Array.isArray(page.data) ? page.data.length : 0;
+      url = page.next;
+      n += 1;
+      if (rows >= o.max) break;
+    }
+    return { items: out.slice(0, o.max), more: out.length > o.max || url !== null };
+  }
 }

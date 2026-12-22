@@ -1,6 +1,7 @@
 // forgeContract on nock fixtures (plan §14 WP-5 acceptance): the real adapter against the GitHub
 // emulator (nock for REST, a loopback smart-HTTP server for git) with the shipped rulesets, and
-// a page size of 2 so every list call paginates.
+// a page size of 2 so every list call paginates (the collaborator list, read at most three pages
+// deep, is served 100 a page as GitHub does for `per_page=100`).
 import { commitFiles, git } from '@asf/seams';
 import { forgeContract } from '@asf/seams/contract';
 import { vi } from 'vitest';
@@ -13,7 +14,7 @@ const REMOTE_DOOR_CLIENT_ID = 'Iv23liREMOTEDOOR';
 const REMOTE_DOOR_TOKEN = 'ghu_remoteDoorContractToken01';
 
 forgeContract('GitHubForge on nock fixtures', async () => {
-  const env = await makeEnv({ forge: { remoteDoorClientId: REMOTE_DOOR_CLIENT_ID } });
+  const env = await makeEnv({ collaboratorsPageSize: 100, forge: { remoteDoorClientId: REMOTE_DOOR_CLIENT_ID } });
   env.emu.addUser(REMOTE_DOOR_TOKEN, { ...OWNER }, { clientId: REMOTE_DOOR_CLIENT_ID });
   return {
     forge: env.forge,
@@ -59,6 +60,13 @@ forgeContract('GitHubForge on nock fixtures', async () => {
       },
       revoke: async (u) => env.emu.setReadAccess(env.repo, u.id, null),
       outage: async (down) => env.emu.setReadAccessDown(down),
+    },
+    arrangeCollaborators: {
+      add: async (u, roleName) => {
+        env.emu.addUser(`ghu_collaborator_${u.id}`, u);
+        env.emu.setPermission(env.repo, u.id, roleName);
+      },
+      outage: async (down) => env.emu.setCollaboratorsDown(down),
     },
     arrangeCheckRuns: async (sha, runs) => {
       for (const c of runs) {
