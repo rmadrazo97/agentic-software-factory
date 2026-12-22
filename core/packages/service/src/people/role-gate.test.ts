@@ -62,12 +62,12 @@ describe('the action list (plan items 7 and 8)', () => {
         'chatLinkCode',
         'chatUnlink',
         'chatWhoami',
-        // The owner-only level (`replay`'s Ship) and sign-in F1's.
         // The Security & access reads: no handler yet; SA-5 brings them under this gate with their
         // own per-app cut (`hiddenApps`, `hidden`), which the generic cut cannot count.
         'accessChecks',
         'accessDecisions',
         'accessPeople',
+        // The owner-only level (`replay`'s Ship) and sign-in F1's.
         'settingsPropose',
         'whoami',
       ].sort(),

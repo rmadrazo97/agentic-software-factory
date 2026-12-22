@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ACCESS_GITHUB_ROLES,
   ACCESS_LIMITS,
   ACCESS_REFUSED_ACTIONS,
   ACCESS_REFUSED_RULES,
@@ -19,7 +18,7 @@ import { ACTION_NAMES, MCP_SESSION_ACTION_NAMES, OPTIONAL_ACTIONS } from './acti
 import { LOG_EVENTS } from './events.js';
 import { GitHubAppSlugSchema, IdentityAppSchema, ReviewAppSchema } from './host.js';
 import { MCP_PUBLIC_TOOLS } from './remote-mcp.js';
-import { ACTION_ROLES, GITHUB_ROLES } from './roles.js';
+import { ACTION_ROLES } from './roles.js';
 
 const AT = '2026-12-21T10:00:00.000Z';
 const people = {
@@ -135,8 +134,7 @@ describe('the copies kept to avoid an import cycle', () => {
     expect(AccessChecksOutputSchema.safeParse({ ...checks, mcp: { public: { ...pub, tools } } }).success).toBe(true);
   });
 
-  it('match roles.ts and host.ts', () => {
-    expect([...ACCESS_GITHUB_ROLES]).toEqual([...GITHUB_ROLES]);
+  it('match host.ts', () => {
     expect([...ACCESS_SIGN_IN_KINDS]).toEqual(IdentityAppSchema.shape.kind.unwrap().options);
     const base = checks.reviewApp;
     for (const clientId of ['Iv23liReview', 'a.b_c-1', '', 'x'.repeat(65), 'has space', 'é']) {
@@ -157,6 +155,16 @@ describe('accessPeople', () => {
     expect(AccessPeopleOutputSchema.parse(people)).toEqual(people);
     const off = { ...people, fromGitHub: false, readAt: null, apps: [], people: [], hiddenApps: 0 };
     expect(AccessPeopleOutputSchema.safeParse(off).success).toBe(true);
+  });
+
+  it('reads nothing from GitHub with the switch off, and shows roles only on listed repositories', () => {
+    const off = { ...people, fromGitHub: false, readAt: null, hiddenApps: 0 };
+    expect(AccessPeopleOutputSchema.safeParse({ ...off, people: [] }).success).toBe(false);
+    expect(AccessPeopleOutputSchema.safeParse({ ...off, apps: [] }).success).toBe(false);
+    expect(AccessPeopleOutputSchema.safeParse({ ...off, apps: [], people: [], hiddenApps: 1 }).success).toBe(false);
+    const p = people.people[0];
+    const hidden = { ...people, people: [{ ...p, roles: [{ app: 'secret', role: 'write' }] }] };
+    expect(AccessPeopleOutputSchema.safeParse(hidden).success).toBe(false);
   });
 
   it('names the control repository by no app, and every app by its name', () => {
@@ -195,6 +203,12 @@ describe('accessChecks', () => {
     expect(AccessChecksOutputSchema.safeParse(none).success).toBe(true);
   });
 
+  it('gives a since only while GitHub is not answering', () => {
+    expect(AccessChecksOutputSchema.safeParse({ ...checks, github: 'ok' }).success).toBe(false);
+    const { since: _since, ...ok } = checks;
+    expect(AccessChecksOutputSchema.safeParse({ ...ok, github: 'ok' }).success).toBe(true);
+  });
+
   it('carries no secret, and the MCP door stays owner-only, no text, no writes', () => {
     const secret = { ...checks, reviewApp: { ...checks.reviewApp, clientSecret: 'x' } };
     expect(AccessChecksOutputSchema.safeParse(secret).success).toBe(false);
@@ -213,6 +227,17 @@ describe('accessChecks', () => {
       signIn: { ...signIn, callbacks: [{ url, use }] },
     });
     expect(AccessChecksOutputSchema.safeParse(cb('javascript:alert(1)')).success).toBe(false);
+    for (const url of [
+      'https://user:pass@a.example.com/x',
+      'https://user@a.example.com/x',
+      'https://a.example.com/x?token=abc',
+      'https://a.example.com/x?',
+      'https://a.example.com/x#token=abc',
+    ]) {
+      expect(AccessChecksOutputSchema.safeParse(cb(url)).success, url).toBe(false);
+      const pub = { ...checks.mcp.public, url };
+      expect(AccessChecksOutputSchema.safeParse({ ...checks, mcp: { public: pub } }).success, url).toBe(false);
+    }
     expect(AccessChecksOutputSchema.safeParse(cb('https://a.example.com/x', 'other')).success).toBe(false);
     const eleven = Array.from({ length: 11 }, (_, i) => ({
       url: `https://a${i}.example.com/x`,

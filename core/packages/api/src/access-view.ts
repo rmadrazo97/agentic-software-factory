@@ -12,6 +12,7 @@
 // - Every list is capped; a person's `name` is masked and length-capped by the service.
 import { z } from 'zod';
 import { DECISION_REFUSAL_ACTIONS, DECISION_REFUSAL_CHECKS, REQUEST_REFUSAL_CHECKS } from './events.js';
+import { GitHubRoleSchema } from './github-roles.js';
 import {
   AppNameSchema,
   ForgeLoginSchema,
@@ -72,15 +73,26 @@ export const LOOPBACK_CALLBACK_USES = {
 // ---- shared pieces ----
 
 const Count = z.number().int().nonnegative();
-const Url = z.url({ protocol: /^https?$/ }).max(ACCESS_LIMITS.url);
+/**
+ * A callback or door URL: http(s), with no user, password, query or fragment, so nothing that could
+ * carry a secret or a token is served.
+ */
+const Url = z
+  .url({ protocol: /^https?$/ })
+  .max(ACCESS_LIMITS.url)
+  .refine(
+    (u) => {
+      const p = new URL(u);
+      return p.username === '' && p.password === '' && !/[?#]/.test(u);
+    },
+    { message: 'a URL served here carries no user, password, query or fragment' },
+  );
 
 /**
- * GitHub's repository roles, weakest first: `GITHUB_ROLES` in `roles.ts`, and an App's client ID,
- * slug and kind as `host.ts` takes them (`IdentityAppSchema`, `ReviewAppSchema`). Listed here so this
- * file imports neither (each reaches `actions.ts`, which imports this one); a test keeps them equal.
+ * An App's client ID, slug and kind as `host.ts` takes them (`IdentityAppSchema`, `ReviewAppSchema`).
+ * Listed here so this file does not import `host.ts` (it reaches `actions.ts`, which imports this
+ * one); a test keeps them equal. GitHub's roles come from the leaf `github-roles.ts`.
  */
-export const ACCESS_GITHUB_ROLES = ['read', 'triage', 'write', 'maintain', 'admin'] as const;
-const GitHubRoleSchema = z.enum(ACCESS_GITHUB_ROLES);
 const ClientIdSchema = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/);
 const GitHubAppSlugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 export const ACCESS_SIGN_IN_KINDS = ['github-app', 'oauth-app'] as const;
@@ -144,7 +156,17 @@ export const AccessPeopleOutputSchema = z
     hiddenApps: Count,
     more: z.boolean(),
   })
-  .strict();
+  .strict()
+  .refine((o) => o.fromGitHub || (o.apps.length === 0 && o.people.length === 0 && o.hiddenApps === 0), {
+    message: 'with access.fromGitHub off nothing was read from GitHub',
+  })
+  .refine(
+    (o) => {
+      const shown = new Set(o.apps.map((a) => a.app));
+      return o.people.every((p) => p.roles.every((r) => shown.has(r.app)));
+    },
+    { message: 'a role is shown only on a repository the answer lists' },
+  );
 export type AccessPeopleOutput = z.infer<typeof AccessPeopleOutputSchema>;
 
 // ---- accessChecks ----
@@ -211,7 +233,10 @@ export const AccessChecksOutputSchema = z
     github: z.enum(['ok', 'not-answering']),
     since: TimestampSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((c) => c.since === undefined || c.github === 'not-answering', {
+    message: 'since is the first failure, so only a not-answering GitHub has one',
+  });
 export type AccessChecksOutput = z.infer<typeof AccessChecksOutputSchema>;
 
 // ---- accessDecisions ----
