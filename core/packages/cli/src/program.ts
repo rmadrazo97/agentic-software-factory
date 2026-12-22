@@ -30,6 +30,7 @@ import { redactSecrets } from '@asf/factory';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
+import { ACCESS_VIEWS, type AccessView, accessCommand } from './commands/access.js';
 import { adjustCommand, assertAdjustPossible, assertNoAgentSession } from './commands/adjust.js';
 import { agentsCommand } from './commands/agents.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
@@ -180,6 +181,12 @@ function parseSetId(v: string): string {
 function parseKeyRoute(v: string): KeyRouteName {
   if ((KEY_ROUTES as readonly string[]).includes(v)) return v as KeyRouteName;
   throw new InvalidArgumentError(`one of ${KEY_ROUTES.join(', ')}`);
+}
+
+/** `access [view]`: one of the Security & access screen's three parts. */
+function parseAccessView(v: string): AccessView {
+  if ((ACCESS_VIEWS as readonly string[]).includes(v)) return v as AccessView;
+  throw new InvalidArgumentError(`one of ${ACCESS_VIEWS.join(', ')}`);
 }
 
 function parseMinutes(v: string): number {
@@ -615,6 +622,21 @@ export function buildProgram(
     .argument('<app>', 'the app', parseAppName)
     .option('--json', 'print the answer as JSON')
     .action(run(async (app: string, o: { json?: boolean }) => agentsCommand(deps, (await api()).client, app, o)));
+
+  // The Security & access screen: the optional `accessPeople`, `accessChecks` and `accessDecisions`
+  // reads (cli and console only). View only: people change on GitHub, settings by pull request.
+  program
+    .command('access')
+    .description(
+      'Who can do what here, read from GitHub: people and their roles per app, the sign-in App and doors, recent decisions (read only)',
+    )
+    .argument('[view]', `one part only: ${ACCESS_VIEWS.join(', ')} (default: all three)`, parseAccessView)
+    .option('--json', 'print the answer as JSON')
+    .action(
+      run(async (view: AccessView | undefined, o: { json?: boolean }) =>
+        accessCommand(deps, (await api()).client, view, o),
+      ),
+    );
 
   program
     .command('retry')
