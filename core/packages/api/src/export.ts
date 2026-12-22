@@ -464,6 +464,7 @@ export const EXPORT_MAP = {
   },
   'checks.finished': null,
   'review.received': null,
+  'review.submitted': null,
   'verify.done': null,
   'verify.incomplete': null,
   'verify.retry': null,

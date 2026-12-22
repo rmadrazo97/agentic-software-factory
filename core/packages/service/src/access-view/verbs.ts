@@ -8,8 +8,9 @@
 //   whose actor is the approving person: item 10's `approval` basis, or the owner's).
 // - Refusals: `decision.refused`, `request.refused` and `brief.refused` (what was refused and the
 //   stored check).
-// - Not listed yet: `review.submitted` (console reviews, PR RV-2, not in the log's events), and a
-//   review made on github.com (`review.received` and `fix.started` name no person: spec gap 1).
+// - Not listed yet: `review.submitted` (console reviews: the event is defined by RV-2, and this
+//   table reads it from RV-7), and a review made on github.com (`review.received` and
+//   `fix.started` name no person: spec gap 1).
 import {
   ACCESS_REFUSED_ACTIONS,
   ACCESS_REFUSED_RULES,

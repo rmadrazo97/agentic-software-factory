@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { DecisionNonceSchema, OPTIONAL_ACTIONS } from './actions.js';
-import { BRIEF_REFUSAL_CHECKS, DECISION_REFUSAL_ACTIONS, DECISION_REFUSAL_CHECKS } from './events.js';
+import {
+  BRIEF_REFUSAL_CHECKS,
+  DECISION_REFUSAL_ACTIONS,
+  DECISION_REFUSAL_CHECKS,
+  LOG_EVENTS,
+  parseLogEntry,
+} from './events.js';
 import { ReviewAppSchema } from './host.js';
 import {
   ApproveInputSchema,
@@ -10,6 +16,7 @@ import {
   REVIEW_LIMITS,
   REVIEW_REFUSAL_CHECKS,
   REVIEW_REFUSAL_RULES,
+  REVIEW_STATES,
   RequestChangesInputSchema,
   ReviewCardInputSchema,
   ReviewCardOutputSchema,
@@ -264,5 +271,51 @@ describe('approve and requestChanges', () => {
       const j = z.toJSONSchema(s, { io: 'input' }) as { additionalProperties?: unknown };
       expect(j.additionalProperties).toBe(false);
     }
+  });
+});
+
+describe('the review.submitted log event (spec SA/RV §4.1, §5.3 step 13, RV-2)', () => {
+  const schema = LOG_EVENTS['review.submitted'];
+  const row = { reviewId: 4242, state: 'approved', headSha: HEAD, adopted: false } as const;
+  const access = { scope: 'app', app: 'shop', role: 'write', level: 'build', source: 'repo-role' } as const;
+
+  it('holds the review ID, its state, the head and whether an existing review was adopted', () => {
+    expect(schema.safeParse(row).success).toBe(true);
+    expect(schema.safeParse({ ...row, state: 'changes_requested', adopted: true }).success).toBe(true);
+    expect(schema.safeParse({ ...row, headSha: 'c'.repeat(64) }).success).toBe(true);
+    expect(schema.safeParse({ ...row, access }).success).toBe(true);
+  });
+
+  it('names only the two states the actions submit (a comment-only review is neither)', () => {
+    expect(schema.shape.state.options).toEqual([...REVIEW_STATES]);
+    expect(schema.safeParse({ ...row, state: 'commented' }).success).toBe(false);
+    expect(schema.safeParse({ ...row, state: 'dismissed' }).success).toBe(false);
+  });
+
+  it('refuses a missing field, a bad ID or head, and any extra field: the note is never logged', () => {
+    for (const k of Object.keys(row)) {
+      const { [k as keyof typeof row]: _, ...rest } = row;
+      expect(schema.safeParse(rest).success, k).toBe(false);
+    }
+    expect(schema.safeParse({ ...row, reviewId: 0 }).success).toBe(false);
+    expect(schema.safeParse({ ...row, reviewId: 1.5 }).success).toBe(false);
+    expect(schema.safeParse({ ...row, headSha: 'main' }).success).toBe(false);
+    for (const extra of ['note', 'body', 'url', 'login', 'userToken', 'reviewToken', 'nonce']) {
+      expect(schema.safeParse({ ...row, [extra]: 'x' }).success, extra).toBe(false);
+    }
+  });
+
+  it('parses as a run-log row whose actor is the person at the console door', () => {
+    const entry = {
+      workItemId: null,
+      runId: null,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: 'person:0b6c3f1e-2a4d-4c8e-9f10-1a2b3c4d5e6f@console',
+      event: 'review.submitted',
+      data: { ...row, access },
+    } as const;
+    expect(() => parseLogEntry(entry)).not.toThrow();
   });
 });

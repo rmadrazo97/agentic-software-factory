@@ -338,6 +338,7 @@ export const ACCESS_EVENTS = [
   'request.refused',
   'factory.paused',
   'factory.resumed',
+  'review.submitted',
 ] as const satisfies readonly LogEventName[];
 export type AccessEventName = (typeof ACCESS_EVENTS)[number];
 
@@ -774,6 +775,23 @@ export const LOG_EVENTS = {
       state: z.enum(['approved', 'changes_requested', 'commented']),
       commitSha: ShaSchema,
       onHead: z.boolean(),
+    })
+    .strict(),
+  /**
+   * Reviews from the console (sa-rv spec §4.1, §5.3 step 13): a person approved or asked for changes
+   * on the run's pull request from the console, as a real GitHub review the review App made for them
+   * (or one of theirs already on this head, `adopted`). The row's actor is the person; `access` is
+   * the role it was judged on. The note is never logged. Nothing is merged or started by this row:
+   * the poller's `review.received` and `merge.decision` rows follow as for a review on github.com.
+   */
+  'review.submitted': z
+    .object({
+      reviewId: z.number().int().positive(),
+      /** `REVIEW_STATES` of `review-actions.ts`, written out: that module reads this one (a test holds them equal). */
+      state: z.enum(['approved', 'changes_requested']),
+      headSha: ShaSchema,
+      adopted: z.boolean(),
+      access: AccessDataSchema.optional(),
     })
     .strict(),
   'verify.done': z

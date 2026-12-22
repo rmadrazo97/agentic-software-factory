@@ -319,6 +319,13 @@
 // policy turns a switch on, so the `validate` entry of the fixture is unchanged. Only the `config`
 // output schema's hash moved; every input, every other output and every MCP tool's listed schema are
 // unchanged. Re-recorded for that output only, on the owner's yes (2026-12-21).
+//
+// RV-2 (reviews from the console, sa-rv spec §4.1, D1): the log gains `review.submitted
+// {reviewId, state, headSha, adopted, access?}`, written only when a person approves or asks for
+// changes from the console (off on a default install). Only the `status` output schema's hash
+// moved, by one event name; every input, every other output and every MCP tool's listed schema
+// are unchanged. Re-recorded for `status.output` only, on the owner's yes (decision D1,
+// 2026-12-22).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
