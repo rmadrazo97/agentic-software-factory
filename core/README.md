@@ -863,7 +863,10 @@ The start refuses, naming the field: a URL that is not an https origin, the fact
 sign-in App's or `oauth`'s client ID, `oauth` missing or not GitHub's, `mode: proxy` (in `oauth`
 or `spikeS3`), and a port that is the API's, the door's, the accept page's (7463 or its `listen`),
 the hooks route's, the seat proxy's, or outside `ports.api` to `ports.api + 9` (a second
-instance takes its own block). The log shows `startup.mcp_public` with the port and URL. Check:
+instance takes its own block). The log shows `startup.mcp_public` with the port and URL. While
+the block is set, the local door on 7462 also refuses any request that carries a proxy header
+(`cf-connecting-ip`, `x-forwarded-for`, `forwarded` and the like), so the tunnel can never reach it.
+A local client sends none. Check:
 
 ```sh
 curl -s -H 'host: <your domain>' http://127.0.0.1:7465/.well-known/oauth-protected-resource
@@ -874,13 +877,15 @@ curl -s -H 'host: <your domain>' http://127.0.0.1:7465/.well-known/oauth-protect
 
 ```yaml
 - hostname: <your domain>
-  path: ^/(mcp|\.well-known/oauth-protected-resource(/mcp)?)$
+  path: ^/(mcp|\.well-known/oauth-protected-resource)(/.*)?$
   service: http://127.0.0.1:7465
 - hostname: <your domain>
   service: http://127.0.0.1:5174        # the console, as today
 ```
 
-Do not set `httpHostHeader` on the first rule: the door needs the real Host. Port 7465, never 7463
+The rule sends every path under both prefixes to the door, which answers 404 for all but `/mcp`
+and the metadata, so no sub-path that the Access bypass also covers can reach the console. Do not
+set `httpHostHeader` on the first rule: the door needs the real Host. Port 7465, never 7463
 (the accept page). `cloudflared tunnel ingress rule https://<your domain>/mcp` must match the first
 rule, and the same for `/session` must fall to the console's.
 
@@ -915,12 +920,14 @@ revoke `factory-mcp-<account>` (every token dies within 60 s). Or remove the tun
    `resource`. A Cloudflare login page means the bypass is missing.
 2. `curl -i -X POST https://<your domain>/mcp -H 'content-type: application/json' -d '{}'`: 401
    with `resource_metadata`. A 403 `bad-origin` means the tunnel changed the Host.
-3. `curl -i https://<your domain>/session`: the Access login, not the door.
+3. `curl -i https://<your domain>/session`: the Access login, not the door. And
+   `curl -i https://<your domain>/mcp/x`: the door's 404 or the Access login, never the console.
 4. Connect in claude.ai and read the service log's `door.auth` lines with `listener: public` (one
    line per outcome a minute, with a count):
    - `bad-origin`: claude.ai sends an `Origin`. Add that exact value to `origins` and restart.
-   - `bad-token` after a clean GitHub sign-in: the client ID in the host file is not the App's, or
-     GitHub reports a scope on the token. claude.ai asks for `offline_access`, and the door refuses
+   - `bad-token` after a clean GitHub sign-in: the client ID in the host file is not the App's,
+     GitHub reports a scope on the token, or GitHub failed or rate-limited that one check (the forge
+     reads any error there as a bad token today; check githubstatus.com and call again). claude.ai asks for `offline_access`, and the door refuses
      any scope; nobody has checked yet what GitHub reports. Have the person holding the token run
      `curl -sI -H "authorization: token <it>" https://api.github.com/user` and read
      `x-oauth-client-id` and `x-oauth-scopes`. Never paste the token anywhere else. A scope there
