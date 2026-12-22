@@ -18,6 +18,7 @@ import {
 import { ACTION_NAMES, MCP_SESSION_ACTION_NAMES, OPTIONAL_ACTIONS } from './actions.js';
 import { LOG_EVENTS } from './events.js';
 import { GitHubAppSlugSchema, IdentityAppSchema, ReviewAppSchema } from './host.js';
+import { MCP_PUBLIC_TOOLS } from './remote-mcp.js';
 import { ACTION_ROLES, GITHUB_ROLES } from './roles.js';
 
 const AT = '2026-12-21T10:00:00.000Z';
@@ -128,6 +129,12 @@ describe('the Security & access actions', () => {
 });
 
 describe('the copies kept to avoid an import cycle', () => {
+  it('take every tool the remote MCP door lists (remote-mcp.ts imports actions.ts)', () => {
+    const pub = checks.mcp.public;
+    const tools = [...MCP_PUBLIC_TOOLS];
+    expect(AccessChecksOutputSchema.safeParse({ ...checks, mcp: { public: { ...pub, tools } } }).success).toBe(true);
+  });
+
   it('match roles.ts and host.ts', () => {
     expect([...ACCESS_GITHUB_ROLES]).toEqual([...GITHUB_ROLES]);
     expect([...ACCESS_SIGN_IN_KINDS]).toEqual(IdentityAppSchema.shape.kind.unwrap().options);

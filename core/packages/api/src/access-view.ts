@@ -183,7 +183,8 @@ export const AccessReviewAppSchema = z
 export type AccessReviewApp = z.infer<typeof AccessReviewAppSchema>;
 
 /**
- * The remote MCP door (`mcp.public`). `who`, `text` and `write` are literals until the remote door's
+ * The remote MCP door (`mcp.public`). `tools`: tool names as `MCP_PUBLIC_TOOLS` lists them (a pattern
+ * here: `remote-mcp.ts` imports `actions.ts`, which imports this file; a test keeps them parsing). `who`, `text` and `write` are literals until the remote door's
  * policy exists: the owner only, no request text, no writes.
  */
 export const AccessMcpPublicSchema = z
