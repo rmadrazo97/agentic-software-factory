@@ -123,7 +123,7 @@ beforeEach(async () => {
   await writeFile(join(core, 'vm/provision.sh'), '#!/bin/bash\n', { mode: 0o755 });
   // An installed factory: service.yaml, the database at the first migration, the first runner.
   await mkdir(join(home, '.config/asf'), { recursive: true, mode: 0o700 });
-  await writeFile(join(home, '.config/asf/service.yaml'), 'version: 1\n');
+  await writeFile(join(home, '.config/asf/service.yaml'), 'version: 1\ndeploy:\n  mode: local\n');
   await writeFile(join(fake, 'db'), '');
   await writeFile(join(fake, 'applied'), `${MIGRATIONS[0]}\n`);
   await writeFile(join(fake, 'vm-runner'), RUNNER_OLD);
@@ -539,5 +539,63 @@ echo installed`;
     expect(r.out).toContain('die: asf-runner does not parse');
     expect(await readFile(join(root, 'lib/asf-runner'), 'utf8')).toBe(RUNNER_OLD);
     expect(await leftovers()).toEqual(['asf-runner']);
+  });
+});
+
+// Quickstart round 3: a user service installed before service.yaml had its deploy block restarted a
+// service that refuses to start every 30 s. Each start path now names what is missing; the user
+// service's own entry waits quietly (a clean exit launchd and systemd do not restart).
+describe('no deploy block yet: every start path says so, and the user service waits quietly', () => {
+  const NO_DEPLOY = 'has no deploy block, and the service refuses to start without one';
+  beforeEach(async () => {
+    await writeFile(join(home, '.config/asf/service.yaml'), 'version: 1\n# deploy: comes later\n');
+  });
+
+  it('up and restart refuse with the reason, before anything starts', async () => {
+    for (const verb of ['up', 'restart']) {
+      const r = await sh(`asf_poc_main ${verb}`);
+      expect(r.code, verb).toBe(1);
+      expect(r.out, verb).toContain(NO_DEPLOY);
+      expect(r.out, verb).not.toContain('STARTED');
+    }
+  });
+
+  it('install-service installs nothing and says what to add first', async () => {
+    const r = await sh('asf_poc_main install-service');
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`no user service installed: ${home}/.config/asf/service.yaml ${NO_DEPLOY}`);
+    expect(await calls()).not.toMatch(/launchctl|systemctl/);
+    expect(await exists(join(home, 'Library/LaunchAgents'))).toBe(false);
+  });
+
+  it('run-service (the unit at login) prints one line and exits 0, so it is not restarted', async () => {
+    const r = await sh('asf_poc_main run-service');
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain(`asf: not starting: ${home}/.config/asf/service.yaml ${NO_DEPLOY}`);
+    expect(r.out).not.toContain('EXEC service');
+  });
+
+  it('an OFS install (host.yaml beside it) is not judged here: the service starts', async () => {
+    await writeFile(join(home, '.config/asf/host.yaml'), 'version: 1\n');
+    const r = await sh('asf_poc_main run-service');
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain(NO_DEPLOY);
+    expect(r.out).toContain('EXEC service');
+  });
+
+  it('reads a top-level deploy key in any common form; a nested one does not count', async () => {
+    const forms: [string, boolean][] = [
+      ['version: 1\r\ndeploy:\r\n  mode: local\r\n', true],
+      ['version: 1\ndeploy: { mode: local }\n', true],
+      ['"deploy":\n  mode: local\n', true],
+      ["'deploy' :\n  mode: local\n", true],
+      ['\uFEFFdeploy:\n  mode: local\n', true],
+      ['run:\n  deploy:\n    mode: local\n', false],
+    ];
+    for (const [text, present] of forms) {
+      await writeFile(join(home, '.config/asf/service.yaml'), text);
+      const r = await sh('asf_deploy_missing || echo PRESENT');
+      expect(r.out.includes('PRESENT'), JSON.stringify(text)).toBe(present);
+    }
   });
 });

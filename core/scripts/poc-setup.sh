@@ -1166,7 +1166,9 @@ step_github() {
   else
     cat <<EOF
    Create the factory's GitHub App. The page opens with these permissions filled in:
-     Contents, Pull requests, Commit statuses: read and write. Checks, Metadata: read.
+     Contents, Pull requests, Issues, Commit statuses: read and write. Checks, Metadata: read.
+     (Issues: local mode files each request as an issue in your tracker repo, and an app set to
+     ask on its own issues needs it there. Install the App on selected repositories only.)
      Administration, Workflows, Secrets, Actions: none. Webhook: inactive.
    On the page:
      1. Type a name (App names are global, e.g. "asf-$(asf_state_get owner-login)").
@@ -1774,7 +1776,7 @@ step_service_config() {
       asf_ok "local mode (decision 80): the Lima VM, open egress, the seat route, your own repos only"
     elif [ "$out" = "ok no-deploy" ]; then
       asf_warn "no deploy block: this v0.6 service refuses to start without one (README §8.1)"
-      todo "add the local block (docs/getting-started/01-install-local.md step 6), or the cloud deploy block (README §8.2)"
+      todo "add the local block (docs/quickstart.md step 4), or the cloud deploy block (README §8.2)"
     fi
   else
     asf_warn "the service refuses it: $out"
@@ -1831,7 +1833,12 @@ step_user_service() {
     asf_ok "installed (poc.sh uninstall-service removes it)"
     return 0
   fi
-  if [ "$interactive" = 1 ] && [ -f "$ASF_SERVICE_YAML" ] && confirm "Install a user service so the factory starts when you log in?"; then
+  local missing
+  # Quickstart round 3: a user service installed before the deploy block exists only restarts a
+  # service that refuses to start. Offered once the block is there.
+  if missing="$(asf_deploy_missing)"; then
+    asf_skip "not yet: $missing. Once it is there: scripts/poc.sh$(asf_instance_flag) install-service"
+  elif [ "$interactive" = 1 ] && [ -f "$ASF_SERVICE_YAML" ] && confirm "Install a user service so the factory starts when you log in?"; then
     asf_install_service
   else
     asf_skip "not installed: start by hand with factory up (or run scripts/poc.sh install-service)"
