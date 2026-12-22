@@ -16,6 +16,13 @@ import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+
+/**
+ * Remote MCP door: how the client reaches the network. Absent: the global `fetch`. Tests pass one
+ * that stands in for the tunnel (the public https URL to the loopback listener, with its Host).
+ */
+export type DoorFetch = FetchLike;
 
 /**
  * v0.5: a `raise` call may also be refused with a `RaiseRefusal` code (the sink's answer); v0.6: a
@@ -42,9 +49,17 @@ function refusalOf(text: string): DoorRefusalCode {
   return m ? (m[1] as DoorRefusalCode) : 'unknown';
 }
 
-async function withClient<T>(url: string, token: string | null, f: (c: Client) => Promise<T>): Promise<T> {
+async function withClient<T>(
+  url: string,
+  token: string | null,
+  f: (c: Client) => Promise<T>,
+  fetch?: DoorFetch,
+): Promise<T> {
   const headers: Record<string, string> = token === null ? {} : { authorization: `Bearer ${token}` };
-  const transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } });
+  const transport = new StreamableHTTPClientTransport(new URL(url), {
+    requestInit: { headers },
+    ...(fetch ? { fetch } : {}),
+  });
   const client = new Client({ name: 'asf-reference-client', version: '0.3.0' });
   await client.connect(transport);
   try {
@@ -55,15 +70,24 @@ async function withClient<T>(url: string, token: string | null, f: (c: Client) =
 }
 
 /** Lists the tools `token` sees at `url` (`/mcp` or `/session`); a refused request throws. */
-export async function listDoorTools(i: { url: string; token: string | null }): Promise<ListedTool[]> {
-  return withClient(i.url, i.token, async (c) => {
-    const { tools } = await c.listTools();
-    return tools.map((t) => ({
-      name: t.name,
-      inputSchema: t.inputSchema as Record<string, unknown>,
-      readOnlyHint: t.annotations?.readOnlyHint,
-    }));
-  });
+export async function listDoorTools(i: {
+  url: string;
+  token: string | null;
+  fetch?: DoorFetch;
+}): Promise<ListedTool[]> {
+  return withClient(
+    i.url,
+    i.token,
+    async (c) => {
+      const { tools } = await c.listTools();
+      return tools.map((t) => ({
+        name: t.name,
+        inputSchema: t.inputSchema as Record<string, unknown>,
+        readOnlyHint: t.annotations?.readOnlyHint,
+      }));
+    },
+    i.fetch,
+  );
 }
 
 /** Connects, calls one tool and disconnects. A request the door refused reads as its refusal code. */
@@ -72,17 +96,23 @@ export async function callDoorTool(i: {
   token: string | null;
   name: string;
   args?: Record<string, unknown>;
+  fetch?: DoorFetch;
 }): Promise<ToolCallResult> {
   try {
-    return await withClient(i.url, i.token, async (c) => {
-      const r = await c.callTool({ name: i.name, arguments: i.args ?? {} });
-      const first = (r.content as { type: string; text?: string }[] | undefined)?.[0];
-      const text = first?.type === 'text' ? (first.text ?? '') : '';
-      if (!r.isError) return { ok: true as const, value: JSON.parse(text) as unknown };
-      const body = ApiErrorBodySchema.safeParse(r.structuredContent);
-      if (body.success) return { ok: false as const, error: body.data };
-      return { ok: false as const, refusal: refusalOf(text) };
-    });
+    return await withClient(
+      i.url,
+      i.token,
+      async (c) => {
+        const r = await c.callTool({ name: i.name, arguments: i.args ?? {} });
+        const first = (r.content as { type: string; text?: string }[] | undefined)?.[0];
+        const text = first?.type === 'text' ? (first.text ?? '') : '';
+        if (!r.isError) return { ok: true as const, value: JSON.parse(text) as unknown };
+        const body = ApiErrorBodySchema.safeParse(r.structuredContent);
+        if (body.success) return { ok: false as const, error: body.data };
+        return { ok: false as const, refusal: refusalOf(text) };
+      },
+      i.fetch,
+    );
   } catch (e) {
     // A refusal before any tool ran (HTTP 401/403/503) carries `refused: <code>` in its message.
     return { ok: false, refusal: refusalOf(e instanceof Error ? e.message : '') };
@@ -115,6 +145,14 @@ export interface SignInOptions {
   url: string;
   /** The App's pre-registered OAuth client ID. */
   clientId: string;
+  /**
+   * Remote MCP door: the App's client secret, sent to the token endpoint only, as a confidential
+   * client (claude.ai's "your own OAuth client"; GitHub issues no App user token without it).
+   * Absent: a public client with PKCE alone, as `claude` signs in at the loopback door.
+   */
+  clientSecret?: string;
+  /** Remote MCP door: how the client reaches the door and the issuer (default: the global `fetch`). */
+  fetch?: DoorFetch;
   /** A loopback redirect URI (RFC 8252). */
   redirectUrl: string;
   /** The person's browser: opens the authorization URL and returns the `code` it was redirected with. */
@@ -140,10 +178,13 @@ export async function signInToDoor(o: SignInOptions): Promise<string> {
         redirect_uris: [o.redirectUrl],
         grant_types: ['authorization_code'],
         response_types: ['code'],
-        token_endpoint_auth_method: 'none',
+        token_endpoint_auth_method: o.clientSecret === undefined ? 'none' : 'client_secret_post',
       };
     },
-    clientInformation: (): OAuthClientInformationMixed => ({ client_id: o.clientId }),
+    clientInformation: (): OAuthClientInformationMixed =>
+      o.clientSecret === undefined
+        ? { client_id: o.clientId }
+        : { client_id: o.clientId, client_secret: o.clientSecret },
     tokens: () => tokens,
     saveTokens: (t) => {
       tokens = t;
@@ -156,9 +197,10 @@ export async function signInToDoor(o: SignInOptions): Promise<string> {
     },
     codeVerifier: () => verifier,
   };
-  const first = await auth(provider, { serverUrl: o.url });
+  const fetchFn = o.fetch ? { fetchFn: o.fetch } : {};
+  const first = await auth(provider, { serverUrl: o.url, ...fetchFn });
   if (first !== 'REDIRECT' || code === undefined) throw new Error('sign-in did not reach the authorization server');
-  const second = await auth(provider, { serverUrl: o.url, authorizationCode: code });
+  const second = await auth(provider, { serverUrl: o.url, authorizationCode: code, ...fetchFn });
   const t = tokens as OAuthTokens | undefined;
   if (second !== 'AUTHORIZED' || !t) throw new Error('sign-in failed');
   return t.access_token;

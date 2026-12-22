@@ -9,6 +9,7 @@ export {
 export { handover, refusalText } from './calls.js';
 export {
   callDoorTool,
+  type DoorFetch,
   type DoorRefusalCode,
   type ListedTool,
   listDoorTools,

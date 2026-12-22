@@ -7,6 +7,7 @@ import {
   checkE2bUrl,
   checkOAuthIssuer,
   checkPostgresUrl,
+  DEFAULT_ACCEPT_LISTEN,
   DEFAULT_PORTS,
   DEPLOY_ASK_HELP,
   DeploySchema,
@@ -21,6 +22,9 @@ import {
   isGitHubIssuer,
   LOCAL_FILES,
   MCP_AUTH_MODES,
+  MCP_PUBLIC_ISSUER,
+  McpPublicHostSchema,
+  PORT_BLOCK_STEP,
   PrivateFileError,
   RepoSchema,
   ReviewAppSchema,
@@ -228,6 +232,9 @@ export const ServiceConfigSchema = z
       })
       .strict()
       .optional(),
+    // Remote MCP door (spec 3.1): the public listener's binding, the host file's `mcp.public` block
+    // (same schema). Absent: no second listener and nothing changes. Its rules: `mcpPublicIssues`.
+    mcp: z.object({ public: McpPublicHostSchema.optional() }).strict().optional(),
     // v0.3 §3.5: the pack cache (files keyed by content hash; rebuilt from the forge).
     packCacheDir: absPath.optional(),
     // AU-11 (named instances, #18): the forge's bare mirrors. Absent: ~/.local/share/asf/mirrors
@@ -286,6 +293,7 @@ export const ServiceConfigSchema = z
         ctx.addIssue({ code: 'custom', path: ['reviewApp', 'clientId'], message });
       }
     }
+    if (c.mcp?.public) mcpPublicIssues(c, ctx);
     // v0.6: the seat box's key is its own forced-command login, never the v0.1 runner's (request V6-6 §3).
     if (c.deploy?.seatBox && c.deploy.seatBox.sshKeyPath === c.vm.sshKeyPath) {
       ctx.addIssue({
@@ -333,6 +341,55 @@ export const ServiceConfigSchema = z
     }
   });
 
+type ParsedServiceConfig = z.output<typeof ServiceConfigSchema>;
+
+/**
+ * Remote MCP door (spec 3.1): `mcp.public`'s rules that need other keys, each naming its field. The
+ * host file's refinement holds the same rules with the same messages (`HostConfigSchema`); these add
+ * the ports only the service config knows (the accept page's, the hooks route's, the instance block).
+ */
+function mcpPublicIssues(c: ParsedServiceConfig, ctx: z.RefinementCtx): void {
+  const pub = c.mcp?.public;
+  if (!pub) return;
+  const issue = (path: (string | number)[], message: string): void => {
+    ctx.addIssue({ code: 'custom', path, message });
+  };
+  // The public listener rides on GitHub's own sign-in, direct, with its own App. `proxy` (§3.6's
+  // fallback) is unbuilt: with the block it is refused here, by the key that sets it.
+  if (!c.oauth) {
+    issue(['oauth'], 'required with mcp.public (a GitHub issuer, mode: direct)');
+  } else {
+    if (c.oauth.issuer !== MCP_PUBLIC_ISSUER) {
+      issue(['oauth', 'issuer'], `must be ${MCP_PUBLIC_ISSUER} with mcp.public`);
+    }
+    if (c.oauth.mode === 'proxy') issue(['oauth', 'mode'], 'must be direct with mcp.public');
+    else if (c.oauth.mode === undefined && c.spikeS3?.mcpAuthMode === 'proxy') {
+      issue(['spikeS3', 'mcpAuthMode'], 'must be direct with mcp.public');
+    }
+  }
+  // The factory App's user tokens can write; the sign-in App's secret must not go to a chat app.
+  const clientId = ['mcp', 'public', 'clientId'];
+  if (pub.clientId === c.githubApp.clientId) issue(clientId, 'must not be the factory App');
+  if (pub.clientId === c.identityApp?.clientId) issue(clientId, 'must not be identityApp.clientId');
+  if (pub.clientId === c.oauth?.clientId) issue(clientId, 'must not be oauth.clientId');
+  if (pub.port === 0) return;
+  // The public port is the tunnel's target: any other listener there would be served to the internet.
+  const port = ['mcp', 'public', 'port'];
+  if (pub.port === c.ports.api || pub.port === c.ports.mcp) issue(port, 'must differ from ports.api and ports.mcp');
+  if (pub.port === DEFAULT_PORTS.accept) issue(port, `must not be ${DEFAULT_PORTS.accept}, the accept page's port`);
+  const accept = c.deploy?.accept ? (c.deploy.accept.listen?.port ?? DEFAULT_ACCEPT_LISTEN.port) : null;
+  if (accept !== null && pub.port === accept) issue(port, 'must differ from deploy.accept.listen.port');
+  if (c.deploy?.hooks && pub.port === c.deploy.hooks.listen?.port) {
+    issue(port, 'must differ from deploy.hooks.listen.port');
+  }
+  if (c.deploy?.proxy && pub.port === c.deploy.proxy.seatPort) issue(port, 'must differ from deploy.proxy.seatPort');
+  // AU-11: each instance owns a block of ports from `ports.api`; a second instance on the default
+  // 7465 would take the first one's public port, and the tunnel would reach the wrong factory.
+  if (c.ports.api !== 0 && (pub.port < c.ports.api || pub.port >= c.ports.api + PORT_BLOCK_STEP)) {
+    issue(port, `must be in this instance's port block (ports.api to ports.api + ${PORT_BLOCK_STEP - 1})`);
+  }
+}
+
 /** Validates a config object (from YAML or a test); throws `ServiceConfigError`. */
 export function parseServiceConfig(raw: unknown): ServiceConfig {
   const r = ServiceConfigSchema.safeParse(raw);
@@ -345,6 +402,14 @@ export function parseServiceConfig(raw: unknown): ServiceConfig {
     const ask = r.error.issues.some((i) => i.path[0] === 'deploy' && i.path[1] === 'ask');
     if (ask) throw new ServiceConfigError('invalid', `service config invalid: ${DEPLOY_ASK_HELP}`, fields);
     if (pg) throw new ServiceConfigError('postgres-url', 'postgres must be local, with no password in the URL', fields);
+    // Remote MCP door: the block's own rules say why (fixed text, never a value).
+    const door = r.error.issues
+      .filter((i) => i.code === 'custom' && (i.path[0] === 'mcp' || i.message.includes('mcp.public')))
+      .map((i) => `${i.path.join('.')} ${i.message}`);
+    if (door.length > 0) {
+      const why = [...new Set(door)].join('; ');
+      throw new ServiceConfigError('invalid', `service config invalid: ${fields.join(', ')} (${why})`, fields);
+    }
     throw new ServiceConfigError('invalid', `service config invalid: ${fields.join(', ')}`, fields);
   }
   // Draft decision 93: the value is the owner's, so it is refused with its reason, never clamped.
@@ -730,6 +795,8 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
     ...(deployment.environment !== undefined ? { environment: deployment.environment } : {}),
     ...(typeof ops.sessionPollSeconds === 'number' ? { sessionPollSeconds: ops.sessionPollSeconds } : {}),
     ...(host.oauth ? { oauth: host.oauth } : {}),
+    // Remote MCP door (spec 3.1): a host binding, checked again by `parseServiceConfig`'s rules.
+    ...(host.mcp?.public ? { mcp: { public: host.mcp.public } } : {}),
     packCacheDir: host.packCacheDir ?? join(home, '.cache', 'asf', 'packs'),
     ...(host.mirrorRoot ? { mirrorRoot: host.mirrorRoot } : {}),
     ...(spike ? { spikeS3: spike } : {}),

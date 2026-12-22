@@ -148,3 +148,54 @@ describe('door.auth coalescing (review M1)', () => {
     await d.stop();
   });
 });
+
+describe('Remote MCP door (spec 5.5): the public listener log', () => {
+  it("rows as today; operator lines carry listener: 'public', at most one per outcome per window, ok included", async () => {
+    const f = fakeStore();
+    const lines: Record<string, unknown>[] = [];
+    const log: ServiceLogger = { ...quiet, info: (event, fields) => void lines.push({ event, ...fields }) };
+    const d = createDoorAuthLog(f.store, log, { timer: false, listener: 'public' });
+    for (let i = 0; i < 300; i += 1) d.record(i % 3 === 0 ? 'bad-origin' : i % 3 === 1 ? 'no-token' : 'ok');
+    await settle();
+    // The rows keep their shape (no `listener` field: X-1's stored event is unchanged).
+    expect(f.rows).toEqual([
+      { outcome: 'bad-origin', count: 1 },
+      { outcome: 'no-token', count: 1 },
+    ]);
+    const line = (outcome: string, count: number) => ({
+      event: 'door.auth',
+      door: 'mcp',
+      listener: 'public',
+      outcome,
+      count,
+    });
+    expect(lines).toEqual([line('bad-origin', 1), line('no-token', 1), line('ok', 1)]);
+    await d.flush();
+    expect(lines.slice(3)).toEqual(
+      expect.arrayContaining([line('ok', 99), line('bad-origin', 99), line('no-token', 99)]),
+    );
+    expect(lines).toHaveLength(6);
+    // A quiet window: the next one is prompt again; stop writes what is held.
+    await d.flush();
+    d.record('ok');
+    d.record('ok');
+    await d.stop();
+    expect(lines.slice(6)).toEqual([line('ok', 1), line('ok', 1)]);
+    expect(total(f.rows)).toBe(200);
+  });
+
+  it("without the option: the loopback door's lines as before (one per ok, no refusal lines)", async () => {
+    const f = fakeStore();
+    const lines: Record<string, unknown>[] = [];
+    const log: ServiceLogger = { ...quiet, info: (event, fields) => void lines.push({ event, ...fields }) };
+    const d = createDoorAuthLog(f.store, log, { timer: false });
+    d.record('ok');
+    d.record('ok');
+    d.record('no-token');
+    await d.stop();
+    expect(lines).toEqual([
+      { event: 'door.auth', door: 'mcp', outcome: 'ok' },
+      { event: 'door.auth', door: 'mcp', outcome: 'ok' },
+    ]);
+  });
+});

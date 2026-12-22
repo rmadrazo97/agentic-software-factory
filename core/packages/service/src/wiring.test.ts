@@ -154,6 +154,42 @@ describe('createAdapters', () => {
     });
   });
 
+  it('remote MCP door: the forge takes mcp.public.clientId as the remote door client, and only with the block', async () => {
+    const token = `ghu_${'r'.repeat(36)}`;
+    const withDoor = parseServiceConfig({
+      ...config(keyPath),
+      deploy: deploy(),
+      ports: { api: 7461, mcp: 7462 },
+      identityApp: { clientId: 'Iv23identity', kind: 'github-app' },
+      oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23identity', mode: 'direct' },
+      mcp: { public: { url: 'https://factory.example.com', clientId: 'Iv23remoteDoor' } },
+    });
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (input: unknown) => {
+      asked.push(new URL(String(input)).pathname);
+      return new Response(JSON.stringify({ login: 'octo', id: 4242 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'x-oauth-client-id': 'Iv23remoteDoor' },
+      });
+    });
+    try {
+      const a = await createAdapters(withDoor, { mirrorRoot: join(dir, 'mirrors') });
+      await expect(a.forge.verifyUserSession(token, { client: 'remote-door' })).resolves.toEqual({
+        login: 'octo',
+        id: 4242,
+      });
+      expect(asked).toEqual(['/user']);
+      // Without the block no remote door client is set: refused before any call.
+      const off = await createAdapters(deployed(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+      await expect(off.forge.verifyUserSession(token, { client: 'remote-door' })).rejects.toMatchObject({
+        code: 'bad-token',
+      });
+      expect(asked).toEqual(['/user']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("isolation review 8: the VM channel reads the factory's ssh config, never the owner's ~/.ssh/config", () => {
     const flag = (argv: readonly string[]) => argv[argv.indexOf('-F') + 1];
     const withFile = config(keyPath);

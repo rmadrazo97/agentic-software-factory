@@ -26,7 +26,7 @@ import {
   type InvokeCaller,
   LOOPBACK_HOST,
   MCP_PATH,
-  type McpDoor,
+  type McpPublicOptions,
   mask,
   type PagedKeys,
   personActor,
@@ -36,7 +36,7 @@ import {
   type VisualStore,
 } from '@asf/api';
 import * as heartbeatScript from '@asf/heartbeat';
-import { startMcpDoor } from '@asf/mcp';
+import { type McpDoorHandle, startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
 import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
@@ -202,6 +202,12 @@ export interface StartOptions {
   /** For tests: the `door.auth` coalescing window (default `DOOR_AUTH_WINDOW_MS`, review M1). */
   doorAuthWindowMs?: number;
   /**
+   * For tests: the issuer the public MCP listener's metadata names (a loopback fake issuer). Default
+   * `config.oauth.issuer`, which the config pins to GitHub's (`MCP_PUBLIC_ISSUER`) with `mcp.public`.
+   * The bearer check is the forge's either way.
+   */
+  mcpPublicIssuer?: string;
+  /**
    * v0.5: the evidence check and the daily expiry of agent-raised items, on their own timers
    * apart from the loop (3.2, 3.3). `auto` defaults to the loop's; with `auto: false` tests call
    * `ctx.raises.checkEvidence()` and `ctx.raises.sweep()` by hand. The start-up expiry always runs.
@@ -336,6 +342,47 @@ export function mcpOAuthOptions(
       mode: config.oauth.mode ?? config.spikeS3?.mcpAuthMode ?? S3_DEFAULT_MCP_AUTH_MODE,
     },
     onAuth,
+  };
+}
+
+/**
+ * Remote MCP door (spec 3.1, 4, 5): the public listener's options, from `mcp.public`; absent, none
+ * (no second port is bound). Its bearers are checked by the forge against the remote door App by
+ * name (`verifyUserSession(t, { client: 'remote-door' })`: that client, no scope), on the door's own
+ * cache and budget; the ID is compared with the owner's on every call. Its `door.auth` outcomes go
+ * to `onAuth`, the public listener's own log.
+ */
+export function mcpPublicOptions(
+  config: ServiceConfig,
+  adapters: Pick<ServiceAdapters, 'forge'>,
+  onAuth: (outcome: DoorAuthOutcome) => void,
+  issuer?: string,
+): { public?: McpPublicOptions } {
+  const pub = config.mcp?.public;
+  if (!pub) return {};
+  // `parseServiceConfig` refuses the block without `oauth` (GitHub's issuer, direct); checked again
+  // here so no caller can start the listener on a config that skipped it.
+  if (!config.oauth) throw new ServiceStartError('config', 'mcp.public needs oauth (a GitHub issuer, mode: direct)');
+  const mode = config.oauth.mode ?? config.spikeS3?.mcpAuthMode ?? S3_DEFAULT_MCP_AUTH_MODE;
+  if (mode !== 'direct') throw new ServiceStartError('config', 'mcp.public needs oauth mode: direct');
+  return {
+    public: {
+      url: pub.url,
+      port: pub.port,
+      origins: [...pub.origins],
+      issuer: issuer ?? config.oauth.issuer,
+      verifyUser: async (token) => {
+        try {
+          return await adapters.forge.verifyUserSession(token, { client: 'remote-door' });
+        } catch (e) {
+          // The remote door client answers `bad-token` for any `GET /user` failure today (an outage
+          // too). A ForgeError passes through so `unavailable`/`rate-limited` work once it separates them.
+          if (e instanceof ForgeError) throw e;
+          throw new ForgeError('bad-token', 'the token could not be verified');
+        }
+      },
+      onAuth,
+    },
   };
 }
 
@@ -1046,13 +1093,19 @@ export async function startService(
     const doorAuthLog = createDoorAuthLog(store, log, { windowMs: options.doorAuthWindowMs });
     cleanups.push(() => doorAuthLog.stop());
     const doorAuth = (outcome: DoorAuthOutcome): void => doorAuthLog.record(outcome);
+    // Remote MCP door (spec 5.5): the public listener's own log, only with `mcp.public`: the same
+    // rows, and operator lines with `listener: 'public'`, one per outcome per window.
+    const publicAuthLog = config.mcp?.public
+      ? createDoorAuthLog(store, log, { windowMs: options.doorAuthWindowMs, listener: 'public' })
+      : null;
+    if (publicAuthLog) cleanups.push(() => publicAuthLog.stop());
     // Issue #12: run-token tool calls, windowed per step, tool and code (`run-call-log.ts`); a call
     // no live step holds is a `door.auth` `bad-token` count. Stopped before the door-auth log.
     const runCallLog = createRunCallLog(log, () => doorAuth('bad-token'), { windowMs: options.doorAuthWindowMs });
     cleanups.push(async () => runCallLog.stop());
 
     // The MCP door before the probe: the VM's `exec` forwards its port.
-    let mcp: McpDoor;
+    let mcp: McpDoorHandle;
     try {
       mcp = await startMcpDoor({
         host: LOOPBACK_HOST,
@@ -1087,6 +1140,9 @@ export async function startService(
         // v1.x ACC: the hand-over links the accept page while it is bound (read at each call).
         ...(config.deploy?.accept ? { acceptLink: (key: string) => acceptPage?.link(key) ?? null } : {}),
         ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),
+        ...(publicAuthLog
+          ? mcpPublicOptions(config, adapters, (outcome) => publicAuthLog.record(outcome), options.mcpPublicIssuer)
+          : {}),
       });
     } catch (e) {
       throw new ServiceStartError('listen', e instanceof Error ? e.message : 'the MCP door could not listen');
@@ -1094,6 +1150,15 @@ export async function startService(
     const door = mcp;
     cleanups.push(() => door.close());
     mcpUrl = mcp.url;
+    const mcpPublicUrl = mcp.publicUrl ?? null;
+    // Remote MCP door: the operator sees the public listener's port and origin (never a client ID).
+    if (mcpPublicUrl !== null && config.mcp?.public) {
+      log.info('startup.mcp_public', {
+        port: Number(new URL(mcpPublicUrl).port),
+        url: `${config.mcp.public.url}${MCP_PATH}`,
+        origins: config.mcp.public.origins.length,
+      });
+    }
 
     await health.probe();
     const h = await health.report();
@@ -1238,6 +1303,7 @@ export async function startService(
     return {
       apiUrl,
       mcpUrl,
+      mcpPublicUrl,
       ctx,
       ops,
       defence: {

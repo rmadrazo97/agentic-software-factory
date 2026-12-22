@@ -12,6 +12,11 @@
 // AU-12 (#15): a row's count is fixed when it becomes due (queued), not when its insert starts.
 // Before, the first refusal of a second outcome waited behind the first outcome's insert, and
 // refusals counted meanwhile were folded into that "first" row, which then stood for two or more.
+//
+// Remote MCP door (spec 5.5): the public listener has its own log (`listener: 'public'`). Its rows
+// are the same `door.auth` rows (no new field). Its operator lines carry `listener: 'public'` and
+// are capped like the rows: at most one line per outcome per window, `ok` included, with the count
+// it stands for, so the internet cannot flood the service log either (review of PR 320, finding 3).
 import { DOOR_AUTH_WINDOW_MS, type DoorAuthOutcome, type Store } from '@asf/api';
 import type { ServiceLogger } from './context.js';
 
@@ -31,6 +36,12 @@ export interface DoorAuthLogOptions {
   windowMs?: number;
   /** `false`: no timer; windows open only on `flush` (tests). Default true. */
   timer?: boolean;
+  /**
+   * Remote MCP door: `public` for the public listener's log. Every outcome, refusals included, also
+   * gets an operator line with `listener: 'public'`, at most one per outcome per window. Absent:
+   * today's loopback door (an `ok` line per check, refusals as rows only).
+   */
+  listener?: 'public';
 }
 
 interface Slot {
@@ -52,6 +63,13 @@ export function createDoorAuthLog(
   opts: DoorAuthLogOptions = {},
 ): DoorAuthLog {
   const slots = new Map<Refusal, Slot>();
+  const listener = opts.listener ?? null;
+  /** The public listener's `ok` lines: one per window, then a count (never a row). */
+  const okSlot: Slot = { pending: 0, used: false };
+  /** The public listener's operator line for `count` outcomes (no token, hash or identity). */
+  const say = (outcome: DoorAuthOutcome, count: number): void => {
+    if (listener !== null) log.info('door.auth', { door: 'mcp', listener, outcome, count });
+  };
   const queue: Due[] = [];
   let writing: Promise<void> | null = null;
   let stopped = false;
@@ -115,14 +133,25 @@ export function createDoorAuthLog(
   function due(final: boolean): void {
     for (const [outcome, s] of slots) {
       if (s.pending === 0 || (s.used && !final)) continue;
+      say(outcome, s.pending);
       queue.push({ outcome, count: s.pending });
       s.pending = 0;
       s.used = true;
     }
   }
 
+  /** The public listener's `ok` count held since its last line (`final`: even within the window). */
+  function okDue(final: boolean): void {
+    if (okSlot.pending === 0 || (okSlot.used && !final)) return;
+    say('ok', okSlot.pending);
+    okSlot.pending = 0;
+    okSlot.used = true;
+  }
+
   async function openWindow(): Promise<void> {
     for (const s of slots.values()) s.used = false;
+    okSlot.used = false;
+    okDue(false);
     due(false);
     await settled();
   }
@@ -130,7 +159,12 @@ export function createDoorAuthLog(
   return {
     record(outcome) {
       if (outcome === 'ok') {
-        log.info('door.auth', { door: 'mcp', outcome });
+        if (listener === null) {
+          log.info('door.auth', { door: 'mcp', outcome });
+          return;
+        }
+        okSlot.pending += 1;
+        if (!okSlot.used && !stopped) okDue(false);
         return;
       }
       const s = slot(outcome);
@@ -140,6 +174,7 @@ export function createDoorAuthLog(
       }
       // The first refusal of the window: a row of one, due at once.
       s.used = true;
+      say(outcome, 1);
       queue.push({ outcome, count: 1 });
       void kick();
     },
@@ -152,6 +187,7 @@ export function createDoorAuthLog(
       if (stopped) return;
       stopped = true;
       await settled();
+      okDue(true);
       due(true);
       await settled();
     },

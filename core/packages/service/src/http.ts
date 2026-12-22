@@ -38,6 +38,7 @@ import {
   type ItemVisualsView,
   ItemVisualsViewSchema,
   LOOPBACK_HOST,
+  type McpPublicTool,
   mask,
   OPTIONAL_ACTION_NAMES,
   OPTIONAL_ACTIONS,
@@ -82,6 +83,27 @@ import type { ActingPerson } from './launch-context.js';
 import { type AppVisibility, isRunReadRoleAction, type RoleGate } from './people/role-gate.js';
 import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE } from './schema-behind.js';
 import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
+
+/**
+ * Remote MCP door (spec 5.3): the catalogue actions behind `MCP_PUBLIC_TOOLS`, one per tool (the
+ * type keeps the two lists equal). A `remote` caller (the public listener's) reaches these and no
+ * other action, optional ones included, whatever a door lists: the service's own layer.
+ */
+export const REMOTE_ACTIONS = {
+  whoami: 'whoami',
+  needs_you: 'needsYou',
+  status: 'status',
+} as const satisfies Record<McpPublicTool, ActionName>;
+const REMOTE_ACTION_NAMES: ReadonlySet<string> = new Set(Object.values(REMOTE_ACTIONS));
+
+/** Why a `remote` call is refused, or null: only the MCP door's verified person, only `REMOTE_ACTIONS`. */
+export function remoteRefusal(name: string, who: InvokeCaller): ApiError | null {
+  if (who.remote !== true) return null;
+  if (who.door !== 'mcp' || who.user === undefined || !REMOTE_ACTION_NAMES.has(name)) {
+    return new ApiError('forbidden', 'not served on the public door', 'remote-door');
+  }
+  return null;
+}
 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -1216,6 +1238,12 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     raw: ActionInput<N>,
     who: InvokeCaller,
   ): Promise<ActionOutput<N>> {
+    // Remote MCP door: a public caller reaches the three read actions only, before anything is read.
+    const remote = remoteRefusal(name, who);
+    if (remote) {
+      o.log.warn('invoke.remote_refused', { action: name, door: who.door });
+      throw remote;
+    }
     // The door check first, so a refused `accept` reads nothing (invariant 13 extended).
     try {
       assertDoorHolds(who.door, name);
@@ -1292,6 +1320,12 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
           (n !== 'operations' || o.operationsOn?.() === true),
       ),
     async invokeOptional(name, input, who) {
+      // Remote MCP door: no optional action is served to a public caller.
+      const remote = remoteRefusal(name, who);
+      if (remote) {
+        o.log.warn('invoke.remote_refused', { action: name, door: who.door });
+        throw remote;
+      }
       try {
         const user = who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null;
         return (await runOptional(
