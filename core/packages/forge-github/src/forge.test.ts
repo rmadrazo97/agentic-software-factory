@@ -365,6 +365,113 @@ describe('verifyUserSession (device-flow check)', () => {
   });
 });
 
+describe('verifyUserSession asked for the remote door client (remote MCP door, spec 5.2)', () => {
+  const REMOTE_DOOR = 'Iv23liREMOTEDOOR';
+  const RD_TOKEN = 'ghu_remoteDoorToken000000001';
+  async function withRemoteDoor(o: { clientId?: string | null; scopes?: string | null } = {}) {
+    const e = await setup({ forge: { remoteDoorClientId: REMOTE_DOOR } });
+    e.emu.addUser(RD_TOKEN, { ...OWNER }, { clientId: REMOTE_DOOR, ...o });
+    return e;
+  }
+
+  it('accepts a remote door token only when that client is asked for by name', async () => {
+    const e = await withRemoteDoor();
+    await expect(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' })).resolves.toEqual({ ...OWNER });
+    expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN))).toBe('bad-token');
+    expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'identity' }))).toBe('bad-token');
+    expect(e.emu.calls.filter((c) => c.auth === 'user').map((c) => c.path)).toEqual(['/user', '/user', '/user']);
+  });
+
+  it('the identity path is unchanged: its token passes as identity and never as the remote door', async () => {
+    const e = await withRemoteDoor();
+    await expect(e.forge.verifyUserSession(OWNER_TOKEN)).resolves.toEqual({ ...OWNER });
+    await expect(e.forge.verifyUserSession(OWNER_TOKEN, { client: 'identity' })).resolves.toEqual({ ...OWNER });
+    expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN, { client: 'remote-door' }))).toBe('bad-token');
+  });
+
+  it("refuses the factory App's user token asked for as the remote door", async () => {
+    const e = await withRemoteDoor();
+    e.emu.addUser('ghu_factoryAppUserToken01', { ...OWNER, roleId: 5 }, { clientId: e.emu.clientId });
+    expect(await codeOf(e.forge.verifyUserSession('ghu_factoryAppUserToken01', { client: 'remote-door' }))).toBe(
+      'bad-token',
+    );
+  });
+
+  it('fails closed when GitHub does not name the client', async () => {
+    const e = await withRemoteDoor({ clientId: null });
+    expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }))).toBe('bad-token');
+  });
+
+  it('refuses a token that carries any OAuth scope, offline_access included', async () => {
+    for (const scopes of ['repo', 'offline_access', 'read:user', ' offline_access ', 'offline_access, repo']) {
+      const e = await withRemoteDoor({ scopes });
+      expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' })), scopes).toBe('bad-token');
+    }
+  });
+
+  it('accepts an empty scopes header, as GitHub may send for a GitHub App user token', async () => {
+    const e = await withRemoteDoor({ scopes: '' });
+    await expect(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' })).resolves.toEqual({ ...OWNER });
+  });
+
+  it('refuses a token that is not a GitHub App user token, or any other client name, without calling GitHub', async () => {
+    const e = await withRemoteDoor();
+    for (const t of ['gho_oauthAppToken000001', 'ghp_classicPersonalToken01', 'ghs_installation0001', '', 'ghu_a\nb']) {
+      e.emu.addUser(t || 'empty', { login: 'mallory', id: 6666 }, { clientId: REMOTE_DOOR });
+      expect(await codeOf(e.forge.verifyUserSession(t, { client: 'remote-door' }))).toBe('bad-token');
+    }
+    for (const client of ['factory', 'review', 'Remote-Door', ''] as never[]) {
+      expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client }))).toBe('bad-token');
+      expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN, { client }))).toBe('bad-token');
+    }
+    expect(e.emu.calls).toHaveLength(0);
+  });
+
+  it('with no remote door client configured, every remote door session is refused without a call', async () => {
+    const e = await setup();
+    e.emu.addUser(RD_TOKEN, { ...OWNER }, { clientId: REMOTE_DOOR });
+    expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }))).toBe('bad-token');
+    expect(e.emu.calls).toHaveLength(0);
+    await expect(e.forge.verifyUserSession(OWNER_TOKEN)).resolves.toEqual({ ...OWNER });
+  });
+
+  it('an OAuth App identity client does not widen the remote door: ghu_ only, still checked', async () => {
+    const e = await setup({
+      forge: { identityClient: { clientId: 'Ov23liIDENTITY', kind: 'oauth-app' }, remoteDoorClientId: REMOTE_DOOR },
+    });
+    e.emu.addUser(RD_TOKEN, { ...OWNER }, { clientId: REMOTE_DOOR });
+    e.emu.addUser('gho_remoteDoorLike00001', { ...OWNER }, { clientId: REMOTE_DOOR, scopes: '' });
+    await expect(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' })).resolves.toEqual({ ...OWNER });
+    expect(await codeOf(e.forge.verifyUserSession('gho_remoteDoorLike00001', { client: 'remote-door' }))).toBe(
+      'bad-token',
+    );
+  });
+
+  it('refuses an unknown token and any failure, and keeps the token out of the error', async () => {
+    const e = await withRemoteDoor();
+    const unknown = 'ghu_unknownRemoteDoorToken1';
+    const err = await e.forge.verifyUserSession(unknown, { client: 'remote-door' }).then(
+      () => null,
+      (x: unknown) => x,
+    );
+    expect(err).toBeInstanceOf(ForgeError);
+    expect((err as ForgeError).code).toBe('bad-token');
+    expect(`${(err as Error).message} ${(err as Error).stack ?? ''}`).not.toContain(unknown);
+    e.emu.fail({ method: 'GET', path: /^\/user$/, status: 502 });
+    expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }))).toBe('bad-token');
+  });
+
+  it('never sends the remote door token anywhere but GET /user', async () => {
+    const e = await withRemoteDoor();
+    await e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' });
+    await openPr(e);
+    expect(
+      e.emu.calls.filter((c) => c.auth === 'user').map(({ method, path, auth }) => ({ method, path, auth })),
+    ).toEqual([{ method: 'GET', path: '/user', auth: 'user' }]);
+    for (const l of e.emu.gitLog) expect(l.token).not.toBe(RD_TOKEN);
+  });
+});
+
 describe('branchRules and probeRefCreate against the shipped rulesets', () => {
   it('ruleset 1 on the default branch: PR, one approval, code owner, no App bypass', async () => {
     const e = await setup();
@@ -1065,6 +1172,25 @@ describe('options', () => {
     expect(() => resolveOptions({ ...base, identityClient: { clientId: 'bad id', kind: 'github-app' } })).toThrow(
       TypeError,
     );
+    // Remote MCP door: a client ID of its own, never the factory App's or the identity client's.
+    expect(() => resolveOptions({ ...base, remoteDoorClientId: 'bad id' })).toThrow(TypeError);
+    expect(() => resolveOptions({ ...base, clientId: 'Iv1.same', remoteDoorClientId: 'Iv1.same' })).toThrow(TypeError);
+    expect(() =>
+      resolveOptions({
+        ...base,
+        identityClient: { clientId: 'Iv1.same', kind: 'github-app' },
+        remoteDoorClientId: 'Iv1.same',
+      }),
+    ).toThrow(TypeError);
+    expect(resolveOptions({ ...base }).remoteDoorClientId).toBeNull();
+    expect(
+      resolveOptions({
+        ...base,
+        clientId: 'Iv1.app',
+        identityClient: { clientId: 'Iv1.id', kind: 'github-app' },
+        remoteDoorClientId: 'Iv1.rd',
+      }),
+    ).toMatchObject({ remoteDoorClientId: 'Iv1.rd', userTokenPrefixes: ['ghu_'] });
     expect(
       resolveOptions({ ...base, gitBaseUrl: 'http://127.0.0.1:9/', gitEnv: { HTTPS_PROXY: 'http://p' } }),
     ).toMatchObject({

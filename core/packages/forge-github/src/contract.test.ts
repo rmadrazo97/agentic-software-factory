@@ -8,12 +8,18 @@ import { makeEnv, OWNER, OWNER_TOKEN } from './testing/setup.js';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
+/** Remote MCP door (spec 5.2): the remote door App and one of its user tokens, for the owner. */
+const REMOTE_DOOR_CLIENT_ID = 'Iv23liREMOTEDOOR';
+const REMOTE_DOOR_TOKEN = 'ghu_remoteDoorContractToken01';
+
 forgeContract('GitHubForge on nock fixtures', async () => {
-  const env = await makeEnv();
+  const env = await makeEnv({ forge: { remoteDoorClientId: REMOTE_DOOR_CLIENT_ID } });
+  env.emu.addUser(REMOTE_DOOR_TOKEN, { ...OWNER }, { clientId: REMOTE_DOOR_CLIENT_ID });
   return {
     forge: env.forge,
     repo: env.repo,
     user: { token: OWNER_TOKEN, ...OWNER },
+    remoteDoorUser: { token: REMOTE_DOOR_TOKEN, ...OWNER },
     defaultBranchRules: {
       requiresPR: true,
       approvals: 1,

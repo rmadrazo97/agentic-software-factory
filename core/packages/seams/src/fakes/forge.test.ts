@@ -15,11 +15,14 @@ forgeContract('FakeForge', async () => {
   forge.addUser('gho_expired-user-token', forge.owner, { expiresAt: new Date(Date.now() - 1000) });
   const reviewUser = { token: 'ghu_valid-review-token', login: 'reviewer', id: 2002 };
   forge.addReviewUser(reviewUser.token, reviewUser);
+  const remoteDoorUser = { token: 'ghu_valid-remote-door-token', ...forge.owner };
+  forge.addUser(remoteDoorUser.token, forge.owner, { client: 'remote-door' });
   return {
     forge,
     repo,
     user,
     reviewUser,
+    remoteDoorUser,
     arrangeReviewUserPr: async () => {
       const branch = `review-user-${randomUUID()}`;
       const headSha = await forge.pushAs(repo, branch, { authorId: reviewUser.id, files: { 'own.txt': 'own\n' } });
@@ -254,6 +257,27 @@ describe('FakeForge scripting', () => {
       await expect(forge.verifyUserSession('gho_a')).rejects.toMatchObject({ code: 'bad-token' });
       forge.expireUser('gho_b');
       await expect(forge.verifyUserSession('gho_b')).rejects.toMatchObject({ code: 'bad-token' });
+    });
+
+    it('remote MCP door: a token belongs to one client, counts every check, and expires as any', async () => {
+      let now = new Date('2026-12-22T10:00:00Z');
+      const forge = new FakeForge({ now: () => now });
+      forge.addUser('ghu_rd', forge.owner, { client: 'remote-door', expiresAt: new Date('2026-12-22T18:00:00Z') });
+      forge.addUser('gho_id', forge.owner);
+      await expect(forge.verifyUserSession('ghu_rd', { client: 'remote-door' })).resolves.toEqual(forge.owner);
+      await expect(forge.verifyUserSession('ghu_rd')).rejects.toMatchObject({ code: 'bad-token' });
+      await expect(forge.verifyUserSession('gho_id')).resolves.toEqual(forge.owner);
+      await expect(forge.verifyUserSession('gho_id', { client: 'remote-door' })).rejects.toMatchObject({
+        code: 'bad-token',
+      });
+      expect(forge.verifyCalls).toBe(4);
+      // A remote door token is not a review token either, and the two adders keep them apart.
+      await expect(forge.verifyReviewSession('ghu_rd')).rejects.toMatchObject({ code: 'bad-token' });
+      expect(() => forge.addReviewUser('ghu_rd', forge.owner)).toThrow();
+      now = new Date('2026-12-22T18:00:00Z');
+      await expect(forge.verifyUserSession('ghu_rd', { client: 'remote-door' })).rejects.toMatchObject({
+        code: 'bad-token',
+      });
     });
   });
 

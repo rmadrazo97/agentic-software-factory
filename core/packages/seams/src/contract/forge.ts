@@ -56,6 +56,11 @@ export interface ForgeContractEnv {
    */
   reviewUser?: { token: string; login: string; id: number };
   /**
+   * Remote MCP door (spec 5.2): a token of the remote door client (not `user.token`'s client, not
+   * `reviewUser`'s) and the person it belongs to. Optional: without it those cases are skipped.
+   */
+  remoteDoorUser?: { token: string; login: string; id: number };
+  /**
    * Console reviews (RV-3): opens an open pull request on `repo` authored by `reviewUser` (a branch
    * and commit of its own), and returns its number and head. Optional: without it the self-review
    * case is skipped.
@@ -458,6 +463,39 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       await refused(f.verifyUserSession(ru.token), ['bad-token'], secrets);
       await refused(f.verifyReviewSession('ghu_not-a-real-token'), ['bad-token'], secrets);
       await refused(f.verifyReviewSession(''), ['bad-token'], secrets);
+    });
+
+    it('remote MCP door: a remote door token passes only when that client is asked for by name', async (t) => {
+      const rd = env.remoteDoorUser;
+      if (rd === undefined) return t.skip();
+      await expect(f.verifyUserSession(rd.token, { client: 'remote-door' })).resolves.toEqual({
+        login: rd.login,
+        id: rd.id,
+      });
+      const secrets = [rd.token, env.user.token, env.reviewUser?.token ?? '', 'ghu_not-a-real-token'];
+      // Not asked for by name: the identity client is checked, and the remote door token is not its.
+      await refused(f.verifyUserSession(rd.token), ['bad-token'], secrets);
+      await refused(f.verifyUserSession(rd.token, {}), ['bad-token'], secrets);
+      await refused(f.verifyUserSession(rd.token, { client: 'identity' }), ['bad-token'], secrets);
+      // The identity path is unchanged, and an identity token never passes as a remote door token.
+      await expect(f.verifyUserSession(env.user.token, { client: 'identity' })).resolves.toEqual({
+        login: env.user.login,
+        id: env.user.id,
+      });
+      await refused(f.verifyUserSession(env.user.token, { client: 'remote-door' }), ['bad-token'], secrets);
+      if (env.reviewUser !== undefined) {
+        await refused(f.verifyUserSession(env.reviewUser.token, { client: 'remote-door' }), ['bad-token'], secrets);
+        if (f.verifyReviewSession !== undefined) {
+          await refused(f.verifyReviewSession(rd.token), ['bad-token'], secrets);
+        }
+      }
+      // Any other client name is refused, whatever the token.
+      for (const client of ['factory', 'review', 'Remote-Door', ''] as never[]) {
+        await refused(f.verifyUserSession(rd.token, { client }), ['bad-token'], secrets);
+        await refused(f.verifyUserSession(env.user.token, { client }), ['bad-token'], secrets);
+      }
+      await refused(f.verifyUserSession('ghu_not-a-real-token', { client: 'remote-door' }), ['bad-token'], secrets);
+      await refused(f.verifyUserSession('', { client: 'remote-door' }), ['bad-token'], secrets);
     });
 
     it('RV-3: submitReview files the person’s review on the given commit; reviews lists it', async (t) => {

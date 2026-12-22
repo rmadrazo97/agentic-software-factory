@@ -10,4 +10,5 @@ export {
   IDENTITY_TOKEN_PREFIX,
   type IdentityClient,
   type IdentityClientKind,
+  REMOTE_DOOR_TOKEN_PREFIX,
 } from './options.js';
