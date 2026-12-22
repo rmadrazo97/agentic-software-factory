@@ -26,7 +26,7 @@ import { FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
 import { ConditionalCache, type ConditionalStats, nextLink } from './conditional.js';
 import { lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
-import { call, githubMessage, statusOf, toForgeError } from './errors.js';
+import { call, githubMessage, isHttpFailure, isRateLimited, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
 import {
   type BypassView,
@@ -799,6 +799,11 @@ export class GitHubForge implements Forge {
    * no identity client is configured, when GitHub does not name the client (`x-oauth-client-id`
    * missing: fail closed), names another one (the factory App included), or reports any OAuth
    * scope. The token is never stored, logged or put into an error, and goes nowhere but `/user`.
+   *
+   * Sign-in audit SA-2: only GitHub's `401` (and the checks after a `200`) says the token is bad.
+   * A rate limit (`429`, or `403` with a rate-limit signal) is `rate-limited`; an outage, a
+   * timeout, a network failure or any other status is `unavailable`. Neither says anything about
+   * the token, so callers refuse with a retryable fault and keep the sign-in (fail closed).
    */
   async verifyUserSession(userToken: string): Promise<{ login: string; id: number }> {
     const bad = (): ForgeError => new ForgeError('bad-token', 'the user session was not accepted');
@@ -809,8 +814,11 @@ export class GitHubForge implements Forge {
     let res: Awaited<ReturnType<Kit['rest']['users']['getAuthenticated']>>;
     try {
       res = await this.userKit.rest.users.getAuthenticated({ headers: { authorization: `token ${userToken}` } });
-    } catch {
-      throw bad();
+    } catch (e) {
+      if (statusOf(e) === 401) throw bad();
+      if (isHttpFailure(e) && isRateLimited(e))
+        throw new ForgeError('rate-limited', 'GitHub: GET /user was rate limited');
+      throw new ForgeError('unavailable', 'GitHub: GET /user failed');
     }
     const clientId = res.headers['x-oauth-client-id'];
     if (typeof clientId !== 'string' || clientId !== identity.clientId) throw bad();
