@@ -307,11 +307,63 @@ describe('verifyUserSession (device-flow check)', () => {
     expect(e.emu.calls).toHaveLength(0);
   });
 
-  it('refuses an unknown or expired token, and any failure', async () => {
+  it('refuses an unknown or expired token: GitHub answers 401', async () => {
     const e = await setup();
     expect(await codeOf(e.forge.verifyUserSession('ghu_unknownToken00001'))).toBe('bad-token');
-    e.emu.fail({ method: 'GET', path: /^\/user$/, status: 502 });
+    e.emu.fail({ method: 'GET', path: /^\/user$/, status: 401, body: { message: 'Bad credentials' } });
     expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('bad-token');
+  });
+
+  // Sign-in audit SA-2: an outage or a rate limit says nothing about the token. It is refused as
+  // retryable (never `bad-token`), so no door drops the sign-in or ends the session.
+  it('a rate limit is rate-limited, not a bad token (SA-2)', async () => {
+    const e = await setup();
+    e.emu.fail({ method: 'GET', path: /^\/user$/, status: 429, headers: { 'retry-after': '30' } });
+    expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('rate-limited');
+    e.emu.fail({
+      method: 'GET',
+      path: /^\/user$/,
+      status: 403,
+      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' },
+    });
+    expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('rate-limited');
+    e.emu.fail({
+      method: 'GET',
+      path: /^\/user$/,
+      status: 403,
+      body: { message: 'You have exceeded a secondary rate limit' },
+    });
+    expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN))).toBe('rate-limited');
+    await expect(e.forge.verifyUserSession(OWNER_TOKEN)).resolves.toEqual({ login: OWNER.login, id: OWNER.id });
+  });
+
+  it('a GitHub outage or any other status is unavailable, not a bad token (SA-2)', async () => {
+    const e = await setup();
+    for (const status of [500, 502, 503, 504, 404, 403]) {
+      e.emu.fail({ method: 'GET', path: /^\/user$/, status });
+      expect(await codeOf(e.forge.verifyUserSession(OWNER_TOKEN)), String(status)).toBe('unavailable');
+    }
+    await expect(e.forge.verifyUserSession(OWNER_TOKEN)).resolves.toEqual({ login: OWNER.login, id: OWNER.id });
+  });
+
+  it('a network failure is unavailable, and the error never holds the token (SA-2)', async () => {
+    // Nothing listens on loopback port 1 (and nock refuses the connect): a network failure.
+    const e = await setup({ forge: { apiBaseUrl: 'http://127.0.0.1:1' } });
+    const down = await e.forge.verifyUserSession(OWNER_TOKEN).catch((x: unknown) => x);
+    expect(down).toBeInstanceOf(ForgeError);
+    expect((down as ForgeError).code).toBe('unavailable');
+    expect(String((down as ForgeError).message)).not.toContain(OWNER_TOKEN);
+    expect(e.emu.calls).toHaveLength(0);
+  });
+
+  it('a timeout is unavailable (SA-2)', async () => {
+    const t = await setup();
+    const kit = (t.forge as unknown as { userKit: { rest: { users: { getAuthenticated: () => Promise<unknown> } } } })
+      .userKit;
+    vi.spyOn(kit.rest.users, 'getAuthenticated').mockRejectedValueOnce(
+      new DOMException('The operation timed out.', 'TimeoutError'),
+    );
+    expect(await codeOf(t.forge.verifyUserSession(OWNER_TOKEN))).toBe('unavailable');
   });
 
   it('refuses a token GitHub says belongs to another OAuth client', async () => {
