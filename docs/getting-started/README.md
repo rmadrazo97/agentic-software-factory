@@ -1,5 +1,7 @@
 # Getting started: run the factory on your own machine
 
+> For the short path, read the [quickstart](../quickstart.md). These guides are the long form, with each App permission.
+
 > **In short**
 > - **You get:** the factory on your own machine (local mode): an agent team that takes your requests for your own repositories, builds, checks and opens pull requests, and merges after your approval.
 > - **The one command:** `/factory-setup` in Claude Code in this repository (or [guide 01](01-install-local.md) by hand); after that, `factory status` every day.
