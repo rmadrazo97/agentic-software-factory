@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type Caller, type ServiceLogger } from '../context.js';
 import { createHttpApi, type HttpApi } from '../http.js';
 import { createRoleGate, ROLE_GATE_REFUSALS } from '../people/role-gate.js';
-import { recordRoleRefusal } from '../people/role-refusal.js';
+import { createRefusalThrottle, recordRoleRefusal } from '../people/role-refusal.js';
 import type { RoleReading } from '../people/roles.js';
 import { type AccessViewDeps, createAccessView, LAST_GOOD_MS, PEOPLE_CACHE_MS } from './index.js';
 import { PROBE_CACHE_MS, probeDeviceFlowOnce } from './probe.js';
@@ -741,6 +741,7 @@ describe('SA-7: the role gate’s refusals reach the list (gaps 2 and 3, owner d
     const minted: number[] = [];
     const ctx = {
       config: { owner: OWNER },
+      factory: { current: () => ({ apps: APPS }) },
       store: {
         knownPersonId: async (id: number) => known[id] ?? null,
         personId: async (id: number) => {
@@ -754,7 +755,9 @@ describe('SA-7: the role gate’s refusals reach the list (gaps 2 and 3, owner d
       },
       log: quiet,
     } as unknown as Parameters<typeof recordRoleRefusal>[0];
-    for (const r of refusals) await recordRoleRefusal(ctx, r);
+    // No throttle window here: each refusal is its own case (the throttle is tested in role-refusal).
+    const throttle = createRefusalThrottle({ windowMs: 0 });
+    for (const r of refusals) await recordRoleRefusal(ctx, r, throttle);
     const rows = out.map((e, i) => ({
       ...e,
       id: 20_000 - i,

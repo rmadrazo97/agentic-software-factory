@@ -7,6 +7,10 @@
 //   { action, check, access }`, so the Security & access screen can list it. A refused read writes
 //   nothing (reads are polled), and neither does a call the gate did not judge (switch off, a door
 //   token, the owner's stop that went ahead on the door token).
+// - At most one row per person (forge ID) per minute (`createRefusalThrottle`): the Security & access
+//   view reads the newest 1,000 decision rows, and a signed-in account with no role could otherwise
+//   push the real decisions off it with refused `pause` calls (no key or nonce needed). A refusal over
+//   the limit is still the service-log line `http.person_refused`, and the caller's answer is the same.
 // - Gap 3: a refused person's row actor (`refusalActor`, used by the decision handlers' `refusedActor`
 //   too): the configured owner keeps `owner:<id>@<door>`; a person who already has an opaque ID is
 //   `person:<opaque>@<door>`; anyone else stays `service` (with `door`). The opaque ID is only read
@@ -15,8 +19,9 @@
 //   a role below the need `level-too-low`, GitHub unreadable `level-unreadable`. A call that named no
 //   app (`role-no-app`) or that a partial view cannot answer (`role-some-apps`, reads only) is about
 //   its input, not the person: no row, as before. Nor does a call that named an item that does not
-//   exist or an app outside the configuration: no role was read for it, and a row with no app would
-//   show as factory-wide on the screen.
+//   exist, an item whose app is outside the configuration (an onboarding's proposed name), or an app
+//   outside the configuration: no role on that app was read, and the row would show as factory-wide
+//   on the screen with a label about the control repository.
 // - Gap 3 changes nothing while the switch is off (`refusedActor` asks `rolesOn` first).
 // - Writing the row never changes the answer: a failed write is a service-log error and the caller
 //   still gets the same refusal.
@@ -62,6 +67,39 @@ export async function refusalActor(
   return known === null ? 'service' : personActor(known, door);
 }
 
+/** How long a person's refusal row holds back their next one. */
+export const REFUSAL_ROW_WINDOW_MS = 60_000;
+/** The most people the throttle remembers; past it (all within the window), rows are dropped. */
+export const REFUSAL_THROTTLE_MAX = 10_000;
+
+/** At most one refusal row per forge ID per window. One per service (`main.ts`); tests make their own. */
+export interface RefusalThrottle {
+  /** True, and the slot is taken, when this person may have a row now. Synchronous: no race. */
+  take(forgeId: number): boolean;
+}
+
+export function createRefusalThrottle(
+  opts: { windowMs?: number; max?: number; now?: () => number } = {},
+): RefusalThrottle {
+  const windowMs = opts.windowMs ?? REFUSAL_ROW_WINDOW_MS;
+  const max = opts.max ?? REFUSAL_THROTTLE_MAX;
+  const now = opts.now ?? Date.now;
+  const last = new Map<number, number>();
+  return {
+    take(forgeId) {
+      const t = now();
+      const prev = last.get(forgeId);
+      if (prev !== undefined && t - prev < windowMs) return false;
+      if (prev === undefined && last.size >= max) {
+        for (const [id, at] of last) if (t - at >= windowMs) last.delete(id);
+        if (last.size >= max) return false;
+      }
+      last.set(forgeId, t);
+      return true;
+    },
+  };
+}
+
 export interface RoleGateRefused {
   forgeId: number;
   action: RoleAction;
@@ -73,11 +111,13 @@ export interface RoleGateRefused {
 
 /**
  * Writes `decision.refused` for a role-gate refusal of a logged action (`ROLE_REFUSAL_LOGGED`);
- * anything else writes nothing. Never throws.
+ * anything else writes nothing, and neither does a person's second refusal within the throttle's
+ * window. Never throws.
  */
 export async function recordRoleRefusal(
-  ctx: Pick<ServiceContext, 'config' | 'store' | 'log'>,
+  ctx: Pick<ServiceContext, 'config' | 'factory' | 'store' | 'log'>,
   r: RoleGateRefused,
+  throttle: RefusalThrottle,
 ): Promise<void> {
   const action = r.action;
   if (!isRoleRefusalLogged(action)) return;
@@ -102,6 +142,11 @@ export async function recordRoleRefusal(
     if (typeof named.app === 'string' && judged.app !== named.app) return;
     const item = typeof named.key === 'string' ? await ctx.store.getWorkItemByKey(named.key) : null;
     if (typeof named.key === 'string' && item === null) return;
+    if (item !== null) {
+      const apps = ctx.factory.current()?.apps;
+      if (apps === undefined || !Object.hasOwn(apps, item.app)) return;
+    }
+    if (!throttle.take(r.forgeId)) return;
     const actor = await refusalActor(ctx, r.forgeId, r.door);
     await ctx.store.appendLog({
       event: 'decision.refused',
