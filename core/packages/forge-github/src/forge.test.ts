@@ -499,7 +499,7 @@ describe('verifyUserSession asked for the remote door client (remote MCP door, s
     );
   });
 
-  it('refuses an unknown token and any failure, and keeps the token out of the error', async () => {
+  it('refuses an unknown or expired token (GitHub answers 401), and keeps the token out of the error', async () => {
     const e = await withRemoteDoor();
     const unknown = 'ghu_unknownRemoteDoorToken1';
     const err = await e.forge.verifyUserSession(unknown, { client: 'remote-door' }).then(
@@ -509,8 +509,62 @@ describe('verifyUserSession asked for the remote door client (remote MCP door, s
     expect(err).toBeInstanceOf(ForgeError);
     expect((err as ForgeError).code).toBe('bad-token');
     expect(`${(err as Error).message} ${(err as Error).stack ?? ''}`).not.toContain(unknown);
-    e.emu.fail({ method: 'GET', path: /^\/user$/, status: 502 });
+    e.emu.fail({ method: 'GET', path: /^\/user$/, status: 401, body: { message: 'Bad credentials' } });
     expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }))).toBe('bad-token');
+  });
+
+  // As the identity path (SA-2): an outage or a rate limit says nothing about the token. It is
+  // refused as retryable (never `bad-token`), so the door keeps the token in its re-check lane.
+  it('a rate limit is rate-limited, not a bad token', async () => {
+    const e = await withRemoteDoor();
+    e.emu.fail({ method: 'GET', path: /^\/user$/, status: 429, headers: { 'retry-after': '30' } });
+    expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }))).toBe('rate-limited');
+    e.emu.fail({
+      method: 'GET',
+      path: /^\/user$/,
+      status: 403,
+      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' },
+    });
+    expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }))).toBe('rate-limited');
+    e.emu.fail({
+      method: 'GET',
+      path: /^\/user$/,
+      status: 403,
+      body: { message: 'You have exceeded a secondary rate limit' },
+    });
+    expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }))).toBe('rate-limited');
+    await expect(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' })).resolves.toEqual({ ...OWNER });
+  });
+
+  it('a GitHub outage or any other status is unavailable, not a bad token', async () => {
+    const e = await withRemoteDoor();
+    for (const status of [500, 502, 503, 504, 404, 403]) {
+      e.emu.fail({ method: 'GET', path: /^\/user$/, status });
+      expect(await codeOf(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' })), String(status)).toBe(
+        'unavailable',
+      );
+    }
+    await expect(e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' })).resolves.toEqual({ ...OWNER });
+  });
+
+  it('a network failure is unavailable, and the error never holds the token', async () => {
+    // Nothing listens on loopback port 1 (and nock refuses the connect): a network failure.
+    const e = await setup({ forge: { apiBaseUrl: 'http://127.0.0.1:1', remoteDoorClientId: REMOTE_DOOR } });
+    const down = await e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }).catch((x: unknown) => x);
+    expect(down).toBeInstanceOf(ForgeError);
+    expect((down as ForgeError).code).toBe('unavailable');
+    expect(String((down as ForgeError).message)).not.toContain(RD_TOKEN);
+    expect(e.emu.calls).toHaveLength(0);
+  });
+
+  it('a timeout is unavailable', async () => {
+    const t = await withRemoteDoor();
+    const kit = (t.forge as unknown as { userKit: { rest: { users: { getAuthenticated: () => Promise<unknown> } } } })
+      .userKit;
+    vi.spyOn(kit.rest.users, 'getAuthenticated').mockRejectedValueOnce(
+      new DOMException('The operation timed out.', 'TimeoutError'),
+    );
+    expect(await codeOf(t.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }))).toBe('unavailable');
   });
 
   it('never sends the remote door token anywhere but GET /user', async () => {
