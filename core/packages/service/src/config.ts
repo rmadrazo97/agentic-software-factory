@@ -17,12 +17,15 @@ import {
   type HostConfig,
   HostConfigSchema,
   hostMovedKeys,
+  IdentityAppSchema,
   isGitHubIssuer,
   LOCAL_FILES,
   MCP_AUTH_MODES,
   PrivateFileError,
   RepoSchema,
+  ReviewAppSchema,
   readPrivateFileChecked,
+  reviewAppClashes,
 } from '@asf/api';
 import { type LoadedFactory, settingsTrustProblems } from '@asf/factory';
 import { parse as parseYaml } from 'yaml';
@@ -146,13 +149,11 @@ export const ServiceConfigSchema = z
     // permission, so its token proves who the owner is and can do nothing else. Optional in the
     // schema so tests can build a config without it; `loadServiceConfig` requires it, and
     // without it every accept is refused.
-    identityApp: z
-      .object({
-        clientId: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
-        kind: z.enum(['github-app', 'oauth-app']).default('github-app'),
-      })
-      .strict()
-      .optional(),
+    // SA/RV H-1: `slug` only names the App's page for the Security & access screen's link.
+    identityApp: IdentityAppSchema.optional(),
+    // SA/RV H-1: the review App, a third client whose one-use user token sends a person's own
+    // review from the console. Public facts only; absent, console reviews are off.
+    reviewApp: ReviewAppSchema.optional(),
     postgres: z
       .object({
         url: z
@@ -278,6 +279,12 @@ export const ServiceConfigSchema = z
     // in at GitHub and then be refused at the door as `expired`, with no visible cause.
     if (c.oauth && isGitHubIssuer(c.oauth.issuer) && c.oauth.clientId !== c.identityApp?.clientId) {
       ctx.addIssue({ code: 'custom', path: ['oauth', 'clientId'], message: 'must be identityApp.clientId' });
+    }
+    // SA/RV H-1: a review token never passes as another client's (same rule and messages as host.yaml).
+    if (c.reviewApp) {
+      for (const message of reviewAppClashes(c.reviewApp, c)) {
+        ctx.addIssue({ code: 'custom', path: ['reviewApp', 'clientId'], message });
+      }
     }
     // v0.6: the seat box's key is its own forced-command login, never the v0.1 runner's (request V6-6 §3).
     if (c.deploy?.seatBox && c.deploy.seatBox.sshKeyPath === c.vm.sshKeyPath) {
@@ -704,6 +711,7 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
     owner: host.owner,
     githubApp: { appId: host.githubApp.appId, clientId: host.githubApp.clientId, privateKeyPath: appKey },
     ...(host.identityApp ? { identityApp: host.identityApp } : {}),
+    ...(host.reviewApp ? { reviewApp: host.reviewApp } : {}),
     postgres: host.postgres,
     vm: host.vm,
     ports: host.ports,
