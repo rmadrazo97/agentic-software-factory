@@ -730,6 +730,31 @@ describe('digest below the block', () => {
     expect(JSON.stringify(v)).not.toContain('SECRET');
   });
 
+  it('context pull request split (3.7): a context-pr row is listed, as old as its wait, never its item', async () => {
+    const rows = [
+      {
+        kind: 'context-pr',
+        id: `context-pr:${uuid('6', 1)}:open`,
+        key: 'ASF-1',
+        app: 'web',
+        runId: uuid('6', 1),
+        state: 'open',
+        prNumber: 9,
+        prUrl: 'https://github.com/acme/web/pull/9',
+        codePrNumber: 7,
+        since: t(2).toISOString(),
+      },
+    ] as NeedsYouRow[];
+    const { digests } = makeCtx({
+      log: new Log(),
+      now: t(6.5),
+      needsYou: { rows, briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false },
+      items: [{ id: uuid('5', 1), key: 'ASF-1', updatedAt: t(0.5) } as WorkItem],
+    });
+    const v = await digests.build(WEEK, caller('slack'));
+    expect(v.needsYou).toEqual([{ key: 'ASF-1', app: 'web', kind: 'context-pr', ageDays: 4 }]);
+  });
+
   it('refusals by check (most first); door.auth ok is not a refusal; only the week counts', async () => {
     const log = new Log();
     log.add('request.refused', t(1), { requesterId: 4242, check: 'not-owner' });

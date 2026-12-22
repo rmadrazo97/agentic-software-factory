@@ -30,6 +30,7 @@ import {
   servedBriefBody,
   type WorkItem,
 } from '@asf/api';
+import { runSplit, splitRememberState } from '../context/split-facts.js';
 import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
 import { decisionNoncesOf } from '../intake/decision-nonce.js';
@@ -327,6 +328,11 @@ async function remembersOf(
   const answers = held || run.answerTextId === null ? null : await ctx.store.getText(run.answerTextId);
   const count = held?.kept ?? (parseStoredAnswers(answers) ?? []).filter((a) => a.remember !== undefined).length;
   if (count === 0) return {};
+  // Context pull request split (3.8): a split run's notes wait in their own pull request after the
+  // code merges. A run never split has no `context.held` row and takes the rule below, as before.
+  const split = await runSplit(ctx.store, run);
+  const splitState = split === null ? null : splitRememberState(split, item, takenBack);
+  if (splitState !== null) return { remembers: { count, state: splitState } };
   const ended = item.state === 'merged' || item.state === 'failed' || item.state === 'cancelled';
   if (item.state === 'merged' && held && !takenBack) return { remembers: { count, state: 'remembered' } };
   return { remembers: { count, state: ended || item.route === 'program' ? 'not-merged' : 'when-merged' } };
