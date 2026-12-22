@@ -1141,7 +1141,20 @@ EOF
 
 asf_unit_installed() { [ "$(asf_state_get user-service)" = installed ]; }
 
+# Prints what is missing and succeeds when the service would refuse to start for want of its
+# deployment: service.yaml has no top-level `deploy:` and there is no host.yaml (an OFS install takes
+# its deployment from the applied tree, so it is not judged here). Quickstart round 3: a user
+# service installed before the block existed restarted a refusing service every 30 s.
+asf_deploy_missing() {
+  [ -f "$ASF_SERVICE_YAML" ] || return 1
+  [ ! -f "$ASF_HOST_YAML" ] || return 1
+  grep -q '^deploy:' "$ASF_SERVICE_YAML" && return 1
+  printf '%s has no deploy block, and the service refuses to start without one (docs/quickstart.md step 4 adds it)\n' "$ASF_SERVICE_YAML"
+}
+
 asf_install_service() {
+  local missing
+  if missing="$(asf_deploy_missing)"; then asf_die "no user service installed: $missing; then run this again"; fi
   local kind dir uid
   kind="$(asf_unit_kind)"
   asf_private_dir "$ASF_LOG_DIR"
@@ -1378,6 +1391,8 @@ asf_update_install() {
 
 asf_cmd_up() {
   [ -f "$ASF_SERVICE_YAML" ] || asf_die "$ASF_SERVICE_YAML is missing: finish scripts/poc-setup.sh$(if [ "$ASF_INSTANCE" != default ]; then printf ' --instance %s' "$ASF_INSTANCE"; fi) (it lists what is missing)"
+  local missing
+  if missing="$(asf_deploy_missing)"; then asf_die "$missing"; fi
   [ -f "$(asf_service_cmd)" ] || asf_die "the service is not built: run pnpm build in core/"
   asf_update_preflight
   # AU-11 (#18): another instance's port is refused by name, before anything starts.
@@ -1424,13 +1439,14 @@ asf_vm_slot_stop() {
 # follows the checkout (asf_update_install); the runner swap is by rename, so a runner still
 # running keeps its own file.
 asf_cmd_restart() {
-  local how=TERM old
+  local how=TERM old missing
   case "${1:-}" in
     '') ;;
     --kill) how=KILL ;;
     *) asf_die "restart takes only --kill" ;;
   esac
   [ -f "$ASF_SERVICE_YAML" ] || asf_die "$ASF_SERVICE_YAML is missing: finish scripts/poc-setup.sh (it lists what is missing)"
+  if missing="$(asf_deploy_missing)"; then asf_die "$missing"; fi
   [ -f "$(asf_service_cmd)" ] || asf_die "the service is not built: run pnpm build in core/"
   asf_update_preflight
   if asf_unit_installed; then
@@ -1687,6 +1703,14 @@ asf_poc_main() {
     install-service) asf_install_service ;;
     uninstall-service) asf_uninstall_service ;;
     run-service)
+      # The user service waits quietly for the deploy block: one line in its log and a clean exit,
+      # which launchd and systemd do not restart (KeepAlive/Restart on failure only). `factory up`
+      # starts it once the block is there.
+      local missing
+      if missing="$(asf_deploy_missing)"; then
+        printf 'asf: not starting: %s; then run factory up\n' "$missing" >&2
+        exit 0
+      fi
       asf_prepare
       asf_update_install
       asf_exec_service

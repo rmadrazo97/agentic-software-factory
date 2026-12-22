@@ -1151,7 +1151,8 @@ step_github() {
   else
     cat <<EOF
    Create the factory's GitHub App. The page opens with these permissions filled in:
-     Contents, Pull requests, Commit statuses: read and write. Checks, Metadata: read.
+     Contents, Pull requests, Issues, Commit statuses: read and write. Checks, Metadata: read.
+     (Issues is for the tracker repo, where local mode files each request as an issue.)
      Administration, Workflows, Secrets, Actions: none. Webhook: inactive.
    On the page:
      1. Type a name (App names are global, e.g. "asf-$(asf_state_get owner-login)").
@@ -1816,7 +1817,12 @@ step_user_service() {
     asf_ok "installed (poc.sh uninstall-service removes it)"
     return 0
   fi
-  if [ "$interactive" = 1 ] && [ -f "$ASF_SERVICE_YAML" ] && confirm "Install a user service so the factory starts when you log in?"; then
+  local missing
+  # Quickstart round 3: a user service installed before the deploy block exists only restarts a
+  # service that refuses to start. Offered once the block is there.
+  if missing="$(asf_deploy_missing)"; then
+    asf_skip "not yet: $missing. Once it is there: scripts/poc.sh$(asf_instance_flag) install-service"
+  elif [ "$interactive" = 1 ] && [ -f "$ASF_SERVICE_YAML" ] && confirm "Install a user service so the factory starts when you log in?"; then
     asf_install_service
   else
     asf_skip "not installed: start by hand with factory up (or run scripts/poc.sh install-service)"

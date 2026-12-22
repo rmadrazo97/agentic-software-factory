@@ -94,6 +94,7 @@ describe('new App URL', () => {
     expect(asked).toEqual({
       contents: 'write',
       pull_requests: 'write',
+      issues: 'write',
       statuses: 'write',
       checks: 'read',
       metadata: 'read',

@@ -392,6 +392,7 @@ Three doors in v0.1: CLI, MCP (one tool) and Slack. How they differ is proposed 
 | Contents | Read and write | Mirror; push to `factory/**`; merge |
 | Pull requests | Read and write | Open, update, comment, read reviews |
 | Commit statuses | Read and write | `factory/verify` |
+| Issues | Read and write | Local mode's tracker repo: one issue per request (`deploy.tracker`) |
 | Checks, Metadata | Read | CI results; rules |
 | Administration, Workflows, Secrets, Actions | **None** | Identity |
 
