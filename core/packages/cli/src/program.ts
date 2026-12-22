@@ -64,6 +64,7 @@ import { loginCommand, logoutCommand, startCommand, upCommand } from './commands
 import { machinesCommand } from './commands/machines.js';
 import { migrateCommand } from './commands/migrate.js';
 import { pipelineCommand } from './commands/pipeline.js';
+import { setupRemoteMcpCommand } from './commands/remote-mcp.js';
 import { settingsProposeCommand } from './commands/settings.js';
 import { setupSigninCommand } from './commands/setup-signin.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
@@ -973,12 +974,37 @@ export function buildProgram(
       ),
     );
 
+  // Remote MCP door P5 (spec 9.1, 9.2): the remote door's own App from a manifest, its client ID into
+  // the host file's mcp.public block, its client secret to a 0600 file for the claude.ai connector.
+  setup
+    .command('remote-mcp')
+    .description(
+      'Create the remote MCP door’s GitHub App in one click (no permission, claude.ai callbacks, only on this account), write mcp.public, and save its client secret (0600) for you to paste into claude.ai and delete',
+    )
+    .option('--url <origin>', 'the https origin claude.ai reaches (the console’s domain); the door serves <origin>/mcp')
+    .option('--name <name>', 'the App’s name on GitHub (default factory-mcp-<account>)')
+    .option('--replace', 'make a new remote door App and switch to it')
+    .option(
+      '--client-id <id>',
+      'finish with an App made earlier or by hand: write its client ID (nothing on GitHub changes)',
+    )
+    .action(
+      run(async (o: { url?: string; name?: string; replace?: boolean; clientId?: string }) =>
+        setupRemoteMcpCommand(deps, {
+          ...(o.url !== undefined ? { url: o.url } : {}),
+          ...(o.name !== undefined ? { name: o.name } : {}),
+          ...(o.replace ? { replace: true } : {}),
+          ...(o.clientId !== undefined ? { clientId: o.clientId } : {}),
+        }),
+      ),
+    );
+
   program
     .command('doctor')
     .description(
-      'Read-only checks of this host’s factory files: the sign-in App (client ID, secret file mode, device flow); exit 1 on a problem',
+      'Read-only checks of this host’s factory files: the sign-in App (client ID, secret file mode, device flow) and, when set, the remote MCP door (mcp.public, its listener); exit 1 on a problem',
     )
-    .option('--offline', 'do not ask GitHub whether device flow is on')
+    .option('--offline', 'do not ask GitHub about the Apps')
     .option('--json', 'print the rows as JSON')
     .action(run(async (o: { offline?: boolean; json?: boolean }) => doctorCommand(deps, o)));
 

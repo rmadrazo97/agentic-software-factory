@@ -185,13 +185,15 @@ export function realDeps(): CliDeps {
     loadValidator: async () => validateFactory,
     loadSpecLock: async () => spec,
     loadSpecExplain: async () => (files, target, opts) => spec.explain(files, target, opts),
-    // WP6c: loaded only by `factory migrate` (the service's config module, nothing else of it).
+    // WP6c: loaded only by `factory migrate`, and by the remote MCP door's setup and doctor rows on a
+    // `service.yaml` (the service's config module, nothing else of it).
     loadServiceConfigApi: async () => {
       const c = await import('@asf/service/config');
       return {
         loadServiceConfig: (path, home) => c.loadServiceConfig(path, home),
         startConfigOf: (loaded, files, host, home) =>
           c.mergeHostConfig(host, c.appliedSettingsOf(loaded, c.harnessAuthSecretNameOf(files)), home),
+        parseServiceConfig: (raw) => c.parseServiceConfig(raw),
       };
     },
     git: makeGit(env),
