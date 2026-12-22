@@ -13,6 +13,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const POC = fileURLToPath(new URL('../../../scripts/poc.sh', import.meta.url));
+const SETUP = fileURLToPath(new URL('../../../scripts/poc-setup.sh', import.meta.url));
 const NOOP = '#!/bin/sh\nexit 0\n';
 
 let root: string;
@@ -169,4 +170,75 @@ describe('#18: poc.sh reads service.yaml', () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain('--instance needs a name');
   });
+});
+
+// Quickstart round 3: `poc.sh install-service --instance trial` installed the DEFAULT instance's
+// service, and `poc.sh restart --instance trial` died. The flag is now read anywhere on the line;
+// two names, and any word a command does not take, are refused. The commands are stubbed here, so
+// nothing is installed or started.
+describe('#18: poc.sh reads --instance before or after the command', () => {
+  const STUBS =
+    'asf_install_service() { echo "install $ASF_INSTANCE $ASF_CONFIG_DIR"; }\n' +
+    'asf_cmd_restart() { echo "restart $ASF_INSTANCE [$*]"; }\n' +
+    'asf_cmd_status() { echo "status $ASF_INSTANCE"; }\n';
+
+  it('after the command, in either form, it picks the instance', async () => {
+    for (const line of [
+      'install-service --instance acme',
+      'install-service --instance=acme',
+      '--instance acme install-service',
+    ]) {
+      const r = await sh(`${STUBS}asf_poc_main ${line}`, { reader: 'node' });
+      expect(r.code, line).toBe(0);
+      expect(r.out, line).toBe(`install acme ${home}/.config/asf/instances/acme\n`);
+    }
+  }, 30_000);
+
+  it('restart keeps its own --kill wherever --instance stands', async () => {
+    for (const line of [
+      'restart --instance acme --kill',
+      'restart --kill --instance acme',
+      '--instance acme restart --kill',
+    ]) {
+      const r = await sh(`${STUBS}asf_poc_main ${line}`, { reader: 'node' });
+      expect(r.out, line).toBe('restart acme [--kill]\n');
+    }
+  }, 30_000);
+
+  it('the same name twice is fine; two different names are refused before anything runs', async () => {
+    expect((await sh(`${STUBS}asf_poc_main --instance acme status --instance acme`, { reader: 'node' })).out).toBe(
+      'status acme\n',
+    );
+    const r = await sh(`${STUBS}asf_poc_main --instance acme install-service --instance beta`, { reader: 'node' });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("--instance is given twice, as 'acme' and 'beta'");
+    expect(r.out).not.toContain('install');
+  }, 30_000);
+
+  it('a word a command does not take is refused, not dropped', async () => {
+    const r = await sh(`${STUBS}asf_poc_main install-service trial`, { reader: 'node' });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("install-service does not take 'trial'");
+    expect(r.out).not.toContain('install default');
+    const k = await sh(`${STUBS}asf_poc_main restart --kill now`, { reader: 'node' });
+    expect(k.code).not.toBe(0);
+    expect(k.out).toContain("restart does not take 'now'");
+  }, 30_000);
+
+  it('setup refuses two different names before any step runs', async () => {
+    let out = '';
+    let code = 0;
+    try {
+      await promisify(execFile)('bash', [SETUP, '--instance', 'acme', '--no-slack', '--instance=beta'], {
+        env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: root, LANG: 'C.UTF-8' },
+        timeout: 30_000,
+      });
+    } catch (e) {
+      const err = e as { code?: number; stdout?: string; stderr?: string };
+      code = typeof err.code === 'number' ? err.code : 1;
+      out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    }
+    expect(code).toBe(1);
+    expect(out).toContain("--instance is given twice, as 'acme' and 'beta'");
+  }, 30_000);
 });
