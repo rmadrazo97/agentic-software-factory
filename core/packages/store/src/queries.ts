@@ -140,6 +140,7 @@ export function bindQueries(db: Db): StoreQueries {
     getRuns: (ids) => batch.getRuns(db, ids),
     getWorkItems: (ids) => batch.getWorkItems(db, ids),
     listLogMany: (f) => batch.listLogMany(db, f),
+    recentLog: (f) => log.recentLog(db, f), // SA-4
 
     // v0.8 (V8-0): placeholders until V8-1 (`launch.ts`).
     ...launchQueries(db),

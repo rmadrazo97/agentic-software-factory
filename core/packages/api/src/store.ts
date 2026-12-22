@@ -1291,6 +1291,14 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     limit?: number;
   }): Promise<RunLogEntry[]>;
   // end AU-12
+  /**
+   * SA-4 (security & access spec §5.1, `accessDecisions`): of the newest `window` rows of the whole
+   * log by ID (default and at most 20,000), those whose event is one of `events`, newest first, at
+   * most `limit` (default and at most 1000). The window bounds the scan before the filter, so a
+   * matching row older than the window is never read, however few rows match inside it. Unknown
+   * events are refused; an empty list answers `[]`. Reads only; no index of its own.
+   */
+  recentLog(f: { events: readonly LogEventName[]; window?: number; limit?: number }): Promise<RunLogEntry[]>;
 }
 
 /** Decision 93: how `withSandboxSlot` takes a slot. */
