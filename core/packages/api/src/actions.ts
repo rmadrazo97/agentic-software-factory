@@ -2068,9 +2068,19 @@ export const ACTIONS = {
  * default doors' schemas (and the owner's MCP tools) stay v0.8's. CHT's wiring (wave 2) serves
  * these on the `slack` door only, resolving `chatUser` to a linked person in the same guard and
  * refusing a handler with no person-scoped path.
+ *
+ * NP-D1b (L4): `request` takes no `design` here: the chat door has no way to show, check or keep
+ * one, and its handler passes the text only. A call that carries one is refused before any handler
+ * (`invalid-input`, "invalid input: design"), never accepted with the design dropped. A design is
+ * sent from the console, the CLI or MCP.
  */
 export const TEAM_CHAT_INPUTS = {
-  request: ACTIONS.request.input.extend({ chatUser: ChatUserKeySchema }).strict(),
+  request: ACTIONS.request.input
+    .extend({
+      chatUser: ChatUserKeySchema,
+      design: z.never({ error: 'a design is sent from the console, the CLI or MCP, not chat' }).optional(),
+    })
+    .strict(),
   status: ACTIONS.status.input.extend({ chatUser: ChatUserKeySchema }).strict(),
   needsYou: ACTIONS.needsYou.input.extend({ chatUser: ChatUserKeySchema }).strict(),
   ask: AskInputSchema.extend({ chatUser: ChatUserKeySchema }).strict(),

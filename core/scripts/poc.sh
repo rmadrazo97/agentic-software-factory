@@ -35,6 +35,9 @@
 #
 #   poc.sh --instance <name> <command>   AU-11 (#18): the same, for a named instance (or set
 #                              ASF_INSTANCE). Without it: instance `default`, today's install.
+#                              The flag may also come after the command (`poc.sh restart
+#                              --instance <name>`); two different names are refused, and so is
+#                              any word a command does not take.
 #   poc.sh instances           Every instance on this machine, its ports and processes.
 #
 # plan-ofs §7.2 (R1): the service is always started with --config service.yaml; once the applied
@@ -1663,18 +1666,56 @@ asf_unit_active() { # prints something when the user service runs
   return 0
 }
 
+# Refuses any word a command does not take, so nothing on the line is silently dropped (#300 review:
+# `install-service --instance trial` once installed the default instance's service).
+asf_no_args() { # cmd max [args...]
+  local cmd=$1 max=$2
+  shift 2
+  [ "$#" -le "$max" ] || asf_die "$cmd does not take '${*:max+1:1}' (run scripts/poc.sh with no command for its usage)"
+}
+
 asf_poc_main() {
   set -euo pipefail
-  # AU-11 (#18): `--instance <name>` first picks the instance (else ASF_INSTANCE, else default).
-  if [ "${1:-}" = --instance ]; then
-    if [ "$#" -lt 2 ] || [ -z "$2" ]; then asf_die "--instance needs a name"; fi
-    ASF_INSTANCE=$2
-    shift 2
+  # AU-11 (#18): `--instance <name>` (or `--instance=<name>`) picks the instance (else ASF_INSTANCE,
+  # else default), before or after the command. Two different names are refused.
+  local args=() name='' picked=''
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --instance)
+        if [ "$#" -lt 2 ] || [ -z "$2" ]; then asf_die "--instance needs a name"; fi
+        name=$2
+        shift 2
+        ;;
+      --instance=*)
+        name=${1#--instance=}
+        [ -n "$name" ] || asf_die "--instance needs a name"
+        shift
+        ;;
+      *)
+        args+=("$1")
+        shift
+        continue
+        ;;
+    esac
+    if [ -n "$picked" ] && [ "$picked" != "$name" ]; then
+      asf_die "--instance is given twice, as '$picked' and '$name': give one"
+    fi
+    picked=$name
+  done
+  if [ -n "$picked" ]; then
+    ASF_INSTANCE=$picked
     asf_instance_paths
   fi
+  set -- ${args[@]+"${args[@]}"}
   export ASF_INSTANCE
   local cmd=${1:-}
   [ "$#" -gt 0 ] && shift
+  case "$cmd" in
+    down | restart | copy-login | login) asf_no_args "$cmd" 1 "$@" ;;
+    instances | up | status | install-service | uninstall-service | run-service | exec-service | run-slack)
+      asf_no_args "$cmd" 0 "$@"
+      ;;
+  esac
   case "$cmd" in
     instances) asf_cmd_instances ;;
     up) asf_cmd_up ;;

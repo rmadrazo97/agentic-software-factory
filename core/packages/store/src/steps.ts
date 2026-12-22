@@ -377,7 +377,8 @@ export async function listAppStepReports(db: Db, app: string, o: { limit: number
  * tells a stage apart (`core:sre` on a build or fix, an event run's; a scan's agent), else null. Two
  * branches, so each reads by the app's own rows: a step of a run through `runs.app` (replay runs left
  * out: they are no pipeline's), a step with no run (triage, a session review) through its work item's
- * `app`. Only the window's steps and the running ones are read. No migration: no new index (as
+ * `app`. Only the window's steps and the running ones are read. `reviewWaits` counts the app's runs
+ * waiting on review now, replay runs left out as well. No migration: no new index (as
  * `listAppStepReports`); `runs` has no index on `app`, so its branch reads `runs` whole, which is small.
  */
 export async function appStepStats(db: Db, app: string, o: { since: Date; recent: number }): Promise<AppStepStats> {
@@ -415,7 +416,8 @@ export async function appStepStats(db: Db, app: string, o: { since: Date; recent
     [app, o.since, recent],
   );
   const waits = await db.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM runs WHERE app = $1 AND state = 'waiting' AND wait_kind = 'review'`,
+    `SELECT count(*)::int AS n FROM runs
+      WHERE app = $1 AND trigger <> 'replay' AND state = 'waiting' AND wait_kind = 'review'`,
     [app],
   );
   const groups = rows.map((r) => ({

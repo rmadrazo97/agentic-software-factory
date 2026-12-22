@@ -494,6 +494,30 @@ export interface Review {
   state: ReviewState;
   commitSha: string;
   body: string;
+  /**
+   * Console reviews (RV-3): the author's login, when the forge gave one, for a card's history. A
+   * label only: every decision reads `authorId`, never this.
+   */
+  authorLogin?: string;
+  /** Console reviews (RV-3): when the review was submitted, when the forge gave a time. */
+  submittedAt?: Date;
+  /** Console reviews (RV-3): the review's web page, when the forge gave one. */
+  url?: string;
+}
+
+/** Console reviews (RV-3): the two reviews a person may submit from the console. Never a COMMENT. */
+export type ReviewSubmitEvent = 'APPROVE' | 'REQUEST_CHANGES';
+
+/**
+ * Console reviews (RV-3): what `submitReview` sends. `token` is the person's own review-client
+ * token, used for this one call and never kept; `commitSha` is the head the person saw (GitHub:
+ * `commit_id`); `body` is the person's note, sent as written.
+ */
+export interface ReviewSubmission {
+  token: string;
+  event: ReviewSubmitEvent;
+  commitSha: string;
+  body?: string;
 }
 
 export interface BranchRules {
@@ -618,6 +642,31 @@ export interface Forge {
    * decision). Optional: a forge without it gets a plain `comment` instead.
    */
   postReview?(r: Repo, n: number, i: { commitSha: string; body: string }): Promise<void>;
+  /**
+   * Console reviews (RV-3): the twin of `verifyUserSession` for the review client (a separate
+   * GitHub App that submits a person's review). One `GET /user` with the person's review token,
+   * no retry; the token shape is checked first. Throws `ForgeError('bad-token')` on any failure,
+   * and when the token is of any other client: the identity client, the factory App, another App,
+   * a missing client header, or any OAuth scope. A review token is never accepted as identity, and
+   * an identity token never as a review token. Never stores, logs or puts the token in an error.
+   * Optional: a forge without it has no console reviews (the caller refuses: fail closed).
+   */
+  verifyReviewSession?(reviewToken: string): Promise<{ login: string; id: number }>;
+  /**
+   * Console reviews (RV-3): submits the person's review of PR `n` at `i.commitSha` with their own
+   * review token (GitHub: `POST /repos/{o}/{r}/pulls/{n}/reviews` with `commit_id`). Besides
+   * `verifyReviewSession`'s `GET /user`, the only call made with a person's token. No retry. The
+   * review then appears in `reviews` as the person's, with `id` and `url` as answered here.
+   * It makes no client check of its own: the caller runs `verifyReviewSession` on the same token
+   * first, in the same action, and refuses on any failure there. A token of another client may get
+   * `bad-token` or `not-accessible` here (GitHub cannot tell it from a missing installation).
+   * Throws `ForgeError`: `bad-token` (token refused), `review-rejected` (the forge said no: a closed
+   * pull request, a commit not in it, the person's own pull request), `not-accessible` (the review
+   * client cannot reach the repo: on GitHub, the review App is not installed there), `not-found`,
+   * `rate-limited`, `unavailable`. Never stores, logs or puts the token or the body in an error.
+   * Optional: a forge without it has no console reviews (the caller refuses: fail closed).
+   */
+  submitReview?(r: Repo, n: number, i: ReviewSubmission): Promise<{ id: number; url: string }>;
   /**
    * v0.3 §3.3 (request V3-11): the bodies of the comments the App itself wrote on PR `n`, oldest
    * first; never another author's (a person or another App), so a pasted stamp cannot stand for

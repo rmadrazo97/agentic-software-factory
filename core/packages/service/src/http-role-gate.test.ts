@@ -25,10 +25,16 @@ let url: string;
 let rolesOn: boolean;
 let roles: Record<string, GitHubRole | null | 'unreadable' | 'hang'>;
 let roleReads: string[];
+/** Each role read's repository and whether it may use the 60 s cache. */
+let readModes: { repo: string; cached: boolean }[];
 let asked: { forgeId: number; action: string }[];
 let calls: { name: string; caller: Caller }[];
 
 const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
+  request: { key: 'WEB-2', state: 'created' },
+  retry: { key: 'WEB-1', state: 'created' },
+  close: { key: 'WEB-1', state: 'cancelled', reason: 'wrong' },
+  onboard: { key: 'NEW-2', state: 'triaged' },
   pause: { paused: true },
   kill: { cancelled: [], paused: false, killedLiveStep: false },
   history: {
@@ -44,6 +50,7 @@ beforeEach(async () => {
   rolesOn = false;
   roles = {};
   roleReads = [];
+  readModes = [];
   asked = [];
   calls = [];
   api = createHttpApi({
@@ -64,8 +71,9 @@ beforeEach(async () => {
     ownerStopRoleWaitMs: 50,
     roleGate: createRoleGate({
       reader: {
-        async roleFor(_id, repo) {
+        async roleFor(_id, repo, opts) {
           roleReads.push(repo.name);
+          readModes.push({ repo: repo.name, cached: opts?.cached === true });
           const r = roles[repo.name];
           if (r === 'unreadable') return { kind: 'unreadable' };
           if (r === 'hang') return new Promise(() => {});
@@ -195,5 +203,148 @@ describe('sign-in plan item 8: run control and reads read the role table', () =>
     expect((await send('pause', {}, 'ghu_hang')).status).toBe(200);
     expect(calls.map((c) => c.name)).toEqual(['pause', 'kill', 'pause']);
     expect(calls[0]?.caller.person).toBeUndefined();
+  });
+});
+
+// The switch-on sweep: `request`, `retry`, `close` and `onboard` left decision 60's level, which
+// reads the control repository's legacy permission (`read` for any account on a public repository)
+// and opens every app to a control-repository writer.
+describe('switch-on sweep: request, retry, close and onboard read the role table', () => {
+  const ONBOARD = { repo: 'https://github.com/acme/new', name: 'newapp' };
+
+  it('switch off: the level check decides and GitHub is never asked for a role', async () => {
+    roles = { control: 'write', web: 'write' };
+    expect((await send('request', { app: 'web', text: 'Add a flag' }, 'ghu_alice')).status).toBe(200);
+    expect((await send('retry', { key: 'WEB-1' }, 'ghu_alice')).status).toBe(200);
+    expect((await send('close', { key: 'WEB-1', reason: 'wrong' }, 'ghu_alice')).status).toBe(200);
+    expect((await send('onboard', ONBOARD, 'ghu_alice')).status).toBe(200);
+    expect(asked.map((a) => a.action)).toEqual(['request', 'retry', 'close', 'onboard']);
+    expect(roleReads).toEqual([]);
+  });
+
+  it('switch on: request needs triage on the app’s repository, read live; a control-repository role opens no app', async () => {
+    rolesOn = true;
+    // A public repository's `read` for any account reaches the gate as no role (`roleName` null).
+    roles = { control: 'write', web: null };
+    const none = await send('request', { app: 'web', text: 'Add a flag' }, 'ghu_alice');
+    expect(none.status).toBe(422);
+    expect(none.json.error?.rule).toBe('role-none');
+    roles = { control: 'admin', web: 'read' };
+    expect((await send('request', { app: 'web', text: 'Add a flag' }, 'ghu_alice')).json.error?.rule).toBe(
+      'role-too-low',
+    );
+    expect(calls).toEqual([]);
+    roles = { web: 'triage' };
+    readModes = [];
+    expect((await send('request', { app: 'web', text: 'Add a flag' }, 'ghu_alice')).status).toBe(200);
+    expect(readModes).toEqual([{ repo: 'web', cached: false }]);
+    expect(calls[0]?.caller.person).toEqual({ opaqueId: '00000000-0000-4000-8000-000000000077', level: 'propose' });
+    expect(asked).toEqual([]);
+  });
+
+  it('switch on: retry and close need write on the item’s app’s repository, read live', async () => {
+    rolesOn = true;
+    roles = { control: 'admin', web: 'triage', api: 'write' };
+    for (const [name, body] of [
+      ['retry', { key: 'WEB-1' }],
+      ['close', { key: 'WEB-1', reason: 'wrong' }],
+    ] as const) {
+      const r = await send(name, body, 'ghu_alice');
+      expect(r.status).toBe(422);
+      expect(r.json.error?.rule).toBe('role-too-low');
+    }
+    expect(calls).toEqual([]);
+    roles = { web: 'write' };
+    readModes = [];
+    expect((await send('retry', { key: 'WEB-1' }, 'ghu_alice')).status).toBe(200);
+    expect((await send('close', { key: 'WEB-1', reason: 'wrong' }, 'ghu_alice')).status).toBe(200);
+    expect(readModes).toEqual([
+      { repo: 'web', cached: false },
+      { repo: 'web', cached: false },
+    ]);
+    expect(calls.map((c) => [c.name, c.caller.person?.level])).toEqual([
+      ['retry', 'build'],
+      ['close', 'build'],
+    ]);
+    expect((await send('retry', { key: 'NOPE-9' }, 'ghu_alice')).json.error?.rule).toBe('role-none');
+    expect(asked).toEqual([]);
+  });
+
+  it('switch on: a control-repository writer with no role on the item’s app cannot retry or close it', async () => {
+    rolesOn = true;
+    roles = { control: 'write', web: null };
+    for (const [name, body] of [
+      ['retry', { key: 'WEB-1' }],
+      ['close', { key: 'WEB-1', reason: 'wrong' }],
+    ] as const) {
+      const r = await send(name, body, 'ghu_alice');
+      expect(r.status).toBe(422);
+      expect(r.json.error?.rule).toBe('role-none');
+    }
+    expect(roleReads).toEqual(['web', 'web']);
+    expect(calls).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it('switch on: a role GitHub cannot read refuses request, retry and close (fail closed)', async () => {
+    rolesOn = true;
+    roles = { control: 'admin', web: 'unreadable' };
+    for (const [name, body] of [
+      ['request', { app: 'web', text: 'Add a flag' }],
+      ['retry', { key: 'WEB-1' }],
+      ['close', { key: 'WEB-1', reason: 'wrong' }],
+    ] as const) {
+      const r = await send(name, body, 'ghu_alice');
+      expect(r.status).toBe(422);
+      expect(r.json.error?.rule).toBe('role-unreadable');
+    }
+    expect(calls).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it('switch on: onboard stays the owner’s, on the control repository’s write; the named repository is not read', async () => {
+    rolesOn = true;
+    roles = { control: 'admin', new: 'admin' };
+    const r = await send('onboard', ONBOARD, 'ghu_alice');
+    expect(r.status).toBe(422);
+    expect(r.json.error?.rule).toBe('role-too-low');
+    expect(roleReads).toEqual([]);
+    readModes = [];
+    expect((await send('onboard', ONBOARD, 'ghu_owner')).status).toBe(200);
+    expect(readModes).toEqual([{ repo: 'control', cached: false }]);
+    expect(calls[0]?.caller.person?.level).toBe('ship');
+    roles = { control: 'read' };
+    expect((await send('onboard', ONBOARD, 'ghu_owner')).json.error?.rule).toBe('role-too-low');
+    roles = { control: 'unreadable' };
+    expect((await send('onboard', ONBOARD, 'ghu_owner')).json.error?.rule).toBe('role-unreadable');
+    expect(asked).toEqual([]);
+  });
+
+  it('switch on: the door token alone keeps today’s path for these actions', async () => {
+    rolesOn = true;
+    expect((await send('request', { app: 'web', text: 'Add a flag' })).status).toBe(200);
+    expect((await send('retry', { key: 'WEB-1' })).status).toBe(200);
+    expect((await send('close', { key: 'WEB-1', reason: 'wrong' })).status).toBe(200);
+    expect((await send('onboard', ONBOARD)).status).toBe(200);
+    expect(roleReads).toEqual([]);
+    expect(asked).toEqual([
+      { forgeId: OWNER.id, action: 'request' },
+      { forgeId: OWNER.id, action: 'retry' },
+      { forgeId: OWNER.id, action: 'close' },
+      { forgeId: OWNER.id, action: 'onboard' },
+    ]);
+  });
+
+  it('switch on: retrying an onboarding (its app not yet configured) needs admin on the control repository', async () => {
+    rolesOn = true;
+    roles = { control: 'admin' };
+    expect((await send('retry', { key: 'NEW-1' }, 'ghu_owner')).status).toBe(200);
+    expect(calls.map((c) => [c.name, c.caller.person?.level])).toEqual([['retry', 'ship']]);
+    // The owner's own onboarding needs only the control repository's write; its retry needs admin.
+    roles = { control: 'write' };
+    expect((await send('retry', { key: 'NEW-1' }, 'ghu_owner')).json.error?.rule).toBe('role-none');
+    expect((await send('retry', { key: 'NEW-1' }, 'ghu_alice')).json.error?.rule).toBe('role-none');
+    expect(calls).toHaveLength(1);
+    expect(asked).toEqual([]);
   });
 });

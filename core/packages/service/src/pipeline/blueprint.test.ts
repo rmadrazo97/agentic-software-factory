@@ -484,6 +484,59 @@ const CASES: {
     },
   },
   {
+    name: 'integer-like ids keep file order (JS would put them first)',
+    text: 'stages:\n  b: { to: 2 }\n  2: {}\n  a: {}\n  "1": { to: b }\n',
+    stages: 4,
+    check: (o) => {
+      expect(o.stages.map((s) => s.id)).toEqual(['b', '2', 'a', '1']);
+      expect(o.stages.map((s) => s.lines)).toEqual([
+        [2, 2],
+        [3, 3],
+        [4, 4],
+        [5, 5],
+      ]);
+      expect(o.stages[3]?.to).toEqual([{ stage: 'b', when: null }]);
+    },
+  },
+  {
+    name: 'integer-like ids keep file order in factory.yaml too',
+    text: 'blueprint:\n  stages:\n    "10": {}\n    z: {}\n    3: {}\npolicy: {}\n',
+    at: ['blueprint'],
+    stages: 3,
+    check: (o) => {
+      expect(o.stages.map((s) => s.id)).toEqual(['10', 'z', '3']);
+      expect(o.yaml).toBe('blueprint:\n  stages:\n    "10": {}\n    z: {}\n    3: {}\n');
+    },
+  },
+  {
+    name: 'boolean and float stage keys keep file order too',
+    text: 'stages:\n  b: {}\n  true: {}\n  1.5: {}\n  a: {}\n',
+    stages: 4,
+    check: (o) => {
+      expect(o.stages.map((s) => s.id)).toEqual(['b', 'true', '1.5', 'a']);
+    },
+  },
+  {
+    name: 'factory.yaml: a flow `blueprint` value with a trailing comment is served whole',
+    text: 'schemaVersion: "0.1"\nblueprint: { stages: { a: { worker: x } } } # the pipeline\npolicy: {}\n',
+    at: ['blueprint'],
+    stages: 1,
+    check: (o) => {
+      expect(o.firstLine).toBe(2);
+      expect(o.yaml).toBe('blueprint: { stages: { a: { worker: x } } } # the pipeline\n');
+    },
+  },
+  {
+    name: 'factory.yaml: CRLF, a comment after the last line and no final newline',
+    text: 'blueprint:\r\n  stages:\r\n    a:\r\n      worker: x # w\r\npolicy: {}',
+    at: ['blueprint'],
+    stages: 1,
+    check: (o) => {
+      expect(o.yaml).toBe('blueprint:\r\n  stages:\r\n    a:\r\n      worker: x # w\r\n');
+      expect(o.stages[0]?.lines).toEqual([3, 4]);
+    },
+  },
+  {
     name: 'masks that lengthen values: a description at the cap full of emails, names of emails',
     text: [
       'worker: "x@b.co"',
@@ -565,6 +618,30 @@ describe('the blueprint parse, over many blueprints', () => {
     const text = 'blueprint:\n  stages:\n    a: {}\nblueprint:\n  stages:\n    b: {}\n';
     expect(parseBlueprint(text, ['blueprint'])?.block).toBeNull();
     expect(() => answer(text, ['blueprint'])).toThrow(ApiError);
+  });
+
+  it("factory.yaml with a flow root: a sibling key on the blueprint's last line is never served, so unavailable", () => {
+    for (const text of [
+      '{\nblueprint: { stages: { a: {} } }, secrets: { k: NAME }\n}\n',
+      '{\nblueprint: { stages: {\n  a: {} } }, secrets: { k: NAME }\n}\n',
+      '{\nblueprint: { stages: { a: {} } }}\n',
+      // Its own line, but the flow root's comma follows it: still null (a flow root is not served).
+      '{\nblueprint: { stages: { a: {} } },\nsecrets: { k: NAME }\n}\n',
+    ]) {
+      expect(parseBlueprint(text, ['blueprint'])?.block, text).toBeNull();
+      expect(() => answer(text, ['blueprint']), text).toThrow(ApiError);
+    }
+  });
+
+  it('factory.yaml with a flow root: a sibling key before the blueprint on its first line is never served', () => {
+    for (const text of [
+      '{\nblueprint:x: { k: NAME }, blueprint: { stages: { a: {} } }\n}\n',
+      '{\nsecrets: { k: NAME }, blueprint: { stages: { a: {} } }\n}\n',
+      '{ secrets: { k: NAME },\n  blueprint: { stages: { a: {} } } }\n',
+    ]) {
+      expect(parseBlueprint(text, ['blueprint'])?.block, text).toBeNull();
+      expect(() => answer(text, ['blueprint']), text).toThrow(ApiError);
+    }
   });
 
   it("reads a worker.md's front matter, and nulls for anything else", () => {

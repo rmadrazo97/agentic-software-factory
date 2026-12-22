@@ -291,7 +291,12 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
   return EXIT.error;
 }
 
-export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => void): Command {
+/** `leadingInstance`: the `--instance` `main` took from before the command (none: undefined). */
+export function buildProgram(
+  baseDeps: CliDeps,
+  setResult: (code: ExitCode) => void,
+  leadingInstance?: string,
+): Command {
   // AU-14: top-down output. Commands print through `td.deps`; `td.around` turns a command's output
   // into a verdict and a short summary unless --detail, --json or ASF_DETAIL=1 asks for all of it.
   const td = createTopDown(baseDeps);
@@ -319,13 +324,31 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
   const program = new Command('factory')
     .description('The agentic software factory: request, accept, watch, control')
     .showHelpAfterError()
+    // Each command's help lists --instance too: it may stand before or after the command.
+    .configureHelp({ showGlobalOptions: true })
     .exitOverride()
     .configureOutput({
       writeOut: (s) => deps.io.out(s.replace(/\n$/, '')),
       writeErr: (s) => deps.io.err(s.replace(/\n$/, '')),
     })
     // AU-11: read by `main` before parsing (it picks the files every command reads); listed for help.
-    .option('--instance <name>', 'the factory instance (default: $ASF_INSTANCE, else "default")');
+    // Commander also takes it after the command (`factory status --instance trial`): the preAction
+    // hook below sends that back to `main`, so it is never silently ignored.
+    .option(
+      '--instance <name>',
+      'the factory instance (default: $ASF_INSTANCE, else "default")',
+      (name: string, previous: string | undefined) => sameInstance(previous, name),
+    );
+
+  // Quickstart round 3: a late `--instance` (after the command) once fell through to the default
+  // instance. Before any action runs: the same name as the leading one goes on; another name is
+  // refused; with no leading one, `main` runs the line again with it first.
+  program.hook('preAction', () => {
+    const late = (program.opts() as { instance?: string }).instance;
+    if (late === undefined) return;
+    if (leadingInstance === undefined) throw new LateInstance(late);
+    sameInstance(leadingInstance, late);
+  });
 
   program
     .command('request')
@@ -929,9 +952,16 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
   return program;
 }
 
+/** A `--instance` after the command, with none before it: `main` runs the line again with it first. */
+class LateInstance extends Error {
+  constructor(readonly instance: string) {
+    super('late --instance');
+  }
+}
+
 /**
- * AU-11: `--instance <name>` (or `--instance=<name>`) before the command, taken out of `argv`. Only
- * leading options are read, so a request's text that says `--instance` stays text.
+ * AU-11: `--instance <name>` (or `--instance=<name>`) before the command, taken out of `argv`. A
+ * later one is commander's to read (see the preAction hook in `buildProgram`).
  */
 export function splitInstanceFlag(argv: readonly string[]): { flag: string | undefined; rest: string[] } {
   const rest = [...argv];
@@ -940,10 +970,10 @@ export function splitInstanceFlag(argv: readonly string[]): { flag: string | und
     const a = rest[i] as string;
     if (!a.startsWith('-')) break;
     if (a === '--instance') {
-      flag = rest[i + 1] ?? '';
+      flag = sameInstance(flag, rest[i + 1] ?? '');
       rest.splice(i, 2);
     } else if (a.startsWith('--instance=')) {
-      flag = a.slice('--instance='.length);
+      flag = sameInstance(flag, a.slice('--instance='.length));
       rest.splice(i, 1);
     } else {
       i += 1;
@@ -952,21 +982,36 @@ export function splitInstanceFlag(argv: readonly string[]): { flag: string | und
   return { flag, rest };
 }
 
+/** One `--instance` name per line: a second, different one is refused rather than one winning. */
+function sameInstance(previous: string | undefined, name: string): string {
+  if (previous !== undefined && previous !== name) {
+    throw new CliError(
+      `--instance is given twice, as ${JSON.stringify(previous.slice(0, 40))} and ${JSON.stringify(name.slice(0, 40))}: give one`,
+    );
+  }
+  return name;
+}
+
 export async function main(argv: readonly string[], rawDeps: CliDeps): Promise<ExitCode> {
   let result: ExitCode = EXIT.ok;
   // AU-11 (#18): the instance every command talks to.
-  const split = splitInstanceFlag(argv);
+  let split: { flag: string | undefined; rest: string[] };
   let deps = rawDeps;
   try {
+    split = splitInstanceFlag(argv);
     const instance = pickInstance(split.flag ?? rawDeps.instance, rawDeps.env);
     deps = { ...rawDeps, instance };
   } catch (e) {
     return report(rawDeps, e, null);
   }
 
-  const program = buildProgram(deps, (c) => {
-    result = c;
-  });
+  const program = buildProgram(
+    deps,
+    (c) => {
+      result = c;
+    },
+    split.flag,
+  );
   try {
     await program.parseAsync(split.rest, { from: 'user' });
   } catch (e) {
@@ -974,6 +1019,9 @@ export async function main(argv: readonly string[], rawDeps: CliDeps): Promise<E
       // Help and version end here with exit 0; usage errors were already printed by commander.
       return e.exitCode === 0 ? EXIT.ok : EXIT.error;
     }
+    // No action ran yet: the same line again, with the late --instance first (once: it then leads).
+    if (e instanceof LateInstance && split.flag === undefined)
+      return main(['--instance', e.instance, ...argv], rawDeps);
     return report(deps, e, null);
   }
   return result;

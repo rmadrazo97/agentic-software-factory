@@ -53,7 +53,8 @@ export interface ParsedBlueprint {
   /**
    * The blueprint's own line range in the text: the whole text at the root, else from the line of
    * its key (`blueprint:`) to the end of its value. Null when it cannot be placed truly (a key on the
-   * path given twice, or a key that is not first on its line).
+   * path given twice, a key that is not first on its line, or anything but a comment after the value
+   * on its last line).
    */
   block: [number, number] | null;
 }
@@ -180,6 +181,42 @@ function stageLines(stagesNode: unknown, lc: LineCounter, lines: readonly string
   return out;
 }
 
+/**
+ * The stage ids in file order. JS puts integer-like keys first (`b, 2, a, 1` reads `1, 2, b, a`), so the
+ * order comes from the YAML map's own items when the path to it is unique (else the map found may not
+ * be the one `toJS` kept: today's order). Any id the walk does not yield (a key that is not a scalar of
+ * text, a number or a boolean) follows, so no stage is lost.
+ */
+function stageOrder(values: Rec, stagesNode: unknown): string[] {
+  const out: string[] = [];
+  if (isMap(stagesNode))
+    for (const pair of stagesNode.items) {
+      const k = pair.key;
+      const id = isScalar(k) && ['string', 'number', 'boolean'].includes(typeof k.value) ? String(k.value) : null;
+      if (id !== null && Object.hasOwn(values, id)) out.push(id);
+    }
+  const walked = new Set(out);
+  for (const id of Object.keys(values)) if (!walked.has(id)) out.push(id);
+  return out;
+}
+
+/**
+ * Whether nothing but blanks or a comment follows a value ending at `end` on its last line. A block
+ * value's end is past its newline; a flow value's is not, and in a flow root a sibling key
+ * (`blueprint: {…}, secrets: {…}`) can share that line, which a block of whole lines would serve.
+ */
+function aloneToLineEnd(text: string, end: number): boolean {
+  if (end <= 0 || text[end - 1] === '\n') return true;
+  const nl = text.indexOf('\n', end);
+  const rest = text.slice(end, nl < 0 ? text.length : nl).trim();
+  return rest === '' || rest.startsWith('#');
+}
+
+/** Whether only blanks precede `start` on its line, so no sibling key (`a:x: 1, blueprint: {…}`) comes first. */
+function aloneFromLineStart(text: string, start: number): boolean {
+  return text.slice(text.lastIndexOf('\n', start - 1) + 1, start).trim() === '';
+}
+
 /** True when the document uses an anchor, an alias or an explicit tag. */
 function usesRefsOrTags(doc: ReturnType<typeof parseDocument>): boolean {
   let found = false;
@@ -227,14 +264,15 @@ export function parseBlueprint(text: string, path: readonly string[]): ParsedBlu
   const seen = new Set<string>();
   let stagesTruncated = false;
   if (isRecord(bp.stages)) {
-    for (const [id, v] of Object.entries(bp.stages)) {
+    const values = bp.stages;
+    for (const id of stageOrder(values, at.unique && stagesAt.unique ? stagesAt.value : null)) {
       if (name(id) === null || seen.has(id)) continue;
       if (stages.length >= PIPELINE_LIMITS.stages) {
         stagesTruncated = true;
         break;
       }
       seen.add(id);
-      stages.push({ ...stageOf(id, v), lines: placed.get(id) ?? null });
+      stages.push({ ...stageOf(id, values[id]), lines: placed.get(id) ?? null });
     }
   }
   const start = edgesOf(isRecord(bp.start) ? bp.start.to : bp.start)[0]?.stage ?? '';
@@ -252,7 +290,13 @@ export function parseBlueprint(text: string, path: readonly string[]): ParsedBlu
     const v = at.value as YamlNode | null;
     const end = v?.range?.[1];
     const last = path[path.length - 1] as string;
-    if (end !== undefined && keyFirst(lines[from - 1] ?? '', last)) block = [from, lineOf(lc, Math.max(0, end - 1))];
+    if (
+      end !== undefined &&
+      aloneFromLineStart(text, at.key.range[0]) &&
+      keyFirst(lines[from - 1] ?? '', last) &&
+      aloneToLineEnd(text, end)
+    )
+      block = [from, lineOf(lc, Math.max(0, end - 1))];
   }
   return { worker, start, stages, stagesTruncated, workerIds, block };
 }
