@@ -747,11 +747,11 @@ would, and never fewer than one, from a person with write or more, made on githu
 console (§5.10). It counts approvals on the head only, and a standing request for changes holds
 every merge. A person's approval of an item they asked for does not count unless they are an admin
 of the repo. On a repo whose ruleset asks for no code-owner review, one collaborator's approval
-merges an item they did not ask for: GitHub's rules decide (decision 102). That includes items with
-no requester (agent, tracker and gated items): "stay yours" below covers the decision actions only,
-so a write collaborator's approval of such an item on github.com counts like any other, and the
-self-review guard does not apply. Only onboarding items are never merged by the service. Check each
-app repo's ruleset and CODEOWNERS before you turn the switch on.
+merges an item they did not ask for: GitHub's rules decide (decision 102). That includes items
+nobody asked for (an event item or one with no requester): "stay yours" below covers the decision
+actions only, so a write collaborator's approval of such an item on github.com counts like any
+other, and the self-review guard does not apply. Only onboarding items are never merged by the
+service. Check each app repo's ruleset and CODEOWNERS before you turn the switch on.
 
 As merged today, some rows are not wired yet:
 - `request`, `retry`, `close`, `onboard`, `settings propose` and `whoami` still use the decision-60
@@ -1010,8 +1010,9 @@ device flow off. It is neither the sign-in App nor the factory App (decision 96)
 - **Who may.** Switch off: only the configured owner. Switch on: a person with write or more on the
   app's repo, read live. On the console, items that stay yours (onboarding, items with no
   requester) stay yours, and the person who asked for an item approves it only as an admin of the
-  repo (`self-review`). That is the console button only: on github.com a write collaborator's
-  approval of an item nobody asked for counts like any other, with no self-review guard (§5.8).
+  repo (`self-review`). With the switch on, "stays yours" for an item nobody asked for holds for
+  the console button only: on github.com a write collaborator's approval of it counts like any
+  other, with no self-review guard (§5.8).
 - **What is refused, and nothing is sent:** the pull request moved since the card was drawn
   (`head-moved`); a note over 4000 characters; a note one of the masker's secret rules matches (`note-secret`;
   remove the secret and send again: the note goes out under the person's name, so the factory does
