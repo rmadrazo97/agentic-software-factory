@@ -467,6 +467,12 @@ export interface EffectivePolicy {
    */
   context?: { autoMerge: true };
   /**
+   * Remote MCP door P6: `remoteMcp` of the local policy, set only when a local policy turns `text` or
+   * `write` on (off wins between local policies). Absent: the public listener's default, three read
+   * tools with fields only (X-1).
+   */
+  remoteMcp?: { text: boolean; write: boolean };
+  /**
    * Operate from the console (PRD §4.7): the `access` keys the policy sets to true, and only those.
    * Absent (no key true): the switch is off and everything behaves as today (X-1).
    */
@@ -882,6 +888,12 @@ export const ConfigViewSchema = z
      * service.
      */
     context: z.object({ autoMerge: z.boolean() }).strict().optional(),
+    /**
+     * Remote MCP door P6: the public listener's switches (`policy.spec.remoteMcp`): `text`, answers
+     * in full; `write`, the run-control tools. Both false: three read tools, fields only. Read-only.
+     * Absent: no applied config, or an older service.
+     */
+    remoteMcp: z.object({ text: z.boolean(), write: z.boolean() }).strict().optional(),
     /**
      * GitHub sign-in F1: whether GitHub's roles decide who may do what (`policy.spec.access.fromGitHub`,
      * decision github-signin §5.5). false: the owner is the only decider, as before. Read-only. Absent:

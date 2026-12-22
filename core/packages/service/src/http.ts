@@ -48,7 +48,10 @@ import {
   OWNER_DECISION_ACTIONS,
   ownerActor,
   personActor,
+  REMOTE_MCP_OFF,
+  type RemoteMcpPolicy,
   type RoleAction,
+  remoteMcpActions,
   StoreConflictError,
   TEAM_CHAT_ACTION_NAMES,
   TEAM_CHAT_ACTIONS,
@@ -86,20 +89,27 @@ import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode 
 
 /**
  * Remote MCP door (spec 5.3): the catalogue actions behind `MCP_PUBLIC_TOOLS`, one per tool (the
- * type keeps the two lists equal). A `remote` caller (the public listener's) reaches these and no
- * other action, optional ones included, whatever a door lists: the service's own layer.
+ * type keeps the two lists equal): what a `remote` caller (the public listener's) reaches with the
+ * owner's `remoteMcp` switches off. P6: the switches widen it (`remoteMcpActions`); nothing else,
+ * optional actions included, whatever a door lists: the service's own layer.
  */
 export const REMOTE_ACTIONS = {
   whoami: 'whoami',
   needs_you: 'needsYou',
   status: 'status',
 } as const satisfies Record<McpPublicTool, ActionName>;
-const REMOTE_ACTION_NAMES: ReadonlySet<string> = new Set(Object.values(REMOTE_ACTIONS));
 
-/** Why a `remote` call is refused, or null: only the MCP door's verified person, only `REMOTE_ACTIONS`. */
-export function remoteRefusal(name: string, who: InvokeCaller): ApiError | null {
+/**
+ * Why a `remote` call is refused, or null: only the MCP door's verified person, only the actions
+ * the applied policy serves there now (`remoteMcpActions`; with no policy, `REMOTE_ACTIONS`).
+ */
+export function remoteRefusal(
+  name: string,
+  who: InvokeCaller,
+  policy: RemoteMcpPolicy = REMOTE_MCP_OFF,
+): ApiError | null {
   if (who.remote !== true) return null;
-  if (who.door !== 'mcp' || who.user === undefined || !REMOTE_ACTION_NAMES.has(name)) {
+  if (who.door !== 'mcp' || who.user === undefined || !remoteMcpActions(policy).has(name)) {
     return new ApiError('forbidden', 'not served on the public door', 'remote-door');
   }
   return null;
@@ -240,6 +250,12 @@ export interface HttpApiOptions {
    * and the in-process call (the MCP door) is refused the same way (X-1).
    */
   operationsOn?: () => boolean;
+  /**
+   * Remote MCP door P6: the applied policy's `remoteMcp` switches and whether `mcp` is a decision
+   * door (`remoteMcpPolicyOf`), read on every `remote` call. Absent, or a throw: `REMOTE_MCP_OFF`
+   * (the three read actions only).
+   */
+  remotePolicy?: () => RemoteMcpPolicy;
   /** The CLI door's token (`LOCAL_FILES.apiToken`). */
   apiToken: string;
   /** The Slack door's own token (`LOCAL_FILES.slackApiToken`); null or absent: the Slack door cannot call. */
@@ -1233,13 +1249,22 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     });
   }
 
+  /** P6: the remote door's policy now; absent or throwing: `REMOTE_MCP_OFF`. */
+  function remotePolicyNow(): RemoteMcpPolicy {
+    try {
+      return o.remotePolicy?.() ?? REMOTE_MCP_OFF;
+    } catch {
+      return REMOTE_MCP_OFF;
+    }
+  }
+
   async function invoke<N extends ActionName>(
     name: N,
     raw: ActionInput<N>,
     who: InvokeCaller,
   ): Promise<ActionOutput<N>> {
     // Remote MCP door: a public caller reaches the three read actions only, before anything is read.
-    const remote = remoteRefusal(name, who);
+    const remote = remoteRefusal(name, who, remotePolicyNow());
     if (remote) {
       o.log.warn('invoke.remote_refused', { action: name, door: who.door });
       throw remote;
@@ -1278,7 +1303,12 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       );
       // v1.x ACC: the page's in-process accept (never reachable over HTTP: `via` is not a header).
       const withVia =
-        name === 'accept' && who.door === 'cli' && who.via === 'page' ? { ...caller, via: who.via } : caller;
+        name === 'accept' && who.door === 'cli' && who.via === 'page'
+          ? { ...caller, via: who.via }
+          : // P6: a remote `request` is marked, so no standing rule accepts it (`requestOriginFor`).
+            name === 'request' && who.remote === true
+            ? { ...caller, remote: true as const }
+            : caller;
       out = await seenBy(caller, name, await handler(input.data as never, withVia));
     } catch (e) {
       if (e instanceof ApiError) {
@@ -1321,7 +1351,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       ),
     async invokeOptional(name, input, who) {
       // Remote MCP door: no optional action is served to a public caller.
-      const remote = remoteRefusal(name, who);
+      const remote = remoteRefusal(name, who, remotePolicyNow());
       if (remote) {
         o.log.warn('invoke.remote_refused', { action: name, door: who.door });
         throw remote;

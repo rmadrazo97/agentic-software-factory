@@ -30,6 +30,8 @@ import {
   mask,
   type PagedKeys,
   personActor,
+  type RemoteMcpPolicy,
+  remoteMcpPolicyOf,
   S3_DEFAULT_MCP_AUTH_MODE,
   type SpecApi,
   type Store,
@@ -350,13 +352,15 @@ export function mcpOAuthOptions(
  * (no second port is bound). Its bearers are checked by the forge against the remote door App by
  * name (`verifyUserSession(t, { client: 'remote-door' })`: that client, no scope), on the door's own
  * cache and budget; the ID is compared with the owner's on every call. Its `door.auth` outcomes go
- * to `onAuth`, the public listener's own log.
+ * to `onAuth`, the public listener's own log. P6: `policy`, the applied local policy's `remoteMcp`
+ * switches (read on every list and call); absent: the default, three read tools with fields only.
  */
 export function mcpPublicOptions(
   config: ServiceConfig,
   adapters: Pick<ServiceAdapters, 'forge'>,
   onAuth: (outcome: DoorAuthOutcome) => void,
   issuer?: string,
+  policy?: () => RemoteMcpPolicy,
 ): { public?: McpPublicOptions } {
   const pub = config.mcp?.public;
   if (!pub) return {};
@@ -382,6 +386,7 @@ export function mcpPublicOptions(
         }
       },
       onAuth,
+      ...(policy ? { policy } : {}),
     },
   };
 }
@@ -970,6 +975,8 @@ export async function startService(
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
       // plan-ofs WP7c (§7.5): off on a legacy tree (the route answers as an unbound one; X-1).
       ...(settingsServing ? { settingsOn: () => factory.format() === 'ofs' } : {}),
+      // Remote MCP door P6: what a `remote` caller may reach, from the applied config at each call.
+      remotePolicy: () => remoteMcpPolicyOf(factory.current()),
       // v1.x CHT (wave 2): the team routes (`slack` door only), only while the chat door is on.
       ...(chatServing ? { team: chatServing.team } : {}),
       apiToken,
@@ -1141,7 +1148,14 @@ export async function startService(
         ...(config.deploy?.accept ? { acceptLink: (key: string) => acceptPage?.link(key) ?? null } : {}),
         ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),
         ...(publicAuthLog
-          ? mcpPublicOptions(config, adapters, (outcome) => publicAuthLog.record(outcome), options.mcpPublicIssuer)
+          ? mcpPublicOptions(
+              config,
+              adapters,
+              (outcome) => publicAuthLog.record(outcome),
+              options.mcpPublicIssuer,
+              // P6: the owner's `remoteMcp` switches, from the applied config at each list and call.
+              () => remoteMcpPolicyOf(factory.current()),
+            )
           : {}),
       });
     } catch (e) {

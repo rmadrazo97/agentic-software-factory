@@ -171,6 +171,9 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
   rows.add(path('learn'), p.learn, at('learn'));
   // Context auto-merge: shown only where a policy sets it (unset is off: a person merges).
   rows.add(path('context.autoMerge'), p.context?.autoMerge, at('context', 'autoMerge') ?? at('context'));
+  // Remote MCP door P6: shown only where a policy sets them (unset is off: fields only, no writes).
+  rows.add(path('remoteMcp.text'), p.remoteMcp?.text, at('remoteMcp', 'text') ?? at('remoteMcp'));
+  rows.add(path('remoteMcp.write'), p.remoteMcp?.write, at('remoteMcp', 'write') ?? at('remoteMcp'));
 
   // Issue 24: onboarding's secret-scan fixtures, per repo, where a policy declares them.
   for (const [url, entry] of Object.entries(p.onboarding?.secretScan ?? {})) {

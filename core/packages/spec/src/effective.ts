@@ -253,6 +253,11 @@ export function buildEffectiveConfig(
     // Context auto-merge: set only when the combined local policies say `context.autoMerge: true`
     // (absent stays absent: X-1).
     ...(combined.contextAutoMerge === true ? { context: { autoMerge: true as const } } : {}),
+    // Remote MCP door P6: set only when the combined local policies turn `text` or `write` on
+    // (absent stays absent: X-1).
+    ...(combined.remoteMcpText === true || combined.remoteMcpWrite === true
+      ? { remoteMcp: { text: combined.remoteMcpText === true, write: combined.remoteMcpWrite === true } }
+      : {}),
     // AU-16: the preset's notes (its settings are already in the fields above), and the merge risk
     // limit; each set only when the local policy sets it (absent stays absent: X-1).
     ...(combined.autopilot === true

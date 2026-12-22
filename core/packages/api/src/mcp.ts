@@ -6,6 +6,7 @@ import type { ActionInput, ActionName, ActionOutput, OptionalActionInput, Option
 import type { DoorKind } from './door.js';
 import type { DoorAuthOutcome } from './events.js';
 import type { AlertRaiseInput, RaiseInput, RaiseRefusal } from './raise.js';
+import type { RemoteMcpPolicy } from './remote-mcp.js';
 import type { SessionInput, StepInput } from './steps.js';
 
 export interface StepInputSource {
@@ -177,6 +178,13 @@ export interface McpPublicOptions {
    * reported `unavailable`). Never the token, its hash or a non-owner's identity. Must not throw.
    */
   onAuth?: (outcome: DoorAuthOutcome) => void;
+  /**
+   * P6 (spec 3.2, 5.3): the applied local policy's `remoteMcp` switches and whether `mcp` is a
+   * decision door (`remoteMcpPolicyOf`), asked on every list and every call. Absent, or a throw:
+   * `REMOTE_MCP_OFF` (three read tools, fields only). `ask` is served only with both switches and
+   * `McpDoorOptions.ask` on. The service checks the same policy again (`remoteMcpActions`).
+   */
+  policy?: () => RemoteMcpPolicy;
 }
 
 export interface McpDoorOptions {

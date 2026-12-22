@@ -324,6 +324,7 @@ The guardrails. One block now, not several policy files, so nothing combines acr
 | `reviewAgent` | The read-only review agent after verify |
 | `learn` | The learning switch |
 | `context.autoMerge` | How the curator's context pull requests merge. Absent or `false`: a person merges them. `true`: the factory merges a context-only one when every guard holds (see [the context management system](#the-context-management-system)) |
+| `remoteMcp.text`, `remoteMcp.write` | What the remote MCP door serves to a normal Claude chat. Both absent or `false`: three read tools with fields only. `text`: the read tools answer in full. `write`: the run-control tools too (see `core/README.md` §5.9) |
 | `access.fromGitHub`, `access.remoteDecisions` | Operate from the console (`docs/console-v2/operate-from-console-prd.md` §4). They reach the effective policy only when `true`; the service does not read them yet. Absent or `false` is today's behaviour. OFS only: a legacy tree cannot set them |
 
 The detailed rules for `onboarding.secretScan` globs and `ciRunners` labels are unchanged. See

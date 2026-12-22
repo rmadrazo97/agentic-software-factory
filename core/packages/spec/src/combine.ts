@@ -114,6 +114,9 @@ export interface CombinedPolicy {
   learn: boolean | null;
   /** Context auto-merge: `context.autoMerge`; null when no policy sets it. */
   contextAutoMerge: boolean | null;
+  /** Remote MCP door P6: `remoteMcp.text` and `remoteMcp.write`; each null when no policy sets it. */
+  remoteMcpText: boolean | null;
+  remoteMcpWrite: boolean | null;
   // ---- AU-16 ----
   /** `autopilot` (local policies only); null: not set. */
   autopilot: boolean | null;
@@ -209,6 +212,9 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
     // AU-17
     learn: spec.learn ?? null,
     contextAutoMerge: spec.context?.autoMerge ?? null,
+    // Remote MCP door P6
+    remoteMcpText: spec.remoteMcp?.text ?? null,
+    remoteMcpWrite: spec.remoteMcp?.write ?? null,
     // AU-16
     autopilot: spec.autopilot ?? null,
     autoMergeMaxRisk: spec.autoMergeMaxRisk ?? null,

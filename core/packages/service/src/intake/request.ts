@@ -237,12 +237,16 @@ export function requestTitle(masked: string): string {
  * opaque ID maps back to the configured owner's forge ID; any other member is `level:<x>` at the
  * level read for this call (a Propose member's `level:propose` is never in a rule). Anything that
  * cannot be read is `other` (no rule names it). The owner from an agent session (the CLI's marker,
- * or the MCP door) is `owner-agent`; a member's agent session keeps the member's level.
+ * or the MCP door) is `owner-agent`; a member's agent session keeps the member's level. A call
+ * through the remote MCP door's public listener (`Caller.remote`) is `other`, whoever made it.
  */
 export async function requestOriginFor(
   ctx: Pick<ServiceContext, 'store' | 'config'>,
-  caller: Pick<Caller, 'person' | 'agentShell' | 'door'>,
+  caller: Pick<Caller, 'person' | 'agentShell' | 'door' | 'remote'>,
 ): Promise<RequestOrigin> {
+  // Remote MCP door P6: a request from the internet is never accepted by a standing rule
+  // (`autoAccept`, the autopilot): `other` is never matched, so a person accepts it.
+  if (caller.remote === true) return 'other';
   const owner = (): RequestOrigin => (caller.agentShell === true || caller.door === 'mcp' ? 'owner-agent' : 'owner');
   if (caller.person === undefined) return owner();
   let forgeId: number | null;

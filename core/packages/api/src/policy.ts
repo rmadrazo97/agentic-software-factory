@@ -110,6 +110,14 @@ export interface PolicySpec {
   // merges them (today's behaviour). ----
   context?: { autoMerge?: boolean };
   /**
+   * Remote MCP door P6 (spec 3.2, 5.3): what the public listener (`mcp.public`) serves beyond its
+   * default (three read tools answering with fields only). `text`: the read tools are the `/session`
+   * list, answering in full (masked). `write`: `request`, `answer`, `pause`, `resume`, `retry`, `kill`
+   * and `close` too. A local policy only (a pack policy cannot set it), changed by pull request.
+   * Absent or false: off.
+   */
+  remoteMcp?: { text?: boolean; write?: boolean };
+  /**
    * Operate from the console (docs/console-v2/operate-from-console-prd.md §4, §4.7): `fromGitHub`,
    * the switch (a person's level on an app comes from their base permission on its repo), and
    * `remoteDecisions` (signed-in remote console sessions may also decide). The control repo's own

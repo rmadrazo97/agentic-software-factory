@@ -292,6 +292,12 @@ export interface Caller {
    * `request` only, where the item's origin becomes `owner-agent`. Self-reported: an honesty signal.
    */
   agentShell?: boolean;
+  /**
+   * Remote MCP door P6: the call came through the public listener (`InvokeCaller.remote`). Read on
+   * `request` only, where the item's origin becomes `other`, which no standing accept rule (nor the
+   * autopilot) ever matches: a person accepts it on the CLI or the console (spec 5.3).
+   */
+  remote?: true;
 }
 
 /**

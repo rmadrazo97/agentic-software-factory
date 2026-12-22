@@ -785,6 +785,12 @@ export function renderConfig(c: ConfigView, now: Date = new Date(), local: Confi
       `context merge  ${c.context.autoMerge ? 'the factory, when every guard holds (context.autoMerge)' : 'a person'}`,
     );
   }
+  // Remote MCP door P6: the public listener's switches (absent from an older service).
+  if (c.remoteMcp) {
+    out.push(
+      `remote mcp     text ${c.remoteMcp.text ? 'on' : 'off'}, write ${c.remoteMcp.write ? 'on' : 'off'} (remoteMcp)`,
+    );
+  }
   if (c.runner) {
     const r = c.runner;
     out.push(

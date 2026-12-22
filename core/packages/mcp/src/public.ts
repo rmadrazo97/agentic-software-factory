@@ -8,10 +8,14 @@
 //   - checked by `McpPublicOptions.verifyUser` (the remote door App's client, by name) on this
 //     listener's own `OwnerSessions`: own cache, refused list, budget and re-check lane (5.4).
 //   - the owner's forge ID on every call; `anyPerson` is never asked.
-// What it serves: `MCP_PUBLIC_TOOLS` only (`whoami`, `needs_you`, `status`), the catalogue's input
-// schemas, the invoker called with `InvokeCaller.remote`, every answer projected by `remoteView`
-// (fields only). An action's error is its code alone. Limits of 5.4 are kept here, apart from the
-// loopback door's. `door.auth` outcomes go to this listener's own hook (`McpPublicOptions.onAuth`).
+// What it serves: by default `MCP_PUBLIC_TOOLS` only (`whoami`, `needs_you`, `status`), the
+// catalogue's input schemas, the invoker called with `InvokeCaller.remote`, every answer projected by
+// `remoteView` (fields only). An action's error is its code alone. P6: the owner's local policy
+// (`McpPublicOptions.policy`, read on every list and call) may widen it: `text`, the `/session` read
+// tools answering in full (masked); `write`, the run-control tools (fields with `text` off,
+// `remoteWriteView`); `ask` with both. `remoteMcpTools` is the only list; `MCP_REMOTE_NEVER_TOOLS`
+// are never in it. Limits of 5.4 are kept here, apart from the loopback door's. `door.auth` outcomes
+// go to this listener's own hook (`McpPublicOptions.onAuth`).
 import { createHash } from 'node:crypto';
 import { createServer, type Server as HttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -37,11 +41,20 @@ import {
   MCP_PUBLIC_TOOLS,
   MCP_PUBLIC_UNAUTHED_PER_MINUTE,
   MCP_PUBLIC_VERIFY_PER_MINUTE,
+  MCP_REMOTE_WRITE_TOOLS,
   type McpActionName,
   type McpDoorOptions,
   type McpPublicTool,
+  type McpRemoteTool,
+  type McpRemoteWriteTool,
   maskDeep,
+  OPTIONAL_ACTIONS,
+  REMOTE_MCP_OFF,
+  REMOTE_TOOL_ACTIONS,
+  type RemoteMcpPolicy,
+  remoteMcpTools,
   remoteView,
+  remoteWriteView,
 } from '@asf/api';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -57,7 +70,7 @@ import {
   type GuardRefusal,
   readJsonBody,
 } from './http-guard.js';
-import { actionTool, annotationsOf, type DoorTool } from './tools.js';
+import { ASK_DOOR_TOOL, actionTool, annotationsOf, type DoorTool } from './tools.js';
 
 /** Spec 5.2: the only bearer shape the public listener sends to the forge (a GitHub App user token). */
 export const PUBLIC_BEARER_RE = /^ghu_[A-Za-z0-9_]{30,251}$/;
@@ -73,11 +86,44 @@ export const PUBLIC_TOOL_ACTIONS = {
   status: 'status',
 } as const satisfies Record<McpPublicTool, McpActionName>;
 
-/** The tools a public caller lists: the catalogue's names, summaries and input schemas, unchanged. */
+/** The tools a public caller lists by default: the catalogue's names, summaries and input schemas, unchanged. */
 export const PUBLIC_DOOR_TOOLS: readonly DoorTool[] = MCP_PUBLIC_TOOLS.map((t) => actionTool(PUBLIC_TOOL_ACTIONS[t]));
+
+/** P6: the listed form of one remote tool (the catalogue's, or the optional `ask`'s), unchanged. */
+export function remoteDoorTool(t: McpRemoteTool): DoorTool {
+  return t === 'ask' ? ASK_DOOR_TOOL : actionTool(REMOTE_TOOL_ACTIONS[t]);
+}
 
 function isPublicTool(name: string): name is McpPublicTool {
   return (MCP_PUBLIC_TOOLS as readonly string[]).includes(name);
+}
+
+function isWriteTool(name: string): name is McpRemoteWriteTool {
+  return (MCP_REMOTE_WRITE_TOOLS as readonly string[]).includes(name);
+}
+
+/** What the public listener serves now: the tools under the policy read once for this list or call. */
+export interface RemoteServed {
+  policy: RemoteMcpPolicy;
+  tools: readonly McpRemoteTool[];
+}
+
+/** P6: the policy now (absent or throwing: `REMOTE_MCP_OFF`) and the tools it serves. */
+export function remoteServed(d: Pick<PublicDeps, 'policy' | 'askOn'>): RemoteServed {
+  let policy: RemoteMcpPolicy = REMOTE_MCP_OFF;
+  try {
+    const p = d.policy?.();
+    if (p) policy = { text: p.text === true, write: p.write === true, mcpDecides: p.mcpDecides === true };
+  } catch {
+    policy = REMOTE_MCP_OFF;
+  }
+  let askOn = false;
+  try {
+    askOn = d.askOn();
+  } catch {
+    askOn = false;
+  }
+  return { policy, tools: remoteMcpTools(policy, askOn) };
 }
 
 /** A rolling-minute counter: `take` counts one and answers true, or answers false (nothing counted) when full. */
@@ -131,6 +177,12 @@ export interface PublicDeps {
   unauthed: MinuteWindow;
   /** 5.4: calls per passing token. */
   calls: PerKeyWindow;
+  /** P6: `McpPublicOptions.policy`; absent: `REMOTE_MCP_OFF`. */
+  policy?: () => RemoteMcpPolicy;
+  /** P6: `McpDoorOptions.ask`, served only with both switches and while `askOn`. */
+  ask: McpDoorOptions['ask'] | null;
+  /** `ask` is wired and on now (`McpDoorOptions.askOn`; absent: on while wired). */
+  askOn: () => boolean;
 }
 
 function safeHook(f: ((outcome: DoorAuthOutcome) => void) | undefined): (outcome: DoorAuthOutcome) => void {
@@ -200,6 +252,9 @@ export function publicDeps(opts: McpDoorOptions): PublicDeps | null {
     onAuth: safeHook(pub.onAuth),
     unauthed: new MinuteWindow(MCP_PUBLIC_UNAUTHED_PER_MINUTE),
     calls: new PerKeyWindow(MCP_PUBLIC_CALLS_PER_MINUTE),
+    ...(typeof pub.policy === 'function' ? { policy: pub.policy } : {}),
+    ask: opts.ask ?? null,
+    askOn: () => !!opts.ask && opts.askOn?.() !== false,
   };
 }
 
@@ -282,48 +337,102 @@ function errorResult(e: ApiError): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: `error: ${code}` }] };
 }
 
-/**
- * Spec 5.3: one public tool call. Any name outside `MCP_PUBLIC_TOOLS` is `unknown-tool` and calls
- * nothing. The input is parsed with the catalogue's schema; the invoker is called with
- * `InvokeCaller.remote`; the answer is `remoteView`'s projection (masked once more), or
- * `refused: unavailable` when it does not parse.
- */
-export async function callPublicTool(
-  principal: Extract<Principal, { kind: 'owner' }>,
-  name: string,
-  args: unknown,
-  d: Pick<PublicDeps, 'invoke' | 'origin'>,
-): Promise<CallToolResult> {
-  if (principal.remote !== true || !isPublicTool(name)) return refusedResult('unknown-tool');
-  const action = PUBLIC_TOOL_ACTIONS[name];
-  const parsed = ACTIONS[action].input.safeParse(args ?? {});
-  if (!parsed.success) return { isError: true, content: [{ type: 'text', text: 'error: invalid-input' }] };
-  const caller: InvokeCaller = invokeCaller(principal, 'mcp');
-  if (caller.remote !== true) return refusedResult('unavailable');
-  let output: unknown;
-  try {
-    output = await d.invoke.call(action, parsed.data as never, caller);
-  } catch (e) {
-    return e instanceof ApiError ? errorResult(e) : refusedResult('unavailable');
-  }
-  const view = remoteView(name, output as never, { origin: d.origin });
-  if (!view.ok) return refusedResult('unavailable');
-  const masked = maskDeep(view.value);
+function okResult(value: unknown): CallToolResult {
+  const masked = maskDeep(value);
   return {
     content: [{ type: 'text', text: JSON.stringify(masked) }],
     structuredContent: masked as Record<string, unknown>,
   };
 }
 
+/** P6, `text` on: an action's error as the loopback door answers it (code, rule, masked message). */
+function errorResultWithText(e: ApiError): CallToolResult {
+  const body = maskDeep(e.toBody());
+  const code = ERROR_CODES.has(body.error.code) ? body.error.code : 'internal';
+  const rule = body.error.rule ? ` (${body.error.rule})` : '';
+  return {
+    isError: true,
+    content: [{ type: 'text', text: `error: ${code}${rule}: ${body.error.message}` }],
+    structuredContent: body as unknown as Record<string, unknown>,
+  };
+}
+
+/**
+ * Spec 5.3: one public tool call. Any name outside `remoteMcpTools` under the policy now (by default
+ * `MCP_PUBLIC_TOOLS`) is `unknown-tool` and calls nothing. The input is parsed with the catalogue's
+ * schema; the invoker is called with `InvokeCaller.remote`. With `text` off the answer is
+ * `remoteView`'s projection (a write tool's: `remoteWriteView`), masked once more, or `refused:
+ * unavailable` when it does not parse, and an error is its code alone. With `text` on (P6) the answer
+ * is the catalogue's, parsed with its output schema and masked, as `/session` answers.
+ */
+export async function callPublicTool(
+  principal: Extract<Principal, { kind: 'owner' }>,
+  name: string,
+  args: unknown,
+  d: Pick<PublicDeps, 'invoke' | 'origin'> & Partial<Pick<PublicDeps, 'policy' | 'ask' | 'askOn'>>,
+): Promise<CallToolResult> {
+  const served = remoteServed({ policy: d.policy, askOn: d.askOn ?? (() => false) });
+  if (principal.remote !== true || !(served.tools as readonly string[]).includes(name)) {
+    return refusedResult('unknown-tool');
+  }
+  const tool = name as McpRemoteTool;
+  const text = served.policy.text;
+  const caller: InvokeCaller = invokeCaller(principal, 'mcp');
+  if (caller.remote !== true) return refusedResult('unavailable');
+  const fail = (e: unknown): CallToolResult =>
+    e instanceof ApiError ? (text ? errorResultWithText(e) : errorResult(e)) : refusedResult('unavailable');
+
+  if (tool === 'ask') {
+    // Listed only with `text` and `write` on and `ask` served; its answer is text, masked.
+    const ask = d.ask;
+    if (!ask || !text) return refusedResult('unavailable');
+    const parsed = OPTIONAL_ACTIONS.ask.input.safeParse(args ?? {});
+    if (!parsed.success) return { isError: true, content: [{ type: 'text', text: 'error: invalid-input' }] };
+    try {
+      return okResult(await ask(parsed.data, caller));
+    } catch (e) {
+      return fail(e);
+    }
+  }
+
+  const action: McpActionName = REMOTE_TOOL_ACTIONS[tool];
+  const parsed = ACTIONS[action].input.safeParse(args ?? {});
+  if (!parsed.success) return { isError: true, content: [{ type: 'text', text: 'error: invalid-input' }] };
+  let output: unknown;
+  try {
+    output = await d.invoke.call(action, parsed.data as never, caller);
+  } catch (e) {
+    return fail(e);
+  }
+  if (text) {
+    // As `/session`: the catalogue's answer in full, checked against its output schema, masked.
+    const full = ACTIONS[action].output.safeParse(output);
+    return full.success ? okResult(full.data) : refusedResult('unavailable');
+  }
+  if (isPublicTool(tool)) {
+    const view = remoteView(tool, output as never, { origin: d.origin });
+    return view.ok ? okResult(view.value) : refusedResult('unavailable');
+  }
+  if (isWriteTool(tool)) {
+    const view = remoteWriteView(tool, output);
+    return view.ok ? okResult(view.value) : refusedResult('unavailable');
+  }
+  // `config` is listed only with `text` on; anything else never reaches here.
+  return refusedResult('unavailable');
+}
+
 function buildPublicServer(principal: Extract<Principal, { kind: 'owner' }>, d: PublicDeps): Server {
   const server = new Server({ name: MCP_PUBLIC_RESOURCE_NAME, version: '0.3.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: PUBLIC_DOOR_TOOLS.map((t) => ({
-      name: t.name,
-      description: t.description,
-      inputSchema: t.inputSchema,
-      annotations: annotationsOf(t),
-    })),
+    // P6: the tools the policy serves now (by default `PUBLIC_DOOR_TOOLS`).
+    tools: remoteServed(d)
+      .tools.map(remoteDoorTool)
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        inputSchema: t.inputSchema,
+        annotations: annotationsOf(t),
+      })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req) =>
     callPublicTool(principal, req.params.name, req.params.arguments, d),

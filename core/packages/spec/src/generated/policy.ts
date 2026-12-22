@@ -91,6 +91,7 @@ export interface PolicySpec {
    */
   learn?: boolean;
   context?: ContextPolicy;
+  remoteMcp?: RemoteMcpPolicy;
   /**
    * AU-16: the autopilot preset. true expands, where this policy does not set them itself, into standing accept rules up to medium risk (every app that takes requests), acceptFromTracker, the review agent, agent-reviewed auto-merge (on the policy's auto-merge tier; with an approve-merge tier and no auto-merge tier, a tier of every path up to 100 changed lines, inside the approve-merge tier), autoMergeMaxRisk low (low risk is accepted and merged with no person; medium starts on its own and waits for one /approve before the merge; high waits for /accept before the work and /approve before the merge), conflict fix steps, and the dependency watch, security scan and log watch triggers where factory.yaml has them. factory explain shows the expansion. Absent or false: off. A local policy only.
    */
@@ -306,4 +307,17 @@ export interface ContextPolicy {
    * true: the factory merges the context-review curator's own pull requests (its proposals and its lessons proposal) with no person, but only when every changed path is context (AGENTS.md or context/**, never .factory/** or .github/**), the curator's size caps hold, checks are green, the pull request is mergeable and its head is the one the curator published. Absent or false: a person merges them. A local policy only.
    */
   autoMerge?: boolean;
+}
+/**
+ * Remote MCP door (the public listener a normal Claude chat reaches, mcp.public in the host file): what it serves beyond its default of three read tools that answer with fields only. Changed by pull request only. A local policy only.
+ */
+export interface RemoteMcpPolicy {
+  /**
+   * true: the read tools are the /session list (whoami, needs_you, status, config), answering in full as /session does, masked. Absent or false: whoami, needs_you and status, fields only (keys, states, codes, dates, console links; no run-written text).
+   */
+  text?: boolean;
+  /**
+   * true: the remote door also serves request, answer, pause, resume, retry, kill and close (answer only while mcp is a decision door; a request from it is never accepted by a standing rule: a person accepts it on the CLI or the console). With text false their answers are fields. ask needs both text and write. settings_propose, onboard, raise, the sandbox tools and get_step_input are never served there. Absent or false: nothing changes from the remote door.
+   */
+  write?: boolean;
 }
