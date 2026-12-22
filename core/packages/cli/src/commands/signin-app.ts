@@ -3,7 +3,7 @@
 // service calls `identityApp`: no permission at all, device flow on for the CLI, and a client secret
 // on this host for the console's web flow. Local only: nothing here talks to the factory service.
 import { join } from 'node:path';
-import { HOST_CONFIG_FILE } from '@asf/api';
+import { CONSOLE_CALLBACK_PATH, HOST_CONFIG_FILE, LOOPBACK_CALLBACKS } from '@asf/api';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import type { CliDeps } from '../deps.js';
@@ -25,19 +25,9 @@ export const SIGNIN_SECRET_FILE = 'signin-client-secret';
  */
 export const SIGNIN_SECRET_APP_FILE = 'signin-client-secret.client-id';
 
-/** The console's fixed callback path on every URL people use (decision §5.7). */
-export const CONSOLE_CALLBACK_PATH = '/_console/signin/callback';
-
-/**
- * The callback URLs every sign-in App carries. Spike item 1: only `127.0.0.1` gets GitHub's
- * any-port loopback rule, so the console may run on any port. The two `/callback` URLs are the MCP
- * door's (an MCP client signs in through the same App; setup's `OAUTH_CALLBACKS`).
- */
-export const LOOPBACK_CALLBACKS = [
-  `http://127.0.0.1${CONSOLE_CALLBACK_PATH}`,
-  'http://127.0.0.1/callback',
-  'http://localhost/callback',
-] as const;
+// The console's fixed callback path and the loopback callbacks every sign-in App carries live in
+// `@asf/api` (`access-view.ts`), where the Security & access screen's `accessChecks` reads them too.
+export { CONSOLE_CALLBACK_PATH, LOOPBACK_CALLBACKS } from '@asf/api';
 
 /** GitHub keeps at most 10 callback URLs on an App. */
 export const MAX_CALLBACKS = 10;

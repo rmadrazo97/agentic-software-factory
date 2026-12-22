@@ -101,6 +101,13 @@ export type ApiClient = {
    */
   agents?(input: OptionalActionInput<'agents'>): Promise<OptionalActionOutput<'agents'>>;
   /**
+   * The Security & access screen: `accessPeople`, `accessChecks` and `accessDecisions`, optional
+   * actions. An older service answers `not-found`. Optional here so a hand-made client need not carry them.
+   */
+  accessPeople?(input: OptionalActionInput<'accessPeople'>): Promise<OptionalActionOutput<'accessPeople'>>;
+  accessChecks?(input: OptionalActionInput<'accessChecks'>): Promise<OptionalActionOutput<'accessChecks'>>;
+  accessDecisions?(input: OptionalActionInput<'accessDecisions'>): Promise<OptionalActionOutput<'accessDecisions'>>;
+  /**
    * V1 plan, item 7: `undo` (`UNDO_ACTION`). A service that does not serve it answers `not-found`.
    * Optional here so a hand-made client need not carry it.
    */
@@ -238,6 +245,15 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     // The Agents screen.
     agents: (input: OptionalActionInput<'agents'>) =>
       post(OPTIONAL_ACTIONS.agents as unknown as Def, input) as Promise<OptionalActionOutput<'agents'>>,
+    // The Security & access screen.
+    accessPeople: (input: OptionalActionInput<'accessPeople'>) =>
+      post(OPTIONAL_ACTIONS.accessPeople as unknown as Def, input) as Promise<OptionalActionOutput<'accessPeople'>>,
+    accessChecks: (input: OptionalActionInput<'accessChecks'>) =>
+      post(OPTIONAL_ACTIONS.accessChecks as unknown as Def, input) as Promise<OptionalActionOutput<'accessChecks'>>,
+    accessDecisions: (input: OptionalActionInput<'accessDecisions'>) =>
+      post(OPTIONAL_ACTIONS.accessDecisions as unknown as Def, input) as Promise<
+        OptionalActionOutput<'accessDecisions'>
+      >,
     // V1 plan, item 7.
     undo: (input: UndoInput) => post(UNDO_ACTION as unknown as Def, input) as Promise<UndoOutput>,
   } as Record<string, unknown>;
@@ -322,6 +338,21 @@ export interface ConsoleApiClient {
   machines(input: OptionalActionInput<'machines'>, userToken?: string): Promise<OptionalActionOutput<'machines'>>;
   /** The Agents screen: the factory's agents, what each is made of, and whether each runs for an app. */
   agents(input: OptionalActionInput<'agents'>, userToken?: string): Promise<OptionalActionOutput<'agents'>>;
+  /** The Security & access screen: the people and their GitHub roles on the apps the caller holds a role on. */
+  accessPeople(
+    input: OptionalActionInput<'accessPeople'>,
+    userToken?: string,
+  ): Promise<OptionalActionOutput<'accessPeople'>>;
+  /** The Security & access screen: the sign-in App, the review App and the remote MCP door. */
+  accessChecks(
+    input: OptionalActionInput<'accessChecks'>,
+    userToken?: string,
+  ): Promise<OptionalActionOutput<'accessChecks'>>;
+  /** The Security & access screen: recent decisions and refusals by person. */
+  accessDecisions(
+    input: OptionalActionInput<'accessDecisions'>,
+    userToken?: string,
+  ): Promise<OptionalActionOutput<'accessDecisions'>>;
   /**
    * Inbox reads. `whoami`: who the console's caller is and what would pass now; with `signedInAt`
    * (when the GitHub sign-in finished) it also says when the 8-hour proof ends (both retiring, plan
@@ -405,6 +436,9 @@ export function createConsoleApiClient(
     skills: (input, userToken) => optional(as(userToken).skills)(input),
     machines: (input, userToken) => optional(as(userToken).machines)(input),
     agents: (input, userToken) => optional(as(userToken).agents)(input),
+    accessPeople: (input, userToken) => optional(as(userToken).accessPeople)(input),
+    accessChecks: (input, userToken) => optional(as(userToken).accessChecks)(input),
+    accessDecisions: (input, userToken) => optional(as(userToken).accessDecisions)(input),
     // `ActionInput<'whoami'>` reads `{}` as a record of nothing, so the console's own field is cast in.
     whoami: (input, userToken) => as(userToken).whoami(input as ActionInput<'whoami'>),
     history: (input, userToken) => as(userToken).history(input),

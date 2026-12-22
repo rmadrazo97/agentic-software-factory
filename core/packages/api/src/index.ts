@@ -1,4 +1,6 @@
 export * from './accept.js';
+// The Security & access screen: the `accessPeople`, `accessChecks` and `accessDecisions` reads.
+export * from './access-view.js';
 export * from './actions.js';
 // The Agents screen: the `agents` read.
 export * from './agents.js';

@@ -11,6 +11,14 @@
 // `Authorization: Bearer <api token>` and `x-asf-door: <kind>`; 200 carries the output,
 // anything else the `ApiErrorBody`. Outputs are already masked by the service.
 import { z } from 'zod';
+import {
+  AccessChecksInputSchema,
+  AccessChecksOutputSchema,
+  AccessDecisionsInputSchema,
+  AccessDecisionsOutputSchema,
+  AccessPeopleInputSchema,
+  AccessPeopleOutputSchema,
+} from './access-view.js';
 import { AgentsInputSchema, AgentsOutputSchema } from './agents.js';
 import { AppOnboardDisplaySchema, AppRelatedSchema } from './app-display.js';
 import { AskInputSchema, AskReplySchema } from './ask.js';
@@ -2767,6 +2775,44 @@ export const OPTIONAL_ACTIONS = {
     output: AgentsOutputSchema,
     doors: ['cli', 'console'],
     path: '/v1/agents',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * The Security & access screen (`access-view.ts`, spec SA/RV §4.1): who can do what, read live from
+   * GitHub, view only. Bound always, read at the level `status` needs; `cli` and `console` only, no
+   * MCP tool. People change on GitHub and settings by pull request: none of the three edits anything.
+   * `accessPeople`: the apps the caller holds a role on and the people on them, with GitHub's role.
+   */
+  accessPeople: action({
+    name: 'accessPeople',
+    summary: 'Who can do what: the people on each app you hold a role on, with their GitHub role (read only)',
+    input: AccessPeopleInputSchema,
+    output: AccessPeopleOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/access/people',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /** The Security & access screen: the sign-in App, the review App and the remote MCP door (public facts only). */
+  accessChecks: action({
+    name: 'accessChecks',
+    summary: 'The sign-in App, the review App and the remote MCP door: their public IDs and checks (read only)',
+    input: AccessChecksInputSchema,
+    output: AccessChecksOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/access/checks',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /** The Security & access screen: recent decisions and refusals by person, on apps you hold a role on. */
+  accessDecisions: action({
+    name: 'accessDecisions',
+    summary: 'Recent decisions and refusals by person, on the apps you hold a role on (read only)',
+    input: AccessDecisionsInputSchema,
+    output: AccessDecisionsOutputSchema,
+    doors: ['cli', 'console'],
+    path: '/v1/access/decisions',
     mcpTool: null,
     mutates: false,
   }),

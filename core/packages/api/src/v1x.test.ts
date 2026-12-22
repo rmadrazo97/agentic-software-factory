@@ -193,6 +193,10 @@ describe('ASK', () => {
       'machines',
       // The Agents screen
       'agents',
+      // The Security & access screen
+      'accessPeople',
+      'accessChecks',
+      'accessDecisions',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');
