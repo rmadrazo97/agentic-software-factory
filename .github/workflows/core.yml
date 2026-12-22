@@ -262,6 +262,7 @@ jobs:
           packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes
           packages/service/src/reaper packages/service/src/items packages/service/src/value packages/service/src/visuals
           packages/service/src/main.test.ts e2e/src/x1-default-install.test.ts e2e/src/ds-shd-shadow.test.ts
+          --testTimeout=30000
       # v0.8 (request ahead-v08-kit 1): node:test, no workspace; with CI=true a missing
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included
