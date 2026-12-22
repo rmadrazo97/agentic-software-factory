@@ -9,11 +9,15 @@
 // - The role gate (`people/role-gate.ts`) has already checked the control repository's `read` (with
 //   the switch on, for a verified person). `accessPeople` and `accessDecisions` cut their own rows per
 //   app here, so they can count what they leave out (`hiddenApps`, `hidden`): a person sees an app
-//   only while they hold `read` or more on its repository (the role reader's 60 s cache). The
-//   configured owner, or the CLI's door token (the owner's credential), sees every app with no role
-//   read, as the gate lets the owner through today.
+//   only while they hold `read` or more on its repository (the role reader's 60 s cache). Inside
+//   these handlers the configured owner, or the CLI's door token (the owner's credential), sees
+//   every app with no further role read. The gate before them still reads the owner's role on the
+//   control repository like anyone's (cached 60 s): when GitHub does not answer that read, the call
+//   is refused `role-unreadable` before it gets here, so the console draws its "GitHub not
+//   answering" state from that refusal (the `unreadable` state and `since` below then reach the CLI
+//   only).
 // - With `access.fromGitHub` on, a console call with no signed-in person is refused
-//   (`sign-in-again`): the console's token is no person's credential.
+//   (`sign-in-again`), all three reads: the console's token is no person's credential.
 // - With the switch off nothing here calls the forge: `accessPeople` answers the owner only and
 //   `accessDecisions` the owner's rows (role `owner`). `accessChecks` is the same in both states.
 //
@@ -41,6 +45,7 @@ import {
   type AccessPeopleInput,
   type AccessPeopleOutput,
   type AccessPerson,
+  type AccessRefusedAction,
   ApiError,
   ForgeLoginSchema,
   forgeIdOfActor,
@@ -59,7 +64,7 @@ import type { Collaborators } from '@asf/seams';
 import type { Caller, ServiceLogger } from '../context.js';
 import type { RoleReader } from '../people/roles.js';
 import { createDeviceFlowProbe, type DeviceFlowReading, type FetchLike } from './probe.js';
-import { DECISION_EVENTS, doorOfActor, meaningOf } from './verbs.js';
+import { DECISION_EVENTS, doorOfActor, meaningOf, type RowMeaning } from './verbs.js';
 
 /** How long a repository's collaborator list is reused (spec §5.1: 60 s). */
 export const PEOPLE_CACHE_MS = 60_000;
@@ -345,7 +350,9 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
     };
   }
 
-  async function checks(): Promise<AccessChecksOutput> {
+  async function checks(caller: Caller, user: VerifiedUser | null): Promise<AccessChecksOutput> {
+    // The same rule as the other two reads: with the switch on, the console names its person.
+    viewerOf(caller, user, true);
     const [signIn, review] = await Promise.all([
       deps.identityApp ? probe(deps.identityApp.clientId) : Promise.resolve(null),
       deps.reviewApp ? probe(deps.reviewApp.clientId) : Promise.resolve(null),
@@ -415,11 +422,17 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
     };
     /**
      * Whether the viewer sees a row of `app`. A row that names an item or a run whose app is not
-     * known (an item gone, a run-only row) is shown in the full view only (fail closed); a row that
-     * names neither is factory-wide (the gate checked the control repository).
+     * known (an item gone, a run-only row) is shown in the full view only (fail closed), and so is a
+     * refusal of an app's action that names no app (`request.refused` and onboarding's refusals carry
+     * no `access.app`). Any other row that names neither is factory-wide (the gate checked the control
+     * repository).
      */
-    const sees = (app: string | undefined, r: RunLogEntry): boolean => {
-      if (app === undefined) return r.workItemId === null && r.runId === null ? true : seen.unconfigured;
+    const sees = (app: string | undefined, r: RunLogEntry, m: RowMeaning): boolean => {
+      if (app === undefined) {
+        if (r.workItemId !== null || r.runId !== null) return seen.unconfigured;
+        if (m.refused !== undefined && !FACTORY_WIDE_REFUSALS.has(m.refused.action)) return seen.unconfigured;
+        return true;
+      }
       return configured.has(app) ? seen.apps.has(app) : seen.unconfigured;
     };
     /** Newer rows that one act wrote beside an older one (see `companionOf`), by actor and item. */
@@ -451,7 +464,7 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
       }
       const item = r.workItemId === null ? undefined : items.get(r.workItemId);
       const app = item?.app ?? meaning.app;
-      if (!sees(app, r)) {
+      if (!sees(app, r, meaning)) {
         hidden++;
         continue;
       }
@@ -487,10 +500,17 @@ export function createAccessView(deps: AccessViewDeps): AccessView {
 
   return {
     people,
-    checks: () => checks(),
+    checks: (_input, caller, user) => checks(caller, user),
     decisions,
   };
 }
+
+/** Refused actions that may name no app (`kill {all}`, pause and resume of the factory). */
+const FACTORY_WIDE_REFUSALS: ReadonlySet<AccessRefusedAction> = new Set<AccessRefusedAction>([
+  'kill',
+  'pause',
+  'resume',
+]);
 
 /** How far apart (ms) two rows of one act may be: they are written in one call, usually one transaction. */
 const ONE_ACT_MS = 60_000;

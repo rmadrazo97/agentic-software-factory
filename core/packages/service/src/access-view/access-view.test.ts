@@ -345,9 +345,18 @@ describe('accessPeople', () => {
     const view = createAccessView(h.deps);
     await expect(view.people({}, consoleCaller, null)).rejects.toMatchObject({ rule: 'sign-in-again' });
     await expect(view.decisions({}, consoleCaller, null)).rejects.toMatchObject({ rule: 'sign-in-again' });
+    // `accessChecks` too (`context/security.md`): no client ID served, no device-flow probe.
+    let probed = 0;
+    const quietView = createAccessView({
+      ...h.deps,
+      fetch: async () => {
+        probed++;
+        return new Response('{}', { status: 400 });
+      },
+    });
+    await expect(quietView.checks({}, consoleCaller, null)).rejects.toMatchObject({ rule: 'sign-in-again' });
+    expect(probed).toBe(0);
     expect(h.forgeCalls).toEqual([]);
-    // `accessChecks` carries public facts only: served as `config` is.
-    expect(AccessChecksOutputSchema.safeParse(await view.checks({}, consoleCaller, null)).success).toBe(true);
   });
 });
 
@@ -577,6 +586,38 @@ describe('accessDecisions', () => {
     expect(out.unnamedRefusals).toBe(1);
     // Logins come from the lists of the repos the viewer sees only.
     expect(h.forgeCalls.sort()).toEqual(['bakery-site', 'factory-control']);
+  });
+
+  it('a refusal of an app action that names no app is the full view’s only, counted in hidden (threat 16)', async () => {
+    const h = harness();
+    h.set.lists(LISTS);
+    h.set.log([
+      // `refuseRequest` and onboarding write no item, no run and no `access.app`.
+      row('request.refused', { check: 'not-owner' }, `person:${WREN_P}@console`, null, '2026-12-22T09:50:00.000Z'),
+      row(
+        'decision.refused',
+        { action: 'onboard', check: 'not-owner' },
+        `person:${WREN_P}@console`,
+        null,
+        '2026-12-22T09:45:00.000Z',
+      ),
+      // A factory-wide refusal (pause of the factory) stays factory-wide.
+      row(
+        'decision.refused',
+        { action: 'pause', check: 'not-owner' },
+        `person:${WREN_P}@console`,
+        null,
+        '2026-12-22T09:40:00.000Z',
+      ),
+    ]);
+    h.set.roles({ [WREN.id]: { 'factory-control': 'read', 'bakery-site': 'write', ledger: null } });
+    const view = createAccessView(h.deps);
+    const wren = AccessDecisionsOutputSchema.parse(await view.decisions({}, cli(WREN), WREN));
+    expect(wren.rows.map((r) => r.refused?.action)).toEqual(['pause']);
+    expect(wren.hidden).toBe(2);
+    const owner = AccessDecisionsOutputSchema.parse(await view.decisions({}, cli(), null));
+    expect(owner.rows.map((r) => r.refused?.action)).toEqual(['request', 'onboard', 'pause']);
+    expect(owner.hidden).toBe(0);
   });
 
   it('person and limit filter the rows; counts stay', async () => {
@@ -811,13 +852,46 @@ describe('through the HTTP API and the role gate', () => {
     expect(h.forgeCalls).toEqual([]);
   });
 
-  it('switch on: the console with nobody signed in is refused sign-in-again', async () => {
+  it('switch on: the console with nobody signed in is refused sign-in-again, all three reads', async () => {
     const h = harness();
     h.set.lists(LISTS);
     const url = await serve(h, {});
-    const r = await send(url, OPTIONAL_ACTIONS.accessPeople.path, CONSOLE);
-    expect(r.status).toBe(422);
-    expect(r.json.error?.rule).toBe('sign-in-again');
+    for (const path of [
+      OPTIONAL_ACTIONS.accessPeople.path,
+      OPTIONAL_ACTIONS.accessChecks.path,
+      OPTIONAL_ACTIONS.accessDecisions.path,
+    ]) {
+      const r = await send(url, path, CONSOLE);
+      expect(r.status).toBe(422);
+      expect(r.json.error?.rule).toBe('sign-in-again');
+    }
+    expect(h.forgeCalls).toEqual([]);
+  });
+
+  it('the owner signed in on the console: the gate reads their control-repository role like anyone’s', async () => {
+    const h = harness();
+    h.set.lists(LISTS);
+    const url = await serve(h, { [OWNER.id]: { 'factory-control': 'admin' } });
+    const ok = await send(url, OPTIONAL_ACTIONS.accessPeople.path, CONSOLE, 'ghu_owner');
+    expect(ok.status).toBe(200);
+    // Every app, with no per-app role read in the handler.
+    expect(AccessPeopleOutputSchema.parse(ok.json).hiddenApps).toBe(0);
+    expect(h.roleCalls).toEqual([`${OWNER.id}:factory-control:cached`]);
+  });
+
+  it('GitHub not answering the owner’s role: refused role-unreadable before the handler (the console’s down state)', async () => {
+    const h = harness();
+    h.set.lists(LISTS);
+    const url = await serve(h, { [OWNER.id]: { 'factory-control': 'unreadable' } });
+    for (const path of [
+      OPTIONAL_ACTIONS.accessPeople.path,
+      OPTIONAL_ACTIONS.accessChecks.path,
+      OPTIONAL_ACTIONS.accessDecisions.path,
+    ]) {
+      const r = await send(url, path, CONSOLE, 'ghu_owner');
+      expect(r.status).toBe(422);
+      expect(r.json.error?.rule).toBe('role-unreadable');
+    }
     expect(h.forgeCalls).toEqual([]);
   });
 });
