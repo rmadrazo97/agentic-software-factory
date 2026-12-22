@@ -62,11 +62,10 @@ describe('the action list (plan items 7 and 8)', () => {
         'chatLinkCode',
         'chatUnlink',
         'chatWhoami',
-        // Reviews from the console: no handler yet. RV-6 brings the card under this gate; RV-7's
-        // handler reads the role live itself, as the decisions do (item 7).
+        // Reviews from the console: the card is judged here (RV-6); RV-7's handler reads the role
+        // live itself, as the decisions do (item 7).
         'approve',
         'requestChanges',
-        'reviewCard',
         // The owner-only level (`replay`'s Ship) and sign-in F1's.
         'settingsPropose',
         'whoami',
@@ -324,6 +323,20 @@ describe('createRoleGate: factory actions', () => {
       refusal: { rule: 'role-too-low' },
     });
     expect((await gate({ ...roles, api: 'maintain' }).g.check(ALICE, 'replay', { runner: 'r' })).ok).toBe(true);
+  });
+
+  it('the review card: read on the item’s app, from the 60 s cache; another app’s role opens nothing (RV-6)', async () => {
+    const { g, reads } = gate({ web: 'read', control: 'admin' });
+    expect(await g.check(ALICE, 'reviewCard', { key: 'WEB-1' })).toMatchObject({ ok: true });
+    expect(reads).toEqual([{ repo: 'web', cached: true }]);
+    expect(await g.check(ALICE, 'reviewCard', { key: 'API-1' })).toMatchObject({
+      ok: false,
+      refusal: { rule: 'role-none' },
+    });
+    expect(await gate({ web: 'unreadable' }).g.check(ALICE, 'reviewCard', { key: 'WEB-1' })).toMatchObject({
+      ok: false,
+      refusal: { rule: 'role-unreadable' },
+    });
   });
 
   it('the Security & access reads: the control repository’s read; the handler cuts its own rows (SA-5)', async () => {

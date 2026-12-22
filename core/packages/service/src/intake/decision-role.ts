@@ -122,12 +122,15 @@ export type DecisionRoleItem = Pick<WorkItem, 'app' | 'route' | 'requesterId'> &
 /**
  * Reads `forgeId`'s role live on the item's repository and checks it against the table's need for
  * `action`. Call only while `rolesOn(ctx)`. A decision action's need is the app's `write`.
+ * `cached`: a read that only shows what the decision would say (the review card, RV-6) may reuse an
+ * answer at most 60 s old; a decision never passes it.
  */
 export async function decisionRole(
   ctx: Pick<ServiceContext, 'config' | 'factory' | 'forge' | 'log'>,
   action: RoleAction,
   forgeId: number,
   item: DecisionRoleItem,
+  opts: { cached?: boolean } = {},
 ): Promise<DecisionRoleResult> {
   const access = (role: AccessData['role']): AccessData => ({
     scope: 'app',
@@ -141,7 +144,9 @@ export async function decisionRole(
   }
   const repo = decisionRepo(ctx, item);
   if (repo === null) return { ok: false, refusal: ROLE_REFUSALS.noRepo, access: access(null) };
-  const reading = await roleReaderOf(ctx).roleFor(forgeId, repo);
+  const reader = roleReaderOf(ctx);
+  const reading =
+    opts.cached === true ? await reader.roleFor(forgeId, repo, { cached: true }) : await reader.roleFor(forgeId, repo);
   if (reading.kind === 'unreadable' || reading.kind === 'off') {
     return { ok: false, refusal: ROLE_REFUSALS.unreadable, access: access(null) };
   }
