@@ -730,7 +730,7 @@ describe('accessDecisions', () => {
 });
 
 describe('the event table', () => {
-  it('reads only log events, maps doors, and lists no review.submitted until RV-2', () => {
+  it('reads only log events, maps doors, and lists no review.submitted until RV-7 reads it', () => {
     expect(DECISION_EVENTS).not.toContain('review.submitted');
     expect(doorOfActor('service')).toBeNull();
     expect(doorOfActor(`owner:${OWNER.id}@slack`)).toBe('chat');
