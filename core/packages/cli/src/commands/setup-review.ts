@@ -112,6 +112,11 @@ export function reviewFacts(signIn: SignInFacts): ReviewFacts {
   };
 }
 
+/** A slug read from a config file, or null when it is not one (never echoed or put in a link). */
+function shownSlug(slug: string | null): string | null {
+  return slug !== null && SlugSchema.safeParse(slug).success ? slug : null;
+}
+
 /** A client ID read from a config file, safe to print (a malformed one is not echoed). */
 function shownId(id: string | null): string {
   return id !== null && ClientIdSchema.safeParse(id).success ? id : '(malformed)';
@@ -230,9 +235,28 @@ async function writeConfig(
   }
   if (written.includes('service.yaml')) {
     deps.io.err(
-      `A scripts/poc-setup.sh rerun rewrites service.yaml and drops reviewApp: run ${SETUP} again after one (it keeps the App).`,
+      written.includes(HOST_CONFIG_FILE)
+        ? `A scripts/poc-setup.sh rerun rewrites service.yaml and drops reviewApp: run ${SETUP} after one, and it copies reviewApp back from host.yaml.`
+        : `A scripts/poc-setup.sh rerun rewrites service.yaml and drops reviewApp: put it back by hand after one (clientId ${clientId}${slug ? `, slug ${slug}` : ''}).`,
     );
   }
+}
+
+/**
+ * With both files, copies `reviewApp` into the one that lacks it (a `scripts/poc-setup.sh` rerun
+ * drops it from `service.yaml`), where the service would still start on it. No GitHub call.
+ */
+async function restoreMissing(deps: CliDeps, facts: ReviewFacts, clientId: string, slug: string | null): Promise<void> {
+  if (facts.target === null || facts.other === null) return;
+  const missing = facts.inTarget === null ? facts.target : facts.inOther === null ? facts.other : null;
+  if (missing === null) return;
+  const c = await candidate(deps, missing, clientId, slug);
+  if ('why' in c) {
+    deps.io.err(`${missing.name} has no reviewApp and is left as it was (${c.why}).`);
+    return;
+  }
+  await writePrivateFile(missing.path, c.text);
+  deps.io.out(`Restored: reviewApp (client ID ${clientId}) in ${missing.name}, as the other file has it.`);
 }
 
 /** Waits for the owner to untick "Enable Device Flow", re-asking GitHub after each Enter. */
@@ -271,12 +295,24 @@ function sayNext(deps: CliDeps, slug: string | null, settings: string): void {
   );
 }
 
-/** An App already set, no `--replace`: nothing on GitHub or in the config changes (spec 9.2). */
-async function keep(deps: CliDeps, current: RawReviewApp, org: string | null, urls: string[]): Promise<ExitCode> {
+/**
+ * An App already set, no `--replace`: nothing on GitHub changes (spec 9.2). The config changes only
+ * where one of the two files lost `reviewApp`: it is copied back from the other.
+ */
+async function keep(
+  deps: CliDeps,
+  facts: ReviewFacts,
+  current: RawReviewApp,
+  org: string | null,
+  urls: string[],
+): Promise<ExitCode> {
   const id = shownId(current.clientId);
-  const slug = current.slug !== null && SlugSchema.safeParse(current.slug).success ? current.slug : null;
+  const slug = shownSlug(current.slug);
   const settings = appSettingsUrl(slug, org);
-  deps.io.out(`The review App already set (client ID ${id}) is kept; nothing changed.`);
+  deps.io.out(`The review App already set (client ID ${id}) is kept; nothing on GitHub changed.`);
+  if (current.clientId !== null && ClientIdSchema.safeParse(current.clientId).success) {
+    await restoreMissing(deps, facts, current.clientId, slug);
+  }
   const saved = await readSavedClientId(deps);
   if (saved !== current.clientId || !(await isFile(reviewSecretPath(deps)))) {
     deps.io.err(
@@ -326,7 +362,15 @@ export async function setupReviewCommand(deps: CliDeps, o: SetupReviewOptions): 
   if (org !== null && !OrgSchema.safeParse(org).success) throw new CliError('--org is not a GitHub account name');
   const callbacks = reviewCallbackUrls(o.urls ?? []);
   const current = facts.inTarget ?? facts.inOther;
-  if (current !== null && o.replace !== true) return keep(deps, current, org, o.urls ?? []);
+  if (current !== null && o.replace !== true) {
+    if (o.public === true || o.name !== undefined) {
+      deps.io.err(
+        `a review App is already set (client ID ${shownId(current.clientId)}): --public and --name make a new App, add --replace`,
+      );
+      return EXIT.refused;
+    }
+    return keep(deps, facts, current, org, o.urls ?? []);
+  }
 
   if (!deps.io.isInteractive()) {
     throw new CliError(`${SETUP} needs you at a terminal and a browser: run it in your own terminal`);
@@ -515,6 +559,7 @@ export async function reviewDoctorRows(
   }
   const rows: DoctorRow[] = [];
   const clientId = source.app.clientId;
+  const slug = shownSlug(source.app.slug);
   const valid = clientId !== null && ClientIdSchema.safeParse(clientId).success;
   if (!valid) {
     rows.push({
@@ -528,7 +573,7 @@ export async function reviewDoctorRows(
     const disagree =
       facts.other !== null && (t === null || s === null || t.clientId !== s.clientId)
         ? t === null || s === null
-          ? `only ${t === null ? 'service.yaml' : 'host.yaml'} has reviewApp: an OFS-format install reads host.yaml, a legacy-format one service.yaml (${SETUP} --replace writes both)`
+          ? `only ${t === null ? 'service.yaml' : 'host.yaml'} has reviewApp: an OFS-format install reads host.yaml, a legacy-format one service.yaml (${SETUP} copies it into the other)`
           : 'host.yaml and service.yaml name a different reviewApp (host.yaml is checked here)'
         : null;
     rows.push(
@@ -536,7 +581,7 @@ export async function reviewDoctorRows(
         ? {
             check: 'review.client',
             status: 'ok',
-            detail: `client ID ${clientId}${source.app.slug ? ` (${source.app.slug})` : ''}, in ${source.file.name}`,
+            detail: `client ID ${clientId}${slug ? ` (${slug})` : ''}, in ${source.file.name}`,
           }
         : { check: 'review.client', status: 'warn', detail: `client ID ${clientId}; ${disagree}` },
     );
@@ -563,7 +608,7 @@ export async function reviewDoctorRows(
     rows.push({ check: 'review.device-flow', status: 'unknown', detail: 'not asked (--offline)' });
   } else {
     const d = await probeDeviceFlow(deps, clientId);
-    const settings = appSettingsUrl(source.app.slug, signIn.organisation);
+    const settings = appSettingsUrl(slug, signIn.organisation);
     rows.push(
       d === 'off'
         ? { check: 'review.device-flow', status: 'ok', detail: 'off, as it must be (GitHub knows the client ID)' }
@@ -587,7 +632,7 @@ export async function reviewDoctorRows(
   rows.push({
     check: 'review.callbacks',
     status: 'look',
-    detail: `on the App’s page (${appSettingsUrl(source.app.slug, signIn.organisation)}): ${REVIEW_LOOPBACK_CALLBACK} and "<https origin>${REVIEW_CALLBACK_PATH}" for each served console URL, nothing else; pull requests write only; "Expire user authorization tokens" on; installed on "Only select repositories"`,
+    detail: `on the App’s page (${appSettingsUrl(slug, signIn.organisation)}): ${REVIEW_LOOPBACK_CALLBACK} and "<https origin>${REVIEW_CALLBACK_PATH}" for each served console URL, nothing else; pull requests write only; "Expire user authorization tokens" on; installed on "Only select repositories"`,
   });
   return rows;
 }

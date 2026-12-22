@@ -348,7 +348,7 @@ describe('RV-8: factory setup review', () => {
     await writeSecret(OLD);
     const before = await readFile(join(dir, 'host.yaml'), 'utf8');
     expect(await t.run('setup', 'review', '--url', URL_)).toBe(0);
-    expect(t.stdout()).toContain(`client ID ${OLD}) is kept; nothing changed`);
+    expect(t.stdout()).toContain(`client ID ${OLD}) is kept; nothing on GitHub changed`);
     expect(t.stdout()).toContain(`  ${URL_}/_console/review/callback`);
     expect(t.stdout()).toContain('https://github.com/apps/factory-reviews-old/installations/new');
     expect(opened).toEqual(['https://github.com/organizations/octo-org/settings/apps/factory-reviews-old']);
@@ -361,12 +361,45 @@ describe('RV-8: factory setup review', () => {
     expect(await t.run('setup', 'review')).toBe(0);
     expect(t.stderr()).toContain('No client secret is saved for it');
 
+    // --public and --name make a new App: without --replace they are refused, not ignored.
+    expect(await t.run('setup', 'review', '--public')).toBe(1);
+    expect(await t.run('setup', 'review', '--name', 'another-name')).toBe(1);
+    expect(t.stderr()).toContain('--public and --name make a new App, add --replace');
+    expect(conversions).toEqual([]);
+
     expect(await t.run('setup', 'review', '--replace')).toBe(0);
     expect(conversions).toEqual([CODE]);
     expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).reviewApp).toEqual({ clientId: NEW, slug: SLUG });
     expect(await readFile(join(dir, REVIEW_SECRET_FILE), 'utf8')).toBe(SECRET);
     expect(await readFile(join(dir, REVIEW_SECRET_APP_FILE), 'utf8')).toBe(`${NEW}\n`);
     expect(t.stdout()).toContain(`The old review App (client ID ${OLD}) is no longer used`);
+  });
+});
+
+describe('RV-8: after a scripts/poc-setup.sh rerun', () => {
+  it('reviewApp is copied back into service.yaml from host.yaml, with no GitHub call', async () => {
+    useRealServiceCheck();
+    await writeConfig(hostYaml(reviewBlock(NEW, SLUG)), serviceYaml());
+    await writeSecret(NEW);
+    expect(await t.run('setup', 'review')).toBe(0);
+    expect(parse(await readFile(join(dir, 'service.yaml'), 'utf8')).reviewApp).toEqual({ clientId: NEW, slug: SLUG });
+    expect(t.stdout()).toContain(`Restored: reviewApp (client ID ${NEW}) in service.yaml`);
+    expect(conversions).toEqual([]);
+    expect(deviceCalls).toBe(0);
+    expect(opened).toEqual([]);
+    // And the other way.
+    await writeConfig(hostYaml(), serviceYaml(reviewBlock(NEW, SLUG)));
+    expect(await t.run('setup', 'review')).toBe(0);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).reviewApp).toEqual({ clientId: NEW, slug: SLUG });
+    expect(conversions).toEqual([]);
+  });
+
+  it('service.yaml only: the setup line says to put it back by hand', async () => {
+    useRealServiceCheck();
+    await writeConfig(null, serviceYaml());
+    convOwner = { id: 4242, login: 'octo' };
+    expect(await t.run('setup', 'review')).toBe(0);
+    expect(t.stderr()).toContain(`put it back by hand after one (clientId ${NEW}, slug ${SLUG})`);
   });
 });
 
@@ -444,6 +477,7 @@ describe('RV-8: factory doctor review rows', () => {
     r = await reviewRows('--offline');
     expect(r.rows.find((x) => x.check === 'review.client')).toMatchObject({ status: 'warn' });
     expect(r.rows.find((x) => x.check === 'review.client')?.detail).toContain('only host.yaml has reviewApp');
+    expect(r.rows.find((x) => x.check === 'review.client')?.detail).toContain('factory setup review copies it into');
     expect(r.rows.find((x) => x.check === 'review.secret-file')).toMatchObject({ status: 'warn' });
   });
 });
