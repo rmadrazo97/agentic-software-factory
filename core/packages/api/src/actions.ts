@@ -37,7 +37,7 @@ import { CONTEXT_PR_NEEDS_YOU_STATES } from './context-split.js';
 import { DecisionDoorSchema } from './decision-doors.js';
 import { LocalModeViewSchema } from './deploy.js';
 import { DeployCheckSchema } from './deploy-check.js';
-import { ChatUserKeySchema, type DoorKind } from './door.js';
+import { ChatUserKeySchema, CLI_HTTPS_DOOR, type DoorKind } from './door.js';
 import { ApiError, type ApiErrorCode } from './errors.js';
 import {
   BRIEF_REFUSAL_CHECKS,
@@ -1283,6 +1283,15 @@ const ALL_DOORS = ['cli', 'slack', 'mcp'] as const satisfies readonly DoorKind[]
  * control actions and `onboard`.
  */
 const ALL_DOORS_AND_CONSOLE = ['cli', 'slack', 'mcp', 'console'] as const satisfies readonly DoorKind[];
+/**
+ * GitHub sign-in §5.7 (plan item 18): the doors of the console's actions the CLI on another computer
+ * holds too (`CLI_HTTPS_ACTIONS`): every door, the console and `cli-https`. `answer` and the other
+ * decisions keep `ALL_DOORS_AND_CONSOLE` or their own list until the browser confirm (`CLI_HTTPS_CONFIRM_ACTIONS`).
+ */
+const ALL_DOORS_CONSOLE_AND_CLI_HTTPS = [
+  ...ALL_DOORS_AND_CONSOLE,
+  CLI_HTTPS_DOOR,
+] as const satisfies readonly DoorKind[];
 
 /**
  * GH-115 part 2 (specs/GH-115/2-console-accept-door.md): how long a decision nonce from
@@ -1390,7 +1399,7 @@ export const ACTIONS = {
      * (`Tracker.url`), absent while no tracker is wired. Never a title.
      */
     output: z.object({ key: WorkItemKeySchema, state: z.literal('created'), url: url.optional() }).strict(),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/request',
     mcpTool: 'request',
     mutates: true,
@@ -1489,7 +1498,7 @@ export const ACTIONS = {
         budget: z.array(z.string().min(1).max(300)).max(8).optional(),
       })
       .strict(),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/needs-you',
     mcpTool: 'needs_you',
     mutates: false,
@@ -1719,7 +1728,7 @@ export const ACTIONS = {
         })
         .strict(),
     ]),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/status',
     mcpTool: 'status',
     mutates: false,
@@ -1745,7 +1754,7 @@ export const ACTIONS = {
         killedLiveStep: z.boolean(),
       })
       .strict(),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/kill',
     mcpTool: 'kill',
     mutates: true,
@@ -1756,7 +1765,7 @@ export const ACTIONS = {
     summary: 'Stop starting runs',
     input: z.object({}).strict(),
     output: z.object({ paused: z.literal(true) }).strict(),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/pause',
     mcpTool: 'pause',
     mutates: true,
@@ -1770,7 +1779,7 @@ export const ACTIONS = {
     summary: 'Start runs again (resume --app: one killed app only)',
     input: z.union([z.object({}).strict(), z.object({ app: AppNameSchema }).strict()]),
     output: z.object({ paused: z.boolean() }).strict(),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/resume',
     mcpTool: 'resume',
     mutates: true,
@@ -1795,7 +1804,7 @@ export const ACTIONS = {
       z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.enum(['queued', 'waiting']) }).strict(),
       z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
     ]),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/retry',
     mcpTool: 'retry',
     mutates: true,
@@ -1809,7 +1818,7 @@ export const ACTIONS = {
     summary: 'Applied .factory configuration',
     input: z.object({ refresh: z.boolean().optional() }).strict(),
     output: ConfigViewSchema,
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/config',
     mcpTool: 'config',
     mutates: false,
@@ -1893,7 +1902,7 @@ export const ACTIONS = {
       })
       .strict(),
     output: z.object({ key: WorkItemKeySchema, state: z.literal('triaged') }).strict(),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/onboard',
     mcpTool: 'onboard',
     mutates: true,
@@ -1935,7 +1944,7 @@ export const ACTIONS = {
       /** Set only with `claimPost`: true the one time this call wrote `digest.posted`. */
       claimed: z.boolean().optional(),
     }).strict(),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/digest',
     mcpTool: 'digest',
     mutates: false,
@@ -1953,7 +1962,7 @@ export const ACTIONS = {
     output: z
       .object({ key: WorkItemKeySchema, state: z.literal('cancelled'), reason: z.enum(PERSON_CLOSE_REASONS) })
       .strict(),
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/close',
     mcpTool: 'close',
     mutates: true,
@@ -2060,7 +2069,7 @@ export const ACTIONS = {
     input: z.object({}).strict(),
     consoleInput: z.object({ signedInAt: TimestampSchema.optional() }).strict(),
     output: WhoamiViewSchema,
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/whoami',
     mcpTool: 'whoami',
     mutates: false,
@@ -2082,7 +2091,7 @@ export const ACTIONS = {
       })
       .strict(),
     output: HistoryViewSchema,
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/history',
     mcpTool: 'history',
     mutates: false,
@@ -2359,6 +2368,40 @@ export const CONSOLE_SIGNED_IN_ACTIONS = [
   'onboard',
 ] as const satisfies readonly (typeof CONSOLE_ACTIONS)[number][];
 /**
+ * GitHub sign-in §5.7 (plan item 18): the actions the `cli-https` door holds (the CLI on another
+ * computer, through the console server, with the person's GitHub bearer token). The console door's
+ * reads, run control, `request` and `onboard`, each at the person's GitHub role; with the console's
+ * optional actions (`ask`, `settingsPropose` and the optional reads), which list the door themselves.
+ * No decision (`CLI_HTTPS_CONFIRM_ACTIONS`) and nothing of `CLI_HTTPS_LOCAL_ACTIONS`. Every other
+ * action refuses it (`forbidden`, rule `door`).
+ */
+export const CLI_HTTPS_ACTIONS = [
+  'status',
+  'needsYou',
+  'whoami',
+  'history',
+  'config',
+  'digest',
+  'request',
+  'retry',
+  'close',
+  'pause',
+  'resume',
+  'kill',
+  'onboard',
+] as const satisfies readonly (typeof CONSOLE_ACTIONS)[number][];
+/**
+ * GitHub sign-in §5.3, §5.7 (plan items 23, 24): the person-only decisions the CLI on another computer
+ * makes only once each is confirmed in the browser, on the console card where the session cookie
+ * lives. Until that confirm exists the `cli-https` door does not hold them, so no bearer alone decides.
+ */
+export const CLI_HTTPS_CONFIRM_ACTIONS = ['accept', 'adjust', 'cancel', 'answer'] as const;
+/**
+ * GitHub sign-in §5.7: what stays on the CLI of the factory's own computer and never reaches the
+ * `cli-https` door (`undo` is `UNDO_ACTION`, on the CLI alone). `getStepInput` is a run's read, never a person's.
+ */
+export const CLI_HTTPS_LOCAL_ACTIONS = ['undo', 'takeover', 'replay', 'getStepInput'] as const;
+/**
  * GH-115 part 3: the owner's decisions besides `accept`. On the CLI and the console they are owner
  * only, checked by their handlers (`not-owner`); a refusal logs `decision.refused { action, check }`.
  */
@@ -2546,7 +2589,7 @@ export const OPTIONAL_ACTIONS = {
     input: AskInputSchema,
     output: AskReplySchema,
     // The console's call names its person (`USER_TOKEN_HEADER`); without one it is refused.
-    doors: ALL_DOORS_AND_CONSOLE,
+    doors: ALL_DOORS_CONSOLE_AND_CLI_HTTPS,
     path: '/v1/ask',
     mcpTool: 'ask',
     mutates: true,
@@ -2612,7 +2655,7 @@ export const OPTIONAL_ACTIONS = {
     summary: 'Standing accept rules the owner might add, from the last 30 days of accepts',
     input: LearnSuggestionsInputSchema,
     output: LearnSuggestionsOutputSchema,
-    doors: ['cli', 'slack', 'console'],
+    doors: ['cli', 'slack', 'console', CLI_HTTPS_DOOR],
     path: '/v1/learn/suggestions',
     mcpTool: null,
     mutates: false,
@@ -2628,7 +2671,7 @@ export const OPTIONAL_ACTIONS = {
     summary: "The PoC VM's toolchains: what the apps declare and what the VM holds",
     input: z.object({}).strict(),
     output: VmToolchainsViewSchema,
-    doors: ['cli', 'console'],
+    doors: ['cli', 'console', CLI_HTTPS_DOOR],
     path: '/v1/vm/toolchains',
     mcpTool: null,
     mutates: false,
@@ -2644,7 +2687,7 @@ export const OPTIONAL_ACTIONS = {
     summary: 'Each sandbox slot: its VM, toolchains, login and live step',
     input: z.object({}).strict(),
     output: SlotsViewSchema,
-    doors: ['cli', 'mcp', 'console'],
+    doors: ['cli', 'mcp', 'console', CLI_HTTPS_DOOR],
     path: '/v1/slots',
     mcpTool: 'slots',
     mutates: false,
@@ -2660,7 +2703,7 @@ export const OPTIONAL_ACTIONS = {
     summary: 'Propose factory settings changes as a control-repo pull request (a person merges it)',
     input: SettingsProposeInputSchema,
     output: SettingsProposeOutputSchema,
-    doors: ['cli', 'mcp', 'console'],
+    doors: ['cli', 'mcp', 'console', CLI_HTTPS_DOOR],
     path: '/v1/settings/proposals',
     mcpTool: 'settings_propose',
     mutates: true,
@@ -2676,7 +2719,7 @@ export const OPTIONAL_ACTIONS = {
     summary: 'Operations as code: effective pause, emergency stops and their PRs, drift, restart-needed',
     input: z.object({}).strict(),
     output: OperationsViewSchema,
-    doors: ['cli', 'mcp', 'console'],
+    doors: ['cli', 'mcp', 'console', CLI_HTTPS_DOOR],
     path: '/v1/operations',
     mcpTool: 'operations',
     mutates: false,
@@ -2691,7 +2734,7 @@ export const OPTIONAL_ACTIONS = {
     summary: "An app's context files: long, medium and short memory, with dates and review flags",
     input: ContextFilesInputSchema,
     output: ContextFilesOutputSchema,
-    doors: ['cli', 'console'],
+    doors: ['cli', 'console', CLI_HTTPS_DOOR],
     path: '/v1/context/files',
     mcpTool: null,
     mutates: false,
@@ -2702,7 +2745,7 @@ export const OPTIONAL_ACTIONS = {
     summary: 'One context file of an app, masked: by its listed path, or a step report by its step',
     input: ContextFileInputSchema,
     output: ContextFileOutputSchema,
-    doors: ['cli', 'console'],
+    doors: ['cli', 'console', CLI_HTTPS_DOOR],
     path: '/v1/context/file',
     mcpTool: null,
     mutates: false,
@@ -2718,7 +2761,7 @@ export const OPTIONAL_ACTIONS = {
       "The factory's blueprint (its stages, gates and edges, and the YAML text) with an app's 30-day step stats per stage",
     input: PipelineInputSchema,
     output: PipelineOutputSchema,
-    doors: ['cli', 'console'],
+    doors: ['cli', 'console', CLI_HTTPS_DOOR],
     path: '/v1/pipeline',
     mcpTool: null,
     mutates: false,
@@ -2733,7 +2776,7 @@ export const OPTIONAL_ACTIONS = {
     summary: 'The skills and tools the factory gives its agents: where each is defined in code and who uses it',
     input: SkillsCatalogueInputSchema,
     output: SkillsCatalogueOutputSchema,
-    doors: ['cli', 'console'],
+    doors: ['cli', 'console', CLI_HTTPS_DOOR],
     path: '/v1/skills',
     mcpTool: null,
     mutates: false,
@@ -2749,7 +2792,7 @@ export const OPTIONAL_ACTIONS = {
       'The machines the factory uses: its workspace slot VMs and the CI runner VMs, with their size, state and isolation settings',
     input: MachinesInputSchema,
     output: MachinesOutputSchema,
-    doors: ['cli', 'console'],
+    doors: ['cli', 'console', CLI_HTTPS_DOOR],
     path: '/v1/machines',
     mcpTool: null,
     mutates: false,
@@ -2765,7 +2808,7 @@ export const OPTIONAL_ACTIONS = {
       "The factory's agents: what each is made of, who it hands work to, whether it runs for an app and how (read only)",
     input: AgentsInputSchema,
     output: AgentsOutputSchema,
-    doors: ['cli', 'console'],
+    doors: ['cli', 'console', CLI_HTTPS_DOOR],
     path: '/v1/agents',
     mcpTool: null,
     mutates: false,

@@ -9,7 +9,18 @@ const OPAQUE = '0b1e5c3a-7d2f-4e8a-9c61-5f0a2b3c4d5e';
 
 describe('GH-115 part 2: the console door kind', () => {
   it('is a door kind', () => {
-    expect(DOOR_KINDS).toEqual(['cli', 'slack', 'mcp', 'console']);
+    // Sign-in plan item 18 adds `cli-https`, the CLI on another computer.
+    expect(DOOR_KINDS).toEqual(['cli', 'slack', 'mcp', 'console', 'cli-https']);
+  });
+
+  it('ActorSchema accepts the cli-https door (sign-in plan item 18), and no near miss', () => {
+    expect(ActorSchema.safeParse('owner:1@cli-https').success).toBe(true);
+    expect(ActorSchema.safeParse(`person:${OPAQUE}@cli-https`).success).toBe(true);
+    expect(opaqueIdOfActor(`person:${OPAQUE}@cli-https`)).toBe(OPAQUE);
+    for (const bad of ['owner:1@cli-http', 'owner:1@cli-', 'owner:1@cli-https-x', `person:${OPAQUE}@remote`]) {
+      expect(ActorSchema.safeParse(bad).success, bad).toBe(false);
+    }
+    expect(opaqueIdOfActor(`person:${OPAQUE}@cli-httpsx`)).toBeNull();
   });
 
   it('ActorSchema accepts owner:1@console and person:<uuid>@console', () => {

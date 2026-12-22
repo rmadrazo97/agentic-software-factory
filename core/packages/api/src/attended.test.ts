@@ -223,7 +223,7 @@ describe('refusal rules and the catalogue (v0.2 §5)', () => {
     expect(ACTION_NAMES).toHaveLength(20);
     expect(doorHolds('slack', 'retry')).toBe(true);
     // The console door (2026-12-16) holds it too, with the person's sign-in.
-    expect([...ACTIONS.retry.doors].sort()).toEqual(['cli', 'console', 'mcp', 'slack']);
+    expect([...ACTIONS.retry.doors].sort()).toEqual(['cli', 'cli-https', 'console', 'mcp', 'slack']);
   });
   it('the review-slot status is a factory context, ignored by the check maths', () => {
     expect(REVIEW_SLOT_STATUS_CONTEXT).toBe('factory/review-slot');

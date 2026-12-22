@@ -6,11 +6,23 @@ import { z } from 'zod';
  * Door kinds. `cli` and `slack` call the loopback HTTP API, each with its own API token;
  * `mcp` serves `get_step_input` with a step or session token. GH-115 part 2: `console` is the web
  * console's server, which calls the loopback API with its own token (`LOCAL_FILES.consoleApiToken`)
- * and never holds the CLI's.
+ * and never holds the CLI's. GitHub sign-in §5.7 (plan item 18): `cli-https` (`CLI_HTTPS_DOOR`) is
+ * the CLI on another computer, reaching a served factory over HTTPS.
  */
-export const DOOR_KINDS = ['cli', 'slack', 'mcp', 'console'] as const;
+export const DOOR_KINDS = ['cli', 'slack', 'mcp', 'console', 'cli-https'] as const;
 export type DoorKind = (typeof DOOR_KINDS)[number];
 export const DoorKindSchema = z.enum(DOOR_KINDS);
+
+/**
+ * GitHub sign-in §5.7 (plan item 18): the door of the CLI on another computer. The console server
+ * forwards a fixed list of `/v1` actions (`CLI_HTTPS_ACTIONS`) for the person's GitHub bearer token
+ * (from `factory login <url>`), over HTTPS, with rate limits and no door token on that computer.
+ * The service acts as that person at their GitHub role. Not the remote MCP door (`mcp.public`, a
+ * chat app's door with its own App): the two share no token, App, action list or listener.
+ * The decision names the door `remote`; it is `cli-https` here so it cannot be confused with that one.
+ * Contract only in item 18: nothing serves it until the service maps a token to it (item 19).
+ */
+export const CLI_HTTPS_DOOR = 'cli-https' as const satisfies DoorKind;
 
 /**
  * HTTP header a door sets on every API call. Informational only: the service derives the door
@@ -76,7 +88,9 @@ export type DoorIdentity =
   | { kind: 'mcp' }
   // GH-115 part 2: the console server (its own token; `CONSOLE_ACTIONS` only, and the optional
   // actions whose doors list it).
-  | { kind: 'console' };
+  | { kind: 'console' }
+  // GitHub sign-in §5.7 (plan item 18): the CLI on another computer (`CLI_HTTPS_ACTIONS` only).
+  | { kind: typeof CLI_HTTPS_DOOR };
 
 /**
  * The Slack door's local config (`~/.config/asf/slack.yaml`, mode 0600, read only by the door;

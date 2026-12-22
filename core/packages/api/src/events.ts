@@ -108,7 +108,7 @@ export type Actor =
 export const ActorSchema = z
   .string()
   .regex(
-    /^(?:service|owner:[1-9][0-9]*@(?:cli|slack|mcp|console)|forge:[1-9][0-9]*|person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:@(?:cli|slack|mcp|console))?)$/,
+    /^(?:service|owner:[1-9][0-9]*@(?:cli|slack|mcp|console|cli-https)|forge:[1-9][0-9]*|person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:@(?:cli|slack|mcp|console|cli-https))?)$/,
   ) as unknown as z.ZodType<Actor>;
 
 export function ownerActor(forgeId: number, door: DoorKind): Actor {
@@ -129,7 +129,7 @@ export function personActor(opaqueId: string, door?: DoorKind): Actor {
 /** The opaque ID in a `person:<id>[@<door>]` actor; null for any other form. */
 export function opaqueIdOfActor(actor: string): string | null {
   const m =
-    /^person:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:@(?:cli|slack|mcp|console))?$/.exec(
+    /^person:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:@(?:cli|slack|mcp|console|cli-https))?$/.exec(
       actor,
     );
   return m?.[1] ?? null;

@@ -197,7 +197,7 @@ describe('ASK', () => {
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');
     expect(OPTIONAL_ACTIONS.ask).toMatchObject({ path: '/v1/ask', mcpTool: 'ask', mutates: true });
-    expect([...OPTIONAL_ACTIONS.ask.doors].sort()).toEqual(['cli', 'console', 'mcp', 'slack']);
+    expect([...OPTIONAL_ACTIONS.ask.doors].sort()).toEqual(['cli', 'cli-https', 'console', 'mcp', 'slack']);
   });
 
   it('the console client asks as the person: their token rides that call, and no other', async () => {

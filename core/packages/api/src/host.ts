@@ -351,6 +351,104 @@ export const McpPublicHostSchema = z
   .strict();
 export type McpPublicHost = z.infer<typeof McpPublicHostSchema>;
 
+// ---- GitHub sign-in §5.7 (plan item 18): the URLs people open the console on ----
+
+/** The console's fixed sign-in callback path on every listed URL (decision §5.7). */
+export const SIGNIN_CALLBACK_PATH = '/_console/signin/callback';
+/**
+ * GitHub keeps at most 10 callback URLs on an App, and every sign-in App carries 3 loopback ones
+ * (`factory setup signin`), so at most 7 listed URLs need a callback of their own. A listed
+ * `http://127.0.0.1` URL needs none: GitHub's any-port loopback rule covers it.
+ */
+export const SIGNIN_URLS_MAX = 7;
+
+/**
+ * GitHub sign-in §5.7, the HTTPS rule: why `raw` is refused as a URL people sign in on, or null.
+ * An origin only (scheme, host and port: no credentials, path, query or fragment), `https` on any
+ * host, or plain `http` on `127.0.0.1` alone: the session cookie is `Secure` and the bearer crosses
+ * the network. Spike item 1: only `127.0.0.1` gets GitHub's any-port loopback rule, so `localhost`
+ * and `[::1]` are refused. The console (refusing to start sign-in) and the CLI (`factory login
+ * <url>`) apply the same rule.
+ */
+export function checkSignInUrl(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return 'not a URL';
+  }
+  if (u.username !== '' || u.password !== '') return 'holds credentials';
+  if ((u.pathname !== '/' && u.pathname !== '') || u.search !== '' || u.hash !== '' || /[?#]/.test(raw)) {
+    return 'an origin only: no path, query or fragment';
+  }
+  if (u.protocol === 'https:') return null;
+  if (u.protocol === 'http:')
+    return u.hostname === LOOPBACK_HOST ? null : `must be https (or http on ${LOOPBACK_HOST})`;
+  return 'must be https';
+}
+
+/** True when `origin` is plain `http` on `127.0.0.1` (any port): the loopback sign-in. */
+export function isLoopbackSignInOrigin(origin: string): boolean {
+  try {
+    const u = new URL(origin);
+    return u.protocol === 'http:' && u.hostname === LOOPBACK_HOST && u.origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * GitHub sign-in §5.7: why a sign-in may not start on `origin` (the origin of the URL the person is
+ * using), or null. Allowed: `http://127.0.0.1` on any port, and exactly one of the listed `urls`
+ * (`signIn.urls`, as normalised). Anything else, and plain `http` off loopback first of all, is refused.
+ */
+export function checkSignInOrigin(origin: string, urls: readonly string[]): string | null {
+  const why = checkSignInUrl(origin);
+  if (why) return why;
+  if (isLoopbackSignInOrigin(origin)) return null;
+  return urls.includes(origin) ? null : 'not a listed sign-in URL (signIn.urls)';
+}
+
+/**
+ * `signIn` (decision §5.7, §6 step 3), strict: the URLs people open the console on, as code in the
+ * host file. Setup builds the sign-in App's callback list from it, the console serves sign-in on
+ * these hosts only and the CLI may log in to them. Absent: loopback only, as today. Each URL is
+ * normalised to its origin (no trailing slash, the default port dropped).
+ */
+export const SignInHostSchema = z
+  .object({
+    urls: z
+      .array(
+        z
+          .string()
+          .max(2048)
+          .superRefine((u, c) => {
+            const why = checkSignInUrl(u);
+            if (why) c.addIssue({ code: 'custom', message: why });
+          })
+          .transform((u) => {
+            try {
+              return new URL(u).origin;
+            } catch {
+              return u;
+            }
+          }),
+      )
+      .min(1)
+      .max(SIGNIN_URLS_MAX + 1)
+      .superRefine((urls, c) => {
+        if (new Set(urls).size !== urls.length) c.addIssue({ code: 'custom', message: 'each URL once' });
+        if (urls.filter((u) => !isLoopbackSignInOrigin(u)).length > SIGNIN_URLS_MAX) {
+          c.addIssue({ code: 'custom', message: `at most ${SIGNIN_URLS_MAX} URLs besides http://${LOOPBACK_HOST}` });
+        }
+        if (urls.filter((u) => isLoopbackSignInOrigin(u)).length > 1) {
+          c.addIssue({ code: 'custom', message: `http://${LOOPBACK_HOST} at most once (any port signs in)` });
+        }
+      }),
+  })
+  .strict();
+export type SignInHost = z.infer<typeof SignInHostSchema>;
+
 // ---- §7.2: the host file ----
 
 const proxyShape = DeploySchema.shape.proxy.unwrap();
@@ -446,6 +544,11 @@ export const HostConfigSchema = z
       .optional(),
     /** Remote MCP door (spec 3.1): the public listener. Absent: no second listener, nothing changes. */
     mcp: z.object({ public: McpPublicHostSchema.optional() }).strict().optional(),
+    /**
+     * GitHub sign-in §5.7 (plan item 18): the URLs people open the console on. Absent: loopback only.
+     * Not the remote MCP door's `mcp.public.url`: the two may name the same host, on other paths.
+     */
+    signIn: SignInHostSchema.optional(),
     // ---- §7.3 ----
     secrets: SecretBindingsSchema.default({}),
   })

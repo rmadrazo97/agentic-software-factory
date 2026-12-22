@@ -52,8 +52,13 @@ export function decisionDoorsProblem(value: unknown): string | null {
   return null;
 }
 
-/** The setting name for one of the service's door kinds (`slack` is `chat`). */
-export function decisionDoorOf(kind: DoorKind | 'console'): DecisionDoor {
+/**
+ * The setting name for one of the service's door kinds (`slack` is `chat`). GitHub sign-in §5.7
+ * (plan item 18): `cli-https` is no decision door and has no name in the setting (null): its
+ * decisions are confirmed in the browser, on the console (plan items 23, 24).
+ */
+export function decisionDoorOf(kind: DoorKind | 'console'): DecisionDoor | null {
+  if (kind === 'cli-https') return null;
   return kind === 'slack' ? 'chat' : kind;
 }
 
@@ -68,10 +73,11 @@ export function decisionDoorsOf(config: DecisionDoorsConfig | null | undefined):
 
 /**
  * True when the owner turned `door` on in `decisionDoors`. `cli` is always on, whatever the config
- * holds. With no config the default applies.
+ * holds. With no config the default applies. `cli-https` is never on (`decisionDoorOf`).
  */
 export function decisionDoorOn(config: DecisionDoorsConfig | null | undefined, door: DoorKind | 'console'): boolean {
-  return decisionDoorsOf(config).includes(decisionDoorOf(door));
+  const name = decisionDoorOf(door);
+  return name !== null && decisionDoorsOf(config).includes(name);
 }
 
 /**

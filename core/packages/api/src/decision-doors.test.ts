@@ -25,7 +25,14 @@ describe('the names', () => {
 
 describe('decisionDoorOf: door kind to setting name', () => {
   it('every door kind, slack is chat', () => {
-    const want: Record<DoorKind, DecisionDoor> = { cli: 'cli', slack: 'chat', mcp: 'mcp', console: 'console' };
+    // Sign-in plan item 18: `cli-https` is no decision door (its decisions are confirmed in the browser).
+    const want: Record<DoorKind, DecisionDoor | null> = {
+      cli: 'cli',
+      slack: 'chat',
+      mcp: 'mcp',
+      console: 'console',
+      'cli-https': null,
+    };
     for (const kind of DOOR_KINDS) expect(decisionDoorOf(kind), kind).toBe(want[kind]);
     expect(decisionDoorOf('console')).toBe('console');
   });
@@ -36,25 +43,32 @@ describe('decisionDoorOn', () => {
 
   it('no config: the default (cli and console on, mcp and chat off)', () => {
     const on = Object.fromEntries(kinds.map((k) => [k, decisionDoorOn(null, k)]));
-    expect(on).toEqual({ cli: true, console: true, mcp: false, slack: false });
+    expect(on).toEqual({ cli: true, console: true, mcp: false, slack: false, 'cli-https': false });
   });
 
   it('cli, console and mcp: mcp on, chat (slack) off', () => {
     const c = withDoors(['cli', 'console', 'mcp']);
     const on = Object.fromEntries(kinds.map((k) => [k, decisionDoorOn(c, k)]));
-    expect(on).toEqual({ cli: true, console: true, mcp: true, slack: false });
+    expect(on).toEqual({ cli: true, console: true, mcp: true, slack: false, 'cli-https': false });
   });
 
   it('cli and chat: slack on, console and mcp off', () => {
     const c = withDoors(['cli', 'chat']);
     const on = Object.fromEntries(kinds.map((k) => [k, decisionDoorOn(c, k)]));
-    expect(on).toEqual({ cli: true, console: false, mcp: false, slack: true });
+    expect(on).toEqual({ cli: true, console: false, mcp: false, slack: true, 'cli-https': false });
   });
 
   it('cli is on even if a config somehow left it out', () => {
     const c = withDoors(['mcp']);
     expect(decisionDoorOn(c, 'cli')).toBe(true);
     expect(decisionDoorsOf(c)).toEqual(['cli', 'mcp']);
+  });
+
+  it('cli-https is never on, whatever the setting lists (sign-in plan item 18)', () => {
+    const c = withDoors(['cli', 'console', 'mcp', 'chat']);
+    expect(decisionDoorOn(c, 'cli-https')).toBe(false);
+    expect(decisionDoorOn(null, 'cli-https')).toBe(false);
+    expect(decisionDoorsProblem(['cli', 'cli-https'])).toMatch(/unknown door 'cli-https'/);
   });
 
   it('decisionDoorsOf orders by DECISION_DOORS', () => {
