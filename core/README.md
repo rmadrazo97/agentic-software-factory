@@ -823,7 +823,13 @@ remote door App, with no scope, and the ID must be the owner's. It serves three 
 (`whoami`, `needs_you`, `status`) with fields only: keys, states, reason codes, numbers, dates and
 console links. No run-written text, no tool that changes anything, no `accept`.
 
-It is off until the host file has an `mcp.public` block. Nothing below is done by the factory.
+It is off until the host file has an `mcp.public` block. `factory setup remote-mcp --url
+https://<your domain>`, run in your own terminal, does steps 1 and 2 except the restart: it makes the
+App from a manifest (one click on GitHub), writes the block, and saves the client secret to
+`~/.config/asf/remote-door-client-secret` (0600) for step 5; delete that file after step 5.
+`--client-id <id>` writes the block for an App made by hand, and refuses one with device flow on.
+It prints the steps left, and `factory doctor` checks the block, the listener and the App. The rest
+below is done by hand.
 `context/security.md` lists what it still leaves open (a stolen token works for 8 hours; Cloudflare
 reads the traffic; six made-up bearers a minute can keep a new token out).
 
@@ -1705,6 +1711,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.config/asf/signin-client-secret` | The sign-in App's client secret, written by `factory setup signin` (exact bytes, no newline); the console's web sign-in reads it, nothing else does | 0600 |
 | `~/.config/asf/signin-client-secret.pending-<client ID>` | A new App's client secret, kept by `factory setup signin` until device flow is on; then it moves to `signin-client-secret` | 0600 |
 | `~/.config/asf/signin-client-secret.client-id` | The client ID that secret belongs to (not secret) | 0600 |
+| `~/.config/asf/remote-door-client-secret` | The remote MCP door App's client secret, written once by `factory setup remote-mcp` for the owner to paste into the claude.ai connector (§5.9 step 5), then deleted by the owner; nothing reads it, `factory doctor` warns while it exists | 0600 |
 | OS keychain, service `asf-factory-signin` | Built, not used yet (the CLI cannot see `access.fromGitHub`): the CLI's sign-in (access and refresh token); `signin-<key>.json` (0600) where there is no keychain | keychain |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
 | `~/.config/asf/otlp-endpoint` | v0.4: your Langfuse project's OTLP endpoint (`<host>/api/public/otel`); given to the service only | 0600 |

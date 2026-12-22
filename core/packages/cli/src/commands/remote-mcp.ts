@@ -6,7 +6,8 @@
 // sign-in App or the factory App. The App's client ID goes into the host file's `mcp.public` block,
 // which the service reads at its next start. The client secret comes back once: it is written to a
 // 0600 file for the owner to paste into the claude.ai connector, and then deleted by the owner. The
-// service never reads it (`context/security.md`: the secret stays in the owner's chat connector).
+// service never reads it (`context/security.md`: it ends in the owner's chat connector; until the
+// owner deletes the file, `factory doctor` warns).
 //
 // Without an `mcp.public` block nothing here changes anything, and `factory doctor` adds no row.
 import { lstat } from 'node:fs/promises';
@@ -93,6 +94,8 @@ export interface RemoteMcpFacts {
   other: { file: ConfigFile; block: RawBlock | null } | null;
   /** The owner's own account: the App is made on its settings page (spec 9.1). */
   ownerLogin: string | null;
+  /** The config's `owner.id`: the new App must be on that account. */
+  ownerId: number | null;
 }
 
 function str(v: unknown): string | null {
@@ -116,11 +119,15 @@ export function remoteMcpFacts(signIn: SignInFacts): RemoteMcpFacts {
   const service = signIn.files.find((f) => f.name === 'service.yaml') ?? null;
   const target = host ?? service;
   let ownerLogin: string | null = null;
+  let ownerId: number | null = null;
   for (const f of signIn.files) {
-    const login = str(parseDocument(f.text).getIn(['owner', 'login']));
+    const doc = parseDocument(f.text);
+    const login = str(doc.getIn(['owner', 'login']));
     if (login !== null && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login)) {
       ownerLogin ??= login;
     }
+    const id = doc.getIn(['owner', 'id']);
+    if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownerId ??= id;
   }
   return {
     files: signIn.files,
@@ -128,7 +135,13 @@ export function remoteMcpFacts(signIn: SignInFacts): RemoteMcpFacts {
     block: target ? readBlock(target.text) : null,
     other: host && service ? { file: service, block: readBlock(service.text) } : null,
     ownerLogin: ownerLogin ?? signIn.account,
+    ownerId,
   };
+}
+
+/** A client ID read from a config file, safe to print (a malformed one is not echoed). */
+function shownId(id: string): string {
+  return ClientIdSchema.safeParse(id).success ? id : '(malformed)';
 }
 
 export function secretFilePath(deps: CliDeps): string {
@@ -154,7 +167,14 @@ export async function startRefusal(deps: CliDeps, file: ConfigFile, text: string
   const doc = parseDocument(text, { uniqueKeys: true });
   if (doc.errors.length > 0) return 'not valid YAML';
   const home = deps.homeDir;
-  const raw = expandHome(doc.toJS({ maxAliasCount: 0 }), home);
+  let js: unknown;
+  try {
+    // An alias throws here (the service refuses one too).
+    js = doc.toJS({ maxAliasCount: 0 });
+  } catch {
+    return 'not valid YAML';
+  }
+  const raw = expandHome(js, home);
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return 'empty';
   if (file.name === HOST_CONFIG_FILE) {
     const r = HostConfigSchema.safeParse(raw);
@@ -162,7 +182,7 @@ export async function startRefusal(deps: CliDeps, file: ConfigFile, text: string
     const issues = r.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`);
     return [...new Set(issues)].slice(0, 4).join('; ');
   }
-  const api = await deps.loadServiceConfigApi?.();
+  const api = await deps.loadServiceConfigApi?.().catch(() => undefined);
   if (!api) return 'this build of the CLI cannot read the service config';
   try {
     api.parseServiceConfig({
@@ -282,6 +302,10 @@ function sayNext(
     '  3. Cloudflare Access: a Bypass application for /mcp and one for /.well-known/oauth-protected-resource.',
   );
   deps.io.out(
+    "     Once the connector works, narrow both bypasses to Anthropic's outbound ranges (README §5.9 step 4).",
+  );
+  deps.io.out('     WAF rate limiting: path /mcp, about 30 requests a minute per IP, block (README §5.9 step 4).');
+  deps.io.out(
     `  4. claude.ai → Customize → Connectors → Add custom connector: URL ${i.url}/mcp, OAuth, "Your own OAuth client",`,
   );
   if (i.secret !== null) {
@@ -314,12 +338,31 @@ async function writeAndSay(
     if ('why' in c) skipped = c.why;
     else writes.push({ file: service, text: c.text });
   }
-  for (const w of writes) await writePrivateFile(w.file.path, w.text);
-  const block = readBlock(next);
-  const port = block?.port ?? MCP_PUBLIC_DEFAULT_PORT;
-  deps.io.out(
-    `Saved: mcp.public (url ${url}, clientId ${clientId}, port ${port}) in ${writes.map((w) => w.file.name).join(' and ')}.`,
-  );
+  const written: string[] = [];
+  for (const w of writes) {
+    try {
+      await writePrivateFile(w.file.path, w.text);
+    } catch {
+      const done = written.length > 0 ? `${written.join(' and ')} was written, ` : '';
+      throw new CliError(`could not write ${w.file.path}; ${done}${created}`);
+    }
+    written.push(w.file.name);
+  }
+  const ports = writes.map((w) => ({ name: w.file.name, port: readBlock(w.text)?.port ?? MCP_PUBLIC_DEFAULT_PORT }));
+  const port = ports[0]?.port ?? MCP_PUBLIC_DEFAULT_PORT;
+  if (ports.every((p) => p.port === port)) {
+    deps.io.out(
+      `Saved: mcp.public (url ${url}, clientId ${clientId}, port ${port}) in ${writes.map((w) => w.file.name).join(' and ')}.`,
+    );
+  } else {
+    // Each file keeps its own port (inside its own port block); the steps below use the first.
+    deps.io.out(
+      `Saved: mcp.public (url ${url}, clientId ${clientId}) in ${ports.map((p) => `${p.name} (port ${p.port})`).join(' and ')}.`,
+    );
+    deps.io.err(
+      `The two files hold different ports: the steps below use ${port} (${ports[0]?.name}); with ${ports[1]?.name}, use ${ports[1]?.port}.`,
+    );
+  }
   if (skipped !== null) {
     deps.io.err(
       `service.yaml is left as it was (${skipped}). An OFS-format install reads host.yaml; a legacy-format one reads service.yaml, and its door stays off until the block is there.`,
@@ -333,7 +376,7 @@ async function writeAndSay(
   const old = facts.block?.clientId ?? facts.other?.block?.clientId ?? null;
   if (old !== null && old !== clientId) {
     deps.io.out(
-      `The door no longer takes the old App's tokens (client ID ${old}) after the restart: delete that App on ${appSettingsUrl(null, null)}, and remove its connector in claude.ai.`,
+      `The door no longer takes the old App's tokens (client ID ${shownId(old)}) after the restart: delete that App on ${appSettingsUrl(null, null)}, and remove its connector in claude.ai.`,
     );
   }
   sayNext(deps, { url, clientId, port, secret });
@@ -357,7 +400,9 @@ export async function setupRemoteMcpCommand(deps: CliDeps, o: SetupRemoteMcpOpti
     // Finish with an App made earlier, or by hand (spec 9.1): nothing on GitHub changes.
     if (!ClientIdSchema.safeParse(target).success) throw new CliError('--client-id is malformed');
     if (existing !== null && existing !== target && !replace) {
-      deps.io.err(`a remote door App is already set (client ID ${existing}): add --replace to switch to ${target}`);
+      deps.io.err(
+        `a remote door App is already set (client ID ${shownId(existing)}): add --replace to switch to ${target}`,
+      );
       return EXIT.refused;
     }
     if (url === null)
@@ -365,19 +410,28 @@ export async function setupRemoteMcpCommand(deps: CliDeps, o: SetupRemoteMcpOpti
     await checkWrite(deps, facts.target, url, target, 'nothing was written');
     const p = await probeDeviceFlow(deps, target);
     if (p === 'unknown-client') throw new CliError(`GitHub does not know client ID ${target}; nothing was written`);
-    if (p === 'on')
-      deps.io.err('device flow is on for that App: turn it off on its page (the remote door never uses it)');
-    if (p === 'unreachable') deps.io.err('could not ask GitHub whether it knows that client ID; writing it anyway');
+    if (p === 'on') {
+      // A device-flow token passes the door's checks and needs no client secret: anyone who gets the
+      // owner to type a user code at github.com/login/device would hold one.
+      throw new CliError(
+        `device flow is on for client ID ${target}: turn it off on the App's page (${appSettingsUrl(null, null)}), then run this again; nothing was written`,
+      );
+    }
+    if (p === 'unreachable') {
+      deps.io.err(
+        'could not ask GitHub whether it knows that client ID or whether device flow is off; writing it anyway (factory doctor asks again)',
+      );
+    }
     return writeAndSay(deps, facts, url, target, null, 'nothing was written');
   }
 
   if (existing !== null && !replace) {
-    deps.io.out(`The remote door App already set (client ID ${existing}) is kept; nothing changed.`);
+    deps.io.out(`The remote door App already set (client ID ${shownId(existing)}) is kept; nothing changed.`);
     deps.io.out(
       `For a new client secret, generate one on its page (${appSettingsUrl(null, null)}) and paste it into claude.ai only.`,
     );
     deps.io.out(
-      `To change the URL: ${SETUP} --client-id ${existing} --url <origin>. To make a new App: ${SETUP} --replace.`,
+      `To change the URL: ${SETUP} --client-id ${shownId(existing)} --url <origin>. To make a new App: ${SETUP} --replace.`,
     );
     if (o.url !== undefined && url !== originOf(current?.url ?? null)) {
       deps.io.err('--url differs from the block’s: nothing was written (see the line above)');
@@ -405,7 +459,20 @@ export async function setupRemoteMcpCommand(deps: CliDeps, o: SetupRemoteMcpOpti
     o.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     LABELS,
   );
-  const app = await convertManifest(deps, code, null, async (s) => {
+  const app = await convertManifest(deps, code, null, async (s, _id, made) => {
+    // Before the secret is kept: the App must be on the owner's account with no permission. Another
+    // account's App (a browser signed in elsewhere, or a code a local process slipped in) is refused.
+    const foreign =
+      facts.ownerId !== null && made.ownerId !== null && made.ownerId !== facts.ownerId
+        ? `is on another GitHub account (${made.ownerLogin ?? 'unknown'}), not the owner's`
+        : made.permissions.some((x) => x !== 'metadata:read')
+          ? 'has permissions (the remote door App must have none)'
+          : null;
+    if (foreign !== null) {
+      throw new CliError(
+        `the App GitHub made ${foreign}: nothing was saved. Delete it on that account's GitHub Apps page and run ${SETUP} again, signed in as the owner`,
+      );
+    }
     // The secret comes back once: kept before anything else can fail.
     await writePrivateFile(secret, s);
   });
@@ -417,14 +484,11 @@ export async function setupRemoteMcpCommand(deps: CliDeps, o: SetupRemoteMcpOpti
   deps.io.out(
     `Look on ${settings}: "Expire user authorization tokens" on, device flow off, the two claude.ai callback URLs.`,
   );
-  return writeAndSay(
-    deps,
-    facts,
-    url,
-    app.clientId,
-    secret,
-    `the App exists and its secret is saved: fix that, then run ${SETUP} --client-id ${app.clientId} --url ${url}`,
-  );
+  const recover = `the App exists and its secret is saved: fix that, then run ${SETUP} --client-id ${app.clientId} --url ${url}`;
+  // The browser wait can take minutes: write the block into the files as they are now.
+  const fresh = remoteMcpFacts(await readSignInFacts(deps));
+  if (fresh.target === null) throw new CliError(`the config files are gone; ${recover}`);
+  return writeAndSay(deps, fresh, url, app.clientId, secret, recover);
 }
 
 // ---- factory doctor ----
@@ -516,6 +580,9 @@ async function secretFileRow(deps: CliDeps): Promise<DoctorRow | null> {
       detail: `${path} is ${mode.toString(8)} and holds the remote door App's client secret: paste it into claude.ai, then rm ${path}`,
     };
   }
+  if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+    return { check, status: 'problem', detail: `${path} is not owned by you` };
+  }
   return {
     check,
     status: 'warn',
@@ -563,7 +630,7 @@ export async function remoteMcpDoctorRows(
     rows.push({
       check: 'remote-mcp.block',
       status: 'ok',
-      detail: `url ${originOf(block.url)}, client ID ${block.clientId}, port ${port} (${target.name})`,
+      detail: `url ${originOf(block.url)}, client ID ${shownId(block.clientId)}, port ${port} (${target.name})`,
     });
   }
   if (facts.other !== null) {
@@ -573,7 +640,7 @@ export async function remoteMcpDoctorRows(
       rows.push({
         check: 'remote-mcp.config-agree',
         status: 'warn',
-        detail: `only ${h === null ? 'service.yaml' : 'host.yaml'} has the mcp.public block: an OFS-format install reads host.yaml, a legacy-format one service.yaml (${SETUP} --client-id ${block.clientId ?? '<id>'} writes both)`,
+        detail: `only ${h === null ? 'service.yaml' : 'host.yaml'} has the mcp.public block: an OFS-format install reads host.yaml, a legacy-format one service.yaml (${SETUP} --client-id ${block.clientId === null ? '<id>' : shownId(block.clientId)} writes both)`,
       });
     } else if (h.clientId !== sv.clientId || h.url !== sv.url || h.port !== sv.port) {
       rows.push({
@@ -628,14 +695,15 @@ export async function remoteMcpDoctorRows(
           : d === 'on'
             ? {
                 check: 'remote-mcp.app',
-                status: 'warn',
-                detail: 'device flow is on: turn it off on the App’s page (the remote door never uses it)',
+                status: 'problem',
+                detail:
+                  'device flow is on: turn it off on the App’s page now. A device-flow token needs no client secret, and the door takes it',
               }
             : d === 'unknown-client'
               ? {
                   check: 'remote-mcp.app',
                   status: 'problem',
-                  detail: `GitHub does not know client ID ${block.clientId} (deleted?): ${SETUP} --replace`,
+                  detail: `GitHub does not know client ID ${shownId(block.clientId)} (deleted?): ${SETUP} --replace`,
                 }
               : { check: 'remote-mcp.app', status: 'unknown', detail: 'could not reach github.com' },
       );
@@ -650,7 +718,7 @@ export async function remoteMcpDoctorRows(
   rows.push({
     check: 'remote-mcp.tunnel',
     status: 'look',
-    detail: `the tunnel sends ${REMOTE_DOOR_TUNNEL_PATH} to the listener's port, above the console's rule, with no httpHostHeader; Access bypasses those two paths only`,
+    detail: `the tunnel sends ${REMOTE_DOOR_TUNNEL_PATH} to the listener's port, above the console's rule, with no httpHostHeader; Access bypasses those two paths only, narrowed to Anthropic's ranges once the connector works; a WAF rate rule on /mcp per IP (README §5.9 step 4)`,
   });
   return rows;
 }

@@ -36,7 +36,28 @@ const ConversionSchema = z.object({
   client_id: ClientIdSchema,
   client_secret: SecretSchema,
   html_url: z.url().optional(),
+  // Who the App was made on and what it may do, as GitHub answers it. Optional: a caller that needs
+  // them decides what their absence means.
+  owner: z
+    .object({
+      id: z.number().int().positive(),
+      login: z
+        .string()
+        .regex(/^[A-Za-z0-9-]{1,39}$/)
+        .optional(),
+    })
+    .optional()
+    .catch(undefined),
+  permissions: z.record(z.string(), z.string()).optional().catch(undefined),
 });
+
+/** What the conversion says about the App made, for a caller to check before the secret is kept. */
+export interface MadeApp {
+  ownerId: number | null;
+  ownerLogin: string | null;
+  /** `name:level` pairs; empty when GitHub gave none. */
+  permissions: string[];
+}
 
 function escapeHtml(s: string): string {
   return s.replace(
@@ -158,7 +179,7 @@ export async function convertManifest(
   deps: CliDeps,
   code: string,
   org: string | null,
-  write: (secret: string, clientId: string) => Promise<void>,
+  write: (secret: string, clientId: string, made: MadeApp) => Promise<void>,
 ): Promise<CreatedApp> {
   const f = deps.fetch ?? fetch;
   let res: Response;
@@ -188,6 +209,11 @@ export async function convertManifest(
       `GitHub's answer was not an App; nothing was saved. Check ${appSettingsUrl(null, org)} and delete a half-made App there`,
     );
   }
-  await write(parsed.data.client_secret, parsed.data.client_id);
+  const d = parsed.data;
+  await write(d.client_secret, d.client_id, {
+    ownerId: d.owner?.id ?? null,
+    ownerLogin: d.owner?.login ?? null,
+    permissions: Object.entries(d.permissions ?? {}).map(([k, v]) => `${k}:${v}`),
+  });
   return { slug: parsed.data.slug, clientId: parsed.data.client_id, htmlUrl: parsed.data.html_url ?? null };
 }

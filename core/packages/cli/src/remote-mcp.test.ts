@@ -34,6 +34,10 @@ let rebind: number | null;
 let manifest: Record<string, unknown> | null;
 let formAction: string | null;
 let servers: Server[];
+/** The account GitHub says the new App is on (the conversion's `owner`). */
+let convOwner: { id: number; login: string };
+/** Runs while the browser is on GitHub (the setup is waiting). */
+let duringWait: (() => Promise<void>) | null;
 
 const OAUTH = `oauth:\n  issuer: ${ISSUER}\n  clientId: ${SIGNIN}\n  mode: direct\n`;
 
@@ -136,6 +140,8 @@ beforeEach(async () => {
   manifest = null;
   formAction = null;
   servers = [];
+  convOwner = { id: 4242, login: 'octo' };
+  duringWait = null;
   t.deps.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url === 'https://github.com/login/device/code') {
@@ -161,6 +167,8 @@ beforeEach(async () => {
           pem: PEM,
           webhook_secret: HOOK,
           html_url: 'https://github.com/apps/factory-mcp-octo',
+          owner: convOwner,
+          permissions: {},
         }),
         { status: 201 },
       );
@@ -193,6 +201,7 @@ beforeEach(async () => {
       r.end();
     });
     back.searchParams.set('state', state);
+    if (duringWait) await duringWait();
     await fetch(back);
     return true;
   };
@@ -390,6 +399,65 @@ describe('remote MCP door P5: factory setup remote-mcp', () => {
       public: { url: URL_, clientId: NEW, port: 7466, origins: [] },
     });
   });
+
+  it('--client-id with device flow on is refused: a device-flow token needs no client secret', async () => {
+    await writeConfig(hostYaml(), null);
+    device = 'on';
+    expect(await t.run('setup', 'remote-mcp', '--url', URL_, '--client-id', NEW)).toBe(2);
+    expect(t.stderr()).toContain('device flow is on');
+    expect(t.stderr()).toContain('nothing was written');
+    expect(deviceCalls).toBe(1);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).mcp).toBeUndefined();
+  });
+
+  it('an App GitHub made on another account is refused before its secret is kept', async () => {
+    await writeConfig(hostYaml(), null);
+    convOwner = { id: 999, login: 'someone-else' };
+    expect(await t.run('setup', 'remote-mcp', '--url', URL_)).toBe(2);
+    expect(conversions).toEqual([CODE]);
+    expect(t.stderr()).toContain('is on another GitHub account (someone-else)');
+    expect(await readdir(dir)).not.toContain(REMOTE_DOOR_SECRET_FILE);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).mcp).toBeUndefined();
+    for (const s of [SECRET, PEM, HOOK, CODE]) expect(seen()).not.toContain(s);
+  });
+
+  it('--replace overwrites a secret file left behind (still 0600); a change made during the wait is kept', async () => {
+    await writeConfig(hostYaml(block(7465, 'Iv23liOLDDOOR')), null);
+    await writeFile(join(dir, REMOTE_DOOR_SECRET_FILE), 'made-up-old-secret', { mode: 0o600 });
+    duringWait = async () => {
+      const p = join(dir, 'host.yaml');
+      await writeFile(
+        p,
+        `${await readFile(p, 'utf8')}# added while the browser was on GitHub
+`,
+        { mode: 0o600 },
+      );
+    };
+    expect(await t.run('setup', 'remote-mcp', '--replace')).toBe(0);
+    const secretFile = join(dir, REMOTE_DOOR_SECRET_FILE);
+    expect(await readFile(secretFile, 'utf8')).toBe(SECRET);
+    expect((await stat(secretFile)).mode & 0o777).toBe(0o600);
+    const host = await readFile(join(dir, 'host.yaml'), 'utf8');
+    expect(host).toContain('# added while the browser was on GitHub');
+    expect(parse(host).mcp.public.clientId).toBe(NEW);
+  });
+
+  it('a YAML alias is not valid YAML: refused, not a crash', async () => {
+    await writeConfig(hostYaml('x-a: &a 1\nx-b: *a\n'), null);
+    expect(await t.run('setup', 'remote-mcp', '--url', URL_)).toBe(2);
+    expect(t.stderr()).toContain('not valid YAML');
+    expect(opened).toEqual([]);
+  });
+
+  it('two files with different ports: both are printed', async () => {
+    useRealServiceCheck();
+    await writeConfig(hostYaml(block(7466)), serviceYaml());
+    expect(await t.run('setup', 'remote-mcp', '--client-id', NEW)).toBe(0);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).mcp.public.port).toBe(7466);
+    expect(parse(await readFile(join(dir, 'service.yaml'), 'utf8')).mcp.public.port).toBe(7465);
+    expect(t.stdout()).toContain('in host.yaml (port 7466) and service.yaml (port 7465).');
+    expect(t.stderr()).toContain('The two files hold different ports');
+  });
 });
 
 describe('remote MCP door P5: factory doctor', () => {
@@ -466,6 +534,27 @@ describe('remote MCP door P5: factory doctor', () => {
     expect(l.hosts).toEqual(['factory.example.com']);
     expect(by['remote-mcp.config-agree']?.status).toBe('warn');
     expect(by['remote-mcp.config-agree']?.detail).toContain('only service.yaml has the mcp.public block');
+  });
+
+  it('device flow on is a problem', async () => {
+    const port = await closedPort();
+    await writeConfig(hostYaml(block(port)), null);
+    device = 'on';
+    const from = t.stdout().length;
+    expect(await t.run('doctor', '--json')).toBe(1);
+    const by = Object.fromEntries(rowsOf(from).map((r) => [r.check, r]));
+    expect(by['remote-mcp.app']?.status).toBe('problem');
+    expect(by['remote-mcp.app']?.detail).toContain('device flow is on');
+  });
+
+  it('a YAML alias beside the block is a problem row, not a crash', async () => {
+    const port = await closedPort();
+    await writeConfig(hostYaml(`${block(port)}x-a: &a 1\nx-b: *a\n`), null);
+    const from = t.stdout().length;
+    expect(await t.run('doctor', '--offline', '--json')).toBe(1);
+    const by = Object.fromEntries(rowsOf(from).map((r) => [r.check, r]));
+    expect(by['remote-mcp.block']?.status).toBe('problem');
+    expect(by['remote-mcp.block']?.detail).toContain('not valid YAML');
   });
 
   it('a block the service would refuse is a problem, and the listener is not probed', async () => {
