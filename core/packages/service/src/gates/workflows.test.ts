@@ -389,7 +389,7 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
           name: expect.any(String),
           if: "matrix.part != 'vendored'",
           env: { SHARD: expr('matrix.part') },
-          run: 'pnpm test --shard="$SHARD"',
+          run: 'pnpm test --shard="$SHARD" --testTimeout=30000',
         },
         {
           name: expect.any(String),

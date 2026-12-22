@@ -245,11 +245,13 @@ jobs:
       # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
       - name: Unprivileged user namespaces for the fake E2B server
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # A test with no limit of its own gets 30 s here, not vitest's 5 s: on a hosted runner the
+      # CPU-heavy ones (the blueprint parse past 64 KiB, the replay grading) take 5 to 7 s.
       - name: Tests, shard ${{ matrix.part }} of the workspace
         if: matrix.part != 'vendored'
         env:
           SHARD: ${{ matrix.part }}
-        run: pnpm test --shard="$SHARD"
+        run: pnpm test --shard="$SHARD" --testTimeout=30000
       # plan-ofs WP4 (§6.5, §8.6): the tests that take `@asf/pack-core`'s corePack (the executor
       # harness `run/testing/env.ts`, the replay world and the direct importers) again, unchanged, with
       # a corePack built by packFromVendored from the packs' committed OFS output.
