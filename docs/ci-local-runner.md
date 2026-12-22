@@ -1,9 +1,17 @@
 # Running core CI on the owner's Mac (self-hosted runner)
 
+Since 2026-12-22, `core.yml` and `core-weekly.yml` run on GitHub-hosted `ubuntu-24.04` runners by default (the Mac
+runners were overloaded and the test job timed out). This page is the way back: set the repo variable `CI_RUNNER` to
+`asf-ci` and every job of both workflows runs on the owner's Mac again, with no YAML edit:
+
+```sh
+gh variable set CI_RUNNER --body asf-ci -R rmadrazo97/agentic-software-factory     # back to the Mac
+gh variable delete CI_RUNNER -R rmadrazo97/agentic-software-factory                # GitHub-hosted again
+```
+
 GitHub-hosted runners for this private repo stop when the account's Actions minutes or spending limit run out.
 Then the jobs fail before they start, with "recent account payments have failed or your spending limit needs to be
-increased". Self-hosted runners don't use those minutes, so `core.yml` and `core-weekly.yml` run every job on the
-owner's Mac instead.
+increased". Self-hosted runners don't use those minutes.
 
 ## How it works
 
@@ -11,8 +19,9 @@ owner's Mac instead.
   registers a just-in-time runner for one job, runs it, then deletes the clone. The Envoy and sshd steps of the
   `checks` job run as root and create users, sudoers lines and services; they assume a fresh machine, so a VM is
   never reused.
-- **Two jobs per run.** `core.yml` has `checks` (lint and licences as the normal user, then Envoy, then sshd and
-  setup) and `test`. The order in `checks` matters: the root steps change the machine and leave root-owned files, so
+- **Jobs per run.** `core.yml` has `checks` (lint and licences as the normal user, then Envoy, then sshd and
+  setup), `tests` (five parts: four `vitest --shard`s and the vendored-corePack and kit tests) and `test`, the
+  required check that is green only when every part passed. On the Mac that is seven VMs per run. The order in `checks` matters: the root steps change the machine and leave root-owned files, so
   they come last. Later groups also run when an earlier one fails.
 - **Isolation from the Mac.** `base.yaml` locks down three things:
   - **No host mounts.** `mounts: []`, the template's default home mount is left out, and there is no Rosetta share. So a job never sees `~/.config/asf`, the GitHub App key or the factory VM. This is not the factory's `asf` VM.
@@ -25,9 +34,12 @@ owner's Mac instead.
   Mac, which made wall-clock-sensitive tests flaky. Each job's VM stops the guest agent, and `chrony` keeps time from
   NTP instead. Port forwarding is off, so nothing else needs the agent. `limactl shell` still works, and
   `limactl delete -f` still works too. A graceful `limactl stop` waits for the agent, so use `stop -f`.
-- **The label is literal.** Every job in `core.yml` and `core-weekly.yml` has `runs-on: asf-ci`. The factory's CI
+- **The label is literal.** Every job in `core.yml` has `runs-on: ${{ matrix.runner }}` over the literal labels
+  `[ubuntu-24.04, asf-ci]`, and an `exclude` that reads `CI_RUNNER` drops the one not in use. The factory's CI
   credential check, which runs before every unattended run on this repo, refuses an expression where a runner label
-  belongs, and refuses any self-hosted label the owner has not declared. So the owner declares this one (draft
+  belongs (a matrix key whose values are all literal labels is the one exception), and refuses any self-hosted label
+  the owner has not declared. `core-weekly.yml` is outside the check's scope and reads the variable directly. So the
+  owner keeps this one declared (draft
   decision 94, [declared-ci-runners.md](decisions/drafts/declared-ci-runners.md)) in their local Policy in the
   control repo (`.factory/policies/local.yaml` by default):
 
@@ -55,9 +67,11 @@ owner's Mac instead.
   control-repo Policy `ciRunners` entry. An older service refuses the unknown key, and the whole config then fails
   to apply.
 
-  The repo variable `ASF_CI_RUNNER` is no longer read; delete it if it is still set.
-- **Going back to GitHub-hosted runners.** Set `runs-on: ubuntu-24.04` on every job in `core.yml` and
-  `core-weekly.yml`, then remove the `ciRunners` entry from the Policy. Checks still show on PRs as usual either way.
+  The repo variable `ASF_CI_RUNNER` is no longer read; delete it if it is still set. `CI_RUNNER` is the switch now.
+- **Switching runners.** `CI_RUNNER=asf-ci` for the Mac, unset (or anything else) for GitHub-hosted. Keep the
+  `ciRunners` entry in the Policy either way: `asf-ci` stays in the matrix, so the check needs it declared. The
+  required check names are the same on both, so PRs merge as usual either way. A run reads the variable when it
+  is created, so a new push (or `gh pr update-branch`) picks up a switch.
 - **The weekly run.** The Sunday 23:50 UTC run (#54) is its own workflow, `core-weekly.yml` (schedule and
   `workflow_dispatch` only), because a workflow that mixes `schedule` with push and pull_request fails the
   credential check. Run it by hand with `gh workflow run core-weekly.yml -R rmadrazo97/agentic-software-factory`.
