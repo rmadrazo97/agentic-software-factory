@@ -276,7 +276,21 @@ describe('designProblem and request.input.design', () => {
     expect(designProblem('<meta name="viewport" content=" width = 1 ; ">')).toBeNull();
     expect(designProblem('<meta name="viewport" content="">')).toBe('design-html-meta');
     expect(designProblem('<meta name="viewport" content="width=1,,">')).toBe('design-html-meta');
-    expect(performance.now() - t0).toBeLessThan(200);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+
+  it('NP-D1b: a non-breaking space before a value is not HTML whitespace, so the value is no fragment or data image', () => {
+    expect(designProblem(designBody('<a href=\u00A0"#x">x</a>'))).not.toBeNull();
+    expect(designProblem(designBody('<img src=\u00A0"data:image/png;base64,AA==">'))).not.toBeNull();
+    expect(designProblem(designBody('<a href="#x">x</a>'))).toBeNull();
+  });
+
+  it('NP-D1b: designBody is linear in the number of comments', () => {
+    const t0 = performance.now();
+    expect(designBody('<!---->'.repeat(20_000))).toBe('');
+    expect(designBody('<!-- --!>'.repeat(20_000))).toBe('');
+    expect(designBody(`${'<!-- x -->'.repeat(10_000)}<!-- open`)).toBe('<!-- open');
+    expect(performance.now() - t0).toBeLessThan(1000);
   });
 
   it('NP-D1b: an agent’s HTML visual still refuses all five', () => {

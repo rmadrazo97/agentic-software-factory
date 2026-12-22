@@ -551,20 +551,21 @@ function readTag(body: string, lt: number): TagRead {
   const tag = m[0].toLowerCase();
   i += m[0].length;
   const attrs: RawAttr[] = [];
-  // Attributes, as a browser reads them, up to the tag's `>`.
+  // Attributes, as a browser reads them, up to the tag's `>`. Whitespace is HTML's (tab, LF, FF, CR,
+  // space), never JS `\s`: a browser keeps U+00A0 in a value, so `href=\u00A0"#x"` is not a fragment.
   for (;;) {
-    while (i < n && /[\s/]/.test(body[i] as string)) i += 1;
+    while (i < n && /[\t\n\f\r /]/.test(body[i] as string)) i += 1;
     if (i >= n || body[i] === '>') break;
     const start = i;
     i += 1; // a name may start with `=` (a browser keeps it in the name)
-    while (i < n && !/[\s/>=]/.test(body[i] as string)) i += 1;
+    while (i < n && !/[\t\n\f\r />=]/.test(body[i] as string)) i += 1;
     const name = body.slice(start, i).toLowerCase();
     let end = i;
-    while (i < n && /\s/.test(body[i] as string)) i += 1;
+    while (i < n && /[\t\n\f\r ]/.test(body[i] as string)) i += 1;
     let value = '';
     if (body[i] === '=') {
       i += 1;
-      while (i < n && /\s/.test(body[i] as string)) i += 1;
+      while (i < n && /[\t\n\f\r ]/.test(body[i] as string)) i += 1;
       const q = body[i];
       if (q === '"' || q === "'") {
         const close = body.indexOf(q, i + 1);
@@ -572,7 +573,7 @@ function readTag(body: string, lt: number): TagRead {
         i = close < 0 ? n : close + 1;
       } else {
         const s = i;
-        while (i < n && !/[\s>]/.test(body[i] as string)) i += 1;
+        while (i < n && !/[\t\n\f\r >]/.test(body[i] as string)) i += 1;
         value = body.slice(s, i);
       }
       end = i;
@@ -837,10 +838,13 @@ export function designBody(body: string): string {
     if (s.startsWith('<!-->', lt)) end = lt + 5;
     else if (s.startsWith('<!--->', lt)) end = lt + 6;
     else {
-      const a = s.indexOf('-->', lt + 4);
-      const b = s.indexOf('--!>', lt + 4);
-      if (a < 0 && b < 0) break; // unclosed: kept, and refused
-      end = b < 0 || (a >= 0 && a < b) ? a + 3 : b + 4;
+      // One search for whichever ending comes first: two `indexOf`s each ran to the end of the text
+      // when their ending was absent, quadratic over many comments.
+      const ending = /--!?>/g;
+      ending.lastIndex = lt + 4;
+      const m = ending.exec(s);
+      if (!m) break; // unclosed: kept, and refused
+      end = m.index + m[0].length;
     }
     out += s.slice(at, lt);
     at = end;
