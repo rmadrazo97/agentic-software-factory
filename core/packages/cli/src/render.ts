@@ -449,6 +449,7 @@ function linkedNotesWords(related: readonly NotesRelated[] | undefined): string 
 export function renderRemembers(r: NonNullable<ItemStatus['remembers']>): string {
   const what = r.count === 1 ? '1 answer' : `${r.count} answers`;
   if (r.state === 'remembered') return `remembered: ${what}`;
+  if (r.state === 'waiting') return `will remember: ${what}, when its notes pull request is merged`;
   return r.state === 'when-merged' ? `will remember: ${what}, when the change is merged` : `not remembered: ${what}`;
 }
 
@@ -635,7 +636,16 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}blocked (${r.blocker.kind})${r.blocker.reason ? `: ${line(r.blocker.reason)}` : ''}  until ${r.expiresAt}  factory kill ${r.key}`;
     case 'level-wait':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}waiting: its person no longer holds ${r.levelNeeded}  until ${r.expiresAt}`;
+    // Context pull request split: a split run's notes that wait for a person.
+    case 'context-pr':
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${r.title ? `${line(r.title)}  ` : ''}${contextPrWhat(r)}`;
   }
+}
+
+/** A `context-pr` row's state in words, with its link when it has one. */
+function contextPrWhat(r: Extract<NeedsYouRow, { kind: 'context-pr' }>): string {
+  if (r.state === 'lost') return `notes not held since ${r.since}: not remembered  factory status ${r.key}`;
+  return `notes #${r.prNumber} open since ${r.since}: review and merge them  ${line(r.prUrl ?? '')}`;
 }
 
 const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
@@ -644,6 +654,7 @@ const SECTIONS: { title: string; tierOrKind: (r: NeedsYouRow) => boolean }[] = [
   { title: 'Agent-raised items to decide', tierOrKind: (r) => r.kind === 'raised' },
   { title: 'Blocked runs', tierOrKind: (r) => r.kind === 'blocked' },
   { title: 'Runs waiting for a level', tierOrKind: (r) => r.kind === 'level-wait' },
+  { title: 'Notes waiting for you', tierOrKind: (r) => r.kind === 'context-pr' },
   { title: 'Run pull requests: full review', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'full-review' },
   { title: 'Run pull requests: approve-merge', tierOrKind: (r) => r.kind === 'run-pr' && r.tier === 'approve-merge' },
   { title: 'Failed runs', tierOrKind: (r) => r.kind === 'failed-run' },
