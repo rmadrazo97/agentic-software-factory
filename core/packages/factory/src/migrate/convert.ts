@@ -210,6 +210,7 @@ const SERVICE_KEYS: Readonly<Record<string, string>> = {
   owner: 'host owner (T, row 32)',
   githubApp: 'host githubApp (B, row 33); privateKeyPath → binding GITHUB_APP_PRIVATE_KEY',
   identityApp: 'host identityApp (B, row 33)',
+  reviewApp: 'host reviewApp (B, SA/RV H-1; clientId and slug, no secret key)',
   workerId: 'host workerId (B, row 33)',
   postgres: 'host postgres (B, row 36)',
   ports: 'host ports (B, row 36)',
@@ -758,6 +759,7 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   }
   for (const k of [
     'identityApp',
+    'reviewApp',
     'workerId',
     'postgres',
     'ports',
