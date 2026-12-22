@@ -127,6 +127,7 @@ import { type PipelineCtx, readPipeline } from './pipeline/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
 import { reviewCard } from './review/card.js';
+import { createReviewSubmit } from './review/submit.js';
 import { operationsServed, operationsView } from './run/operations-view.js';
 import { slotsView } from './run/status.js';
 import { createRunCallLog } from './run-call-log.js';
@@ -931,6 +932,9 @@ export async function startService(
     };
     // Spec SA/RV SA-7: at most one `decision.refused` row per person per minute from the role gate.
     const refusalThrottle = createRefusalThrottle();
+    // Reviews from the console (RV-7): built once, so the per-person rate memory holds across requests.
+    const reviewApp = hostApps.reviewApp;
+    const reviewSubmit = reviewApp ? createReviewSubmit(ctx, { reviewApp: () => reviewApp }) : null;
     const api: HttpApi = createHttpApi({
       optional: {
         // V1 plan, item 7: always served.
@@ -977,6 +981,10 @@ export async function startService(
         // Reviews from the console (RV-6): the review card, always bound, `console` only. A read: it
         // offers the buttons only while the review App is in the host config (`reviewApp`).
         reviewCard: (input, _caller, user) => reviewCard(ctx, { reviewApp: () => hostApps.reviewApp }, input, user),
+        // Reviews from the console (RV-7): approve and request changes as the signed-in person's own
+        // GitHub review, bound only while the review App is in the host config. `console` only; the
+        // handler checks the door, the nonce, the person, the live role, the head and the review token.
+        ...(reviewSubmit ? { approve: reviewSubmit.approve, requestChanges: reviewSubmit.requestChanges } : {}),
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),

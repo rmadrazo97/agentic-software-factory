@@ -971,6 +971,12 @@ export function defencePortsFor(
   return Object.values(out).some((v) => v !== undefined) ? out : undefined;
 }
 
+/** The review App's client ID from the host config as loaded (RV-7), or undefined. */
+export function reviewClientOf(config: ServiceConfig): string | undefined {
+  const app = (config as { reviewApp?: { clientId?: unknown } }).reviewApp;
+  return typeof app?.clientId === 'string' ? app.clientId : undefined;
+}
+
 /** The real adapters for `startService`. Reads the App key from its 0600 file; makes no network call. */
 export async function createAdapters(config: ServiceConfig, opts: WiringOptions = {}): Promise<ServiceAdapters> {
   const privateKey = (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8');
@@ -978,6 +984,7 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
   const allowance = new GitHubAllowance((event, fields) =>
     event === 'forge.limit_reached' ? opts.log?.warn(event, fields) : opts.log?.info(event, fields),
   );
+  const reviewClientId = reviewClientOf(config);
   const forge = createGitHubForge({
     allowance,
     appId: config.githubApp.appId,
@@ -986,6 +993,10 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     ...(config.identityApp ? { identityClient: { ...config.identityApp } } : {}),
     // Remote MCP door (spec 5.2): the public listener's bearers must belong to this App, by name.
     ...(config.mcp?.public ? { remoteDoorClientId: config.mcp.public.clientId } : {}),
+    // Reviews from the console (RV-7): the review App's one-use tokens must belong to this App, by
+    // name. Absent, the forge refuses every review session (fail closed). `reviewApp` (H-1) is in
+    // the host config as loaded, not yet on `ServiceConfig`'s type (as `main.ts` reads it).
+    ...(reviewClientId ? { reviewClientId } : {}),
     privateKey,
     mirrorRoot: opts.mirrorRoot ?? config.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'), // AU-11
   });

@@ -186,8 +186,11 @@ async function requesterOrUnknown(ctx: ReviewCardCtx, item: Item): Promise<Reque
   }
 }
 
-/** The round a request for changes would start, of how many, and how the run ends past the last. */
-async function roundOf(
+/**
+ * The round a request for changes would start, of how many, and how the run ends past the last.
+ * RV-7: `approve`'s and `requestChanges`' answer reads it too (`review/submit.ts`).
+ */
+export async function roundOf(
   ctx: ReviewCardCtx,
   config: EffectiveConfig,
   run: Run,

@@ -16,6 +16,7 @@ import {
   createApiClient,
   DOOR_HEADER,
   type HttpActionName,
+  OPTIONAL_ACTIONS,
   type Repo,
   type Store,
   USER_TOKEN_HEADER,
@@ -192,6 +193,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       raises?: ServiceParts['raises'];
       raise?: StartOptions['raise'];
       log?: ServiceLogger;
+      consoleApiToken?: string;
     } = {},
   ) =>
     startService(
@@ -203,6 +205,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         routes: { seat: fakeSeatRoute },
         apiToken: TOKEN,
         slackApiToken: SLACK_TOKEN,
+        ...(o.consoleApiToken !== undefined ? { consoleApiToken: o.consoleApiToken } : {}),
         hostEnv: {},
         ...(o.clock ? { clock: o.clock } : {}),
         ...(o.telemetry ? { telemetry: o.telemetry } : {}),
@@ -524,6 +527,50 @@ describe.skipIf(!baseUrl)('startService', () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  it('RV-7: approve and requestChanges are bound only while the review App is in the host config', async () => {
+    const CONSOLE = 'C'.repeat(48);
+    const userToken = 'ghu_MainTestOwnerToken0123456789abcdefAB';
+    forge.addUser(userToken, { login: forge.owner.login, id: forge.owner.id });
+    const call = async (s: RunningService, path: string, extra: Record<string, unknown> = {}) => {
+      const res = await fetch(`${s.apiUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${CONSOLE}`,
+          [USER_TOKEN_HEADER]: userToken,
+        },
+        body: JSON.stringify({
+          key: 'ASF-404',
+          headSha: 'a'.repeat(40),
+          nonce: 'N'.repeat(43),
+          userToken,
+          reviewToken: userToken,
+          ...extra,
+        }),
+      });
+      return { status: res.status, body: (await res.json()) as { error?: Record<string, unknown> } };
+    };
+    // No review App: neither action is bound; the route answers as no action at all.
+    svc = await start({ consoleApiToken: CONSOLE });
+    for (const [path, extra] of [
+      [OPTIONAL_ACTIONS.approve.path, {}],
+      [OPTIONAL_ACTIONS.requestChanges.path, { note: 'Rename the flag.' }],
+    ] as const) {
+      const out = await call(svc, path, extra);
+      expect(out.status).toBe(404);
+      expect(out.body.error).toEqual({ code: 'not-found', message: 'no such action' });
+    }
+    await svc.stop();
+    svc = null;
+    // With the review App: the handler runs (past the door and the person, the made-up nonce is refused).
+    svc = await start({
+      consoleApiToken: CONSOLE,
+      cfg: config({ reviewApp: { clientId: 'Iv23liReview01', slug: 'factory-review-demo' } }),
+    });
+    const bound = await call(svc, OPTIONAL_ACTIONS.approve.path);
+    expect(bound.body.error).toMatchObject({ code: 'refused', rule: 'bad-nonce' });
   });
 
   it('SA-7: with access.fromGitHub on, a refused CLI pause is one decision.refused row (per minute) that accessDecisions serves', async () => {

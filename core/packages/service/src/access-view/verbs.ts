@@ -8,9 +8,10 @@
 //   whose actor is the approving person: item 10's `approval` basis, or the owner's).
 // - Refusals: `decision.refused`, `request.refused` and `brief.refused` (what was refused and the
 //   stored check).
-// - Not listed yet: `review.submitted` (console reviews: the event is defined by RV-2, and this
-//   table reads it from RV-7), and a review made on github.com (`review.received` and
-//   `fix.started` name no person: spec gap 1).
+// - A review made from the console (`review.submitted`, RV-7): approved or changes requested, by
+//   the person at the console door.
+// - Not listed: a review made on github.com (`review.received` and `fix.started` name no person:
+//   spec gap 1).
 import {
   ACCESS_REFUSED_ACTIONS,
   ACCESS_REFUSED_RULES,
@@ -63,6 +64,8 @@ export const DECISION_READERS = {
   kill_switch: (d) => ({ verb: 'stopped', ...(d.app !== undefined ? { app: d.app } : {}) }),
   'factory.paused': () => ({ verb: 'paused' }),
   'factory.resumed': (d) => ({ verb: 'resumed', ...(d.app !== undefined ? { app: d.app } : {}) }),
+  // RV-7: a review the person made from the console (or one of theirs it adopted).
+  'review.submitted': (d) => ({ verb: d.state === 'approved' ? 'approved' : 'changes-requested', ...accessApp(d) }),
   // A merge counted a person's approval (the actor is that person); an auto merge is the service's.
   'merge.decision': (d) => (d.merged && d.basis !== 'auto' ? { verb: 'merged-on-approval' } : null),
   'decision.refused': (d) => {
