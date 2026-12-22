@@ -132,4 +132,31 @@ describe('factory needs-you: the Inbox rows', () => {
     expect(out).toContain('its person no longer holds build');
     expect(out).toContain('Export formats  question  2 parked');
   });
+
+  it('prints context-pr rows: an open notes pull request with its link, lost notes with no link', () => {
+    const base = { kind: 'context-pr' as const, app: 'my-app', runId: RUN_ID, codePrNumber: 6, since: T0 };
+    const out = renderNeedsYou({
+      rows: [
+        {
+          ...base,
+          id: `context-pr:${RUN_ID}:open`,
+          key: 'ASF-8',
+          title: 'Add a flag',
+          state: 'open',
+          prNumber: 7,
+          prUrl: 'https://github.com/o/r/pull/7',
+        },
+        { ...base, id: `context-pr:${RUN_ID}:lost`, key: 'ASF-9', state: 'lost', prNumber: null, prUrl: null },
+      ],
+      briefsTotal: 0,
+      openSessionPrs: 0,
+      forgeUnavailable: false,
+    });
+    expect(out).toContain('Notes waiting for you');
+    expect(out).toContain('Add a flag  notes #7 open since');
+    expect(out).toContain('https://github.com/o/r/pull/7');
+    expect(out).toContain('ASF-9');
+    expect(out).toContain('notes not held since');
+    expect(out).toContain('factory status ASF-9');
+  });
 });

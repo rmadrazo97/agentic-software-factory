@@ -296,6 +296,15 @@
 // `merge.decision` gains optional `basis`, `approverId`, `reviewId` and `approverRole`. Only the
 // `digest` output schema's hash moved; every input, every other output and every MCP tool's listed
 // schema are unchanged. Re-recorded for that output only, on the owner's yes (2026-12-21).
+//
+// Context pull request split, WP1 (docs/context/context-pr-split.md 3.7, 3.8): six log events
+// (`context.split_decided`, `context.held`, `context.held_lost`, `context.split`, `context.merged`,
+// `context.split_ended`), which the `status` output's event enum lists; `REMEMBER_STATES` + `waiting`
+// (`status`); a `context-pr` needs-you row (`needsYou`) and that kind in the digest's needs-you list
+// (`digest`). A default install writes and serves none of them. Only the `status`, `needsYou` and
+// `digest` output schemas' hashes moved; every input, every other output and every MCP tool's listed
+// schema are unchanged. Re-recorded for those three outputs only, on the owner's yes (decision 4,
+// 2026-12-20).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

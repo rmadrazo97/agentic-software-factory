@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640" role="img" aria-labelledby="t d">
+  <title id="t">Local mode topology</title>
+  <desc id="d">The factory service on the host reaches a Lima VM only over ssh as asf-ctl, whose key may only run the root-owned asf-runner. One reverse ssh forward brings the MCP port into the VM. The run user asf-run holds the claude login, has open IPv4 egress to the internet, and is blocked from the host, private ranges and IPv6.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f4e8c"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d7a3a"/></marker>
+  </defs>
+  <style>
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1b1f24; }
+    .zone { fill: #f6f8fa; stroke: #57606a; stroke-width: 1.5; }
+    .box { fill: #ffffff; stroke: #57606a; stroke-width: 1.2; }
+    .ext { fill: #eef4fb; stroke: #1f4e8c; stroke-width: 1.2; }
+    .bad { fill: #fdf0f0; stroke: #b42318; stroke-width: 1.2; }
+    .h { font-size: 16px; font-weight: 600; }
+    .b { font-size: 14px; font-weight: 600; }
+    .s { font-size: 12.5px; fill: #424a53; }
+    .l { font-size: 12.5px; fill: #1f4e8c; stroke: #ffffff; stroke-width: 4px; paint-order: stroke; }
+    .lg { font-size: 12.5px; fill: #1d7a3a; stroke: #f6f8fa; stroke-width: 5px; paint-order: stroke; }
+    .lr { font-size: 12.5px; fill: #b42318; stroke: #ffffff; stroke-width: 4px; paint-order: stroke; }
+    .arrow { stroke: #1f4e8c; stroke-width: 1.8; fill: none; }
+    .mcp { stroke: #1d7a3a; stroke-width: 1.8; fill: none; stroke-dasharray: 6 4; }
+    .block { stroke: #b42318; stroke-width: 1.8; fill: none; stroke-dasharray: 3 4; }
+    .x { stroke: #b42318; stroke-width: 3; }
+  </style>
+  <rect x="0" y="0" width="960" height="640" fill="#ffffff"/>
+
+  <!-- Host -->
+  <rect class="zone" x="20" y="20" width="400" height="420" rx="10"/>
+  <text class="h" x="40" y="48">Your Mac (host)</text>
+
+  <rect class="box" x="60" y="70" width="330" height="120" rx="6"/>
+  <text class="b" x="76" y="96">Factory service</text>
+  <text class="s" x="76" y="120">HTTP API 127.0.0.1:7461</text>
+  <text class="s" x="76" y="140">MCP door 127.0.0.1:7462</text>
+  <text class="s" x="76" y="160">GitHub App key and tokens</text>
+  <text class="s" x="76" y="180">Postgres over a unix socket</text>
+
+  <rect class="box" x="60" y="220" width="330" height="70" rx="6"/>
+  <text class="b" x="76" y="246">Doors: CLI, console, Slack</text>
+  <text class="s" x="76" y="270">loopback only</text>
+
+  <rect class="box" x="60" y="320" width="330" height="90" rx="6"/>
+  <text class="b" x="76" y="346">Host network</text>
+  <text class="s" x="76" y="370">Lima host gateway, LAN, private ranges</text>
+  <text class="s" x="76" y="390">not reachable by the run user</text>
+
+  <!-- VM -->
+  <rect class="zone" x="540" y="20" width="400" height="420" rx="10"/>
+  <text class="h" x="560" y="48">Lima VM (one per slot)</text>
+  <text class="s" x="740" y="48">no mounts, no port forwards</text>
+
+  <rect class="box" x="560" y="70" width="150" height="80" rx="6"/>
+  <text class="b" x="576" y="96">asf-ctl</text>
+  <text class="s" x="576" y="118">the only ssh login</text>
+  <text class="s" x="576" y="136">runs one command</text>
+
+  <rect class="box" x="750" y="70" width="170" height="80" rx="6"/>
+  <text class="b" x="766" y="96">asf-runner (root)</text>
+  <text class="s" x="766" y="118">create, put, exec,</text>
+  <text class="s" x="766" y="136">get, destroy</text>
+
+  <rect class="box" x="560" y="210" width="360" height="130" rx="6"/>
+  <text class="b" x="576" y="236">asf-run</text>
+  <text class="s" x="576" y="260">claude -p in the step folder</text>
+  <text class="s" x="576" y="280">holds your claude login (no sudo, no ssh)</text>
+  <text class="s" x="576" y="300">nftables: MCP port, DNS stub, public IPv4</text>
+  <text class="s" x="576" y="320">after each step: processes killed, home reset</text>
+
+
+  <!-- Service to asf-ctl -->
+  <path class="arrow" d="M390,100 H556" marker-end="url(#a)"/>
+  <text class="l" x="402" y="86">ssh: sudo asf-runner VERB</text>
+  <!-- asf-ctl to runner -->
+  <path class="arrow" d="M710,110 H746" marker-end="url(#a)"/>
+  <!-- runner to asf-run -->
+  <path class="arrow" d="M835,150 V206" marker-end="url(#a)"/>
+  <text class="l" x="842" y="184">runs as</text>
+
+  <!-- MCP reverse forward -->
+  <path class="mcp" d="M560,250 C480,250 470,150 394,150" marker-end="url(#g)"/>
+  <text class="lg" x="400" y="232">ssh -R: MCP port only</text>
+
+  <!-- Blocked to host -->
+  <path class="block" d="M560,320 C500,340 460,360 394,365"/>
+  <line class="x" x1="468" y1="342" x2="484" y2="358"/>
+  <line class="x" x1="484" y1="342" x2="468" y2="358"/>
+  <text class="lr" x="430" y="396">blocked</text>
+
+  <!-- Bottom row -->
+  <rect class="ext" x="20" y="500" width="260" height="80" rx="6"/>
+  <text class="b" x="36" y="528">GitHub</text>
+  <text class="s" x="36" y="550">push factory/** branches,</text>
+  <text class="s" x="36" y="568">open pull requests</text>
+
+  <rect class="bad" x="340" y="500" width="260" height="80" rx="6"/>
+  <text class="b" x="356" y="528">Dropped for asf-run</text>
+  <text class="s" x="356" y="550">private, link-local and</text>
+  <text class="s" x="356" y="568">loopback ranges; all IPv6</text>
+
+  <rect class="ext" x="660" y="500" width="280" height="80" rx="6"/>
+  <text class="b" x="676" y="528">Internet</text>
+  <text class="s" x="676" y="550">model API, package registries</text>
+  <text class="s" x="676" y="568">open egress (IPv4), no proxy</text>
+
+  <!-- Service to GitHub -->
+  <path class="arrow" d="M60,130 H40 V496" marker-end="url(#a)"/>
+  <text class="l" x="48" y="470">GitHub App</text>
+  <!-- asf-run to internet -->
+  <path class="arrow" d="M800,340 V496" marker-end="url(#a)"/>
+  <text class="l" x="808" y="470">open egress</text>
+  <!-- asf-run to dropped -->
+  <path class="block" d="M640,340 C620,420 560,450 520,496"/>
+  <line class="x" x1="572" y1="432" x2="588" y2="448"/>
+  <line class="x" x1="588" y1="432" x2="572" y2="448"/>
+
+  <text class="s" x="20" y="620">Off in local mode: microVM, egress proxy, and separation of the claude login from agent commands.</text>
+</svg>
