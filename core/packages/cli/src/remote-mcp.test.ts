@@ -36,6 +36,7 @@ let formAction: string | null;
 let servers: Server[];
 /** The account GitHub says the new App is on (the conversion's `owner`). */
 let convOwner: { id: number; login: string };
+let convPermissions: Record<string, string>;
 /** Runs while the browser is on GitHub (the setup is waiting). */
 let duringWait: (() => Promise<void>) | null;
 
@@ -141,6 +142,7 @@ beforeEach(async () => {
   formAction = null;
   servers = [];
   convOwner = { id: 4242, login: 'octo' };
+  convPermissions = {};
   duringWait = null;
   t.deps.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -168,7 +170,7 @@ beforeEach(async () => {
           webhook_secret: HOOK,
           html_url: 'https://github.com/apps/factory-mcp-octo',
           owner: convOwner,
-          permissions: {},
+          permissions: convPermissions,
         }),
         { status: 201 },
       );
@@ -419,6 +421,17 @@ describe('remote MCP door P5: factory setup remote-mcp', () => {
     expect(await readdir(dir)).not.toContain(REMOTE_DOOR_SECRET_FILE);
     expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).mcp).toBeUndefined();
     for (const s of [SECRET, PEM, HOOK, CODE]) expect(seen()).not.toContain(s);
+
+    // An App with a permission is refused the same way; metadata:read alone is not a permission here.
+    convOwner = { id: 4242, login: 'octo' };
+    convPermissions = { contents: 'read' };
+    expect(await t.run('setup', 'remote-mcp', '--url', URL_)).toBe(2);
+    expect(t.stderr()).toContain('has permissions');
+    expect(await readdir(dir)).not.toContain(REMOTE_DOOR_SECRET_FILE);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).mcp).toBeUndefined();
+    convPermissions = { metadata: 'read' };
+    expect(await t.run('setup', 'remote-mcp', '--url', URL_)).toBe(0);
+    expect(parse(await readFile(join(dir, 'host.yaml'), 'utf8')).mcp.public.clientId).toBe(NEW);
   });
 
   it('--replace overwrites a secret file left behind (still 0600); a change made during the wait is kept', async () => {

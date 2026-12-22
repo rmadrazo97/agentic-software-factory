@@ -451,6 +451,8 @@ export async function setupRemoteMcpCommand(deps: CliDeps, o: SetupRemoteMcpOpti
   }
   // Before anything exists on GitHub: the block must let the service start (oauth, ports, the other Apps).
   await checkWrite(deps, facts.target, url, PLACEHOLDER_CLIENT_ID, 'nothing was created');
+  // service.yaml is optional (a refusal there only skips it), but any fault shows before the App exists.
+  if (facts.other !== null) await candidate(deps, facts.other.file, url, PLACEHOLDER_CLIENT_ID);
   const secret = secretFilePath(deps);
   const code = await manifestCode(
     deps,
