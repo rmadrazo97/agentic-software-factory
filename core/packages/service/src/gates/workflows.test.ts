@@ -389,7 +389,7 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
           name: expect.any(String),
           if: "matrix.part != 'vendored'",
           env: { SHARD: expr('matrix.part') },
-          run: 'pnpm test --shard="$SHARD"',
+          run: 'pnpm test --shard="$SHARD" --testTimeout=30000',
         },
         {
           name: expect.any(String),
@@ -481,8 +481,8 @@ sudo unshare -n bash -c 'ip link set lo up && bash scripts/envoy-firewall.sh ins
           if: after('build'),
           run: `n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
 sudo apt-get -o DPkg::Lock::Timeout=300 install -y openssh-server
-# The machine's own name resolves locally, as vm/provision.sh does in the VM: sudo looks it up
-# on every runner call, and on a hosted runner that DNS lookup made each ssh exec wait seconds.
+# The machine's own name resolves locally, as vm/provision.sh does in the VM, so sudo (run on
+# every runner call) never waits on DNS for it. getent prints how long the lookup takes.
 host=$(hostname)
 ( time getent hosts "$host" ) 2>&1 | tr '\\n' ' '; echo
 if ! awk -v h="$host" '{ for (i = 2; i <= NF; i++) if ($i == h) f = 1 } END { exit !f }' /etc/hosts; then

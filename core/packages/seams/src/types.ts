@@ -684,6 +684,31 @@ export interface Forge {
    * it gives no pull request follow-ups. Throws `ForgeError` on failure.
    */
   prComments?(r: Repo, n: number, since: Date): Promise<ItemComment[]>;
+  /**
+   * Security & access screen (spec SA §4.2): the people who hold a role on `r`, each with GitHub's
+   * base role (as `RepoAccess.roleName`: a custom role counts as its base role, never folded like
+   * `permission`), unordered, at most `COLLABORATORS_LIMIT` of them; `more` is true when the forge holds more
+   * than it listed. Only real collaborators: on a public repository an account that can merely
+   * read it is not listed. No e-mail, avatar, team or pending invitation. Throws `ForgeError` on
+   * failure, never answers empty for "unknown". Optional: a forge without it lists nobody, and its
+   * caller shows the repo as unreadable (fail closed). GitHub: `GET /repos/{o}/{r}/collaborators`
+   * (`affiliation=all`), with the App's installation token.
+   */
+  collaborators?(r: Repo): Promise<Collaborators>;
+}
+
+/** One person `Forge.collaborators` lists: forge user ID, login, and base role on the repo. */
+export interface Collaborator {
+  readonly id: number;
+  readonly login: string;
+  readonly roleName: GitHubRole;
+}
+
+/** What `Forge.collaborators` answers for one repository. */
+export interface Collaborators {
+  readonly people: readonly Collaborator[];
+  /** True when the list was cut at `COLLABORATORS_LIMIT`. */
+  readonly more: boolean;
 }
 
 // ---- model route (C10) ----

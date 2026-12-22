@@ -293,6 +293,24 @@ const CASES: readonly Case[] = [
     'must not be the factory App',
   ],
   [
+    'review App is the factory App',
+    { reviewApp: { clientId: 'Iv1.abc123' } },
+    { reviewApp: { clientId: 'Iv1.abc123' } },
+    'must not be the factory App',
+  ],
+  [
+    'review App is the sign-in App',
+    { reviewApp: { clientId: 'Iv23liIDENTITY' } },
+    { reviewApp: { clientId: 'Iv23liIDENTITY' } },
+    'must not be identityApp.clientId',
+  ],
+  [
+    'review App is the door client',
+    { oauth: { issuer: 'https://idp.example.com', clientId: 'Iv23liDOOR' }, reviewApp: { clientId: 'Iv23liDOOR' } },
+    { oauth: { issuer: 'https://idp.example.com', clientId: 'Iv23liDOOR' }, reviewApp: { clientId: 'Iv23liDOOR' } },
+    'must not be oauth.clientId',
+  ],
+  [
     'GitHub issuer with another client',
     { oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liOTHER' } },
     { oauth: { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liOTHER' } },
