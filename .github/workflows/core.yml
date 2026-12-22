@@ -26,10 +26,18 @@ defaults:
 env:
   NODE_VERSION: '24'
 
-# Runner: the self-hosted label `asf-ci`, one disposable Lima VM per job on the owner's Mac
-# (docs/ci-local-runner.md). The owner's Policy declares it (ciRunners, draft decision 94) so the
-# factory's CI credential check accepts it; a literal label, never an expression, which that check
-# refuses. To go back to GitHub's runners, set every job's runs-on to ubuntu-24.04.
+# Runner: GitHub-hosted `ubuntu-24.04` (x86_64) by default. The repo variable CI_RUNNER set to `asf-ci`
+# moves every job back to the owner's self-hosted runner, one disposable Lima VM per job on the Mac
+# (docs/ci-local-runner.md), without a YAML edit. The factory's CI credential check (rule 4, draft
+# decision 94) refuses an expression where a runner label belongs, except `${{ matrix.<key> }}` whose
+# values are all literal hosted or declared labels; so each job's matrix lists both labels and an
+# `exclude` that reads the variable drops the one not in use. `asf-ci` stays declared in the owner's
+# Policy (ciRunners) for that reason.
+#
+# Required checks (ruleset asf-default-branch) are the two job names "Lint, licences, Envoy and sshd
+# (root)" and "Unit, contract, store and e2e". A matrix job's name gets its matrix values appended
+# unless the name reads the matrix, so those two names read `matrix.runner` and evaluate to the
+# exact text. One job carries each name; no other job (skipped or not) has either.
 jobs:
   # One install, then three groups that each ran on a clean machine of their own before: lint and
   # licences as the normal user, Envoy, then sshd and setup. The root groups come last because they
@@ -37,8 +45,13 @@ jobs:
   # earlier group failed; a failed step still fails the job (never `continue-on-error`). The other
   # steps of a root group need only that group's first step, by its `id`.
   checks:
-    name: Lint, licences, Envoy and sshd (root)
-    runs-on: asf-ci
+    name: ${{ matrix.runner && 'Lint, licences, Envoy and sshd (root)' }}
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, asf-ci]
+        exclude:
+          - runner: ${{ vars.CI_RUNNER == 'asf-ci' && 'ubuntu-24.04' || 'asf-ci' }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -156,10 +169,21 @@ jobs:
           sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
           sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
 
-  test:
-    name: Unit, contract, store and e2e
-    runs-on: asf-ci
-    timeout-minutes: 45
+  # The workspace's vitest files in four shards (`vitest --shard`, by file), and the executor tests on a
+  # vendored corePack with the kit's node:test files as a fifth part, each on a machine of its own.
+  # Every part has the same setup (Postgres, actionlint and diff-cover, user namespaces), so no test
+  # skips in one part that runs in another. The `test` job below is the required check over all five.
+  tests:
+    name: Tests ${{ matrix.part }} on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, asf-ci]
+        part: ['1/4', '2/4', '3/4', '4/4', vendored]
+        exclude:
+          - runner: ${{ vars.CI_RUNNER == 'asf-ci' && 'ubuntu-24.04' || 'asf-ci' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -214,12 +238,16 @@ jobs:
       # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
       - name: Unprivileged user namespaces for the fake E2B server
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Tests
-        run: pnpm test
+      - name: Tests, shard ${{ matrix.part }} of the workspace
+        if: matrix.part != 'vendored'
+        env:
+          SHARD: ${{ matrix.part }}
+        run: pnpm test --shard="$SHARD"
       # plan-ofs WP4 (§6.5, §8.6): the tests that take `@asf/pack-core`'s corePack (the executor
       # harness `run/testing/env.ts`, the replay world and the direct importers) again, unchanged, with
       # a corePack built by packFromVendored from the packs' committed OFS output.
       - name: Executor tests on a corePack from packFromVendored
+        if: matrix.part == 'vendored'
         run: >-
           pnpm run test:ofs-packs packages/service/src/run packages/service/src/skills packages/service/src/budget
           packages/service/src/observe packages/service/src/raise packages/service/src/replay packages/service/src/notes
@@ -228,4 +256,28 @@ jobs:
       # v0.8 (request ahead-v08-kit 1): node:test, no workspace; with CI=true a missing
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included
+        if: matrix.part == 'vendored'
         run: node --test '../packs/kit/test/*.test.mjs'
+
+  # The required check "Unit, contract, store and e2e": green only when every part of `tests` passed.
+  # `always()` so it reports (red) when a part failed or was cancelled; a skipped required check
+  # would count as passed.
+  test:
+    name: ${{ matrix.runner && 'Unit, contract, store and e2e' }}
+    needs: tests
+    if: ${{ always() }}
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, asf-ci]
+        exclude:
+          - runner: ${{ vars.CI_RUNNER == 'asf-ci' && 'ubuntu-24.04' || 'asf-ci' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Every part of the tests passed
+        working-directory: .
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: |
+          echo "tests: $RESULT"
+          [ "$RESULT" = success ] || { echo "::error::a part of the tests did not pass ($RESULT)"; exit 1; }
