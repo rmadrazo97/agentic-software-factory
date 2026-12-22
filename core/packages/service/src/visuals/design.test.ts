@@ -154,6 +154,9 @@ describe('designForStep with a redactor that takes at most 20,000 code points (P
     const parts = redactPieces(emoji);
     expect(parts.join('')).toBe(emoji);
     expect(parts[0]).toBe('a'.repeat(DESIGN_REDACT_PIECE - 1));
+    const words = 'Ada Lovelace '.repeat(1500);
+    for (const p of redactPieces(words).slice(0, -1)) expect(p.endsWith(' ')).toBe(true);
+    expect(redactPieces(words).join('')).toBe(words);
     expect(redactPieces('short')).toEqual(['short']);
   });
 });

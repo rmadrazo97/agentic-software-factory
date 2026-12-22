@@ -106,7 +106,8 @@ export const DESIGN_REDACT_PIECE = TRIAGE_TEXT_MAX;
 
 /**
  * The design in pieces of at most `DESIGN_REDACT_PIECE` units that join back to it, each cut just
- * after the last line end or `>` in its second half, else never inside a surrogate pair. Pure.
+ * after the last line end or `>` in its second half, else after the last space or tab there (never
+ * inside a word, which may be a name), else never inside a surrogate pair. Pure.
  */
 export function redactPieces(body: string): string[] {
   const out: string[] = [];
@@ -114,7 +115,8 @@ export function redactPieces(body: string): string[] {
   while (body.length - at > DESIGN_REDACT_PIECE) {
     let end = at + DESIGN_REDACT_PIECE;
     const window = body.slice(at, end);
-    const soft = Math.max(window.lastIndexOf('\n'), window.lastIndexOf('>'));
+    let soft = Math.max(window.lastIndexOf('\n'), window.lastIndexOf('>'));
+    if (soft < DESIGN_REDACT_PIECE / 2) soft = Math.max(window.lastIndexOf(' '), window.lastIndexOf('\t'));
     if (soft >= DESIGN_REDACT_PIECE / 2) end = at + soft + 1;
     else {
       const c = body.charCodeAt(end - 1);

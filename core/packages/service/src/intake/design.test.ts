@@ -23,7 +23,7 @@ import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type ServiceLogger } from '../context.js';
 import { createHttpApi, type HttpApi } from '../http.js';
-import { DESIGN_DATA_LINE, DESIGN_END, DESIGN_START } from '../visuals/design.js';
+import { DESIGN_DATA_LINE, DESIGN_END, DESIGN_START, triageViewOf } from '../visuals/design.js';
 import { itemVisuals, recordVisuals } from '../visuals/index.js';
 import { intakeModule } from './index.js';
 import { checkedDesign, DESIGN_NOT_SAVED_COMMENT, DESIGN_TRACKER_LINE, designLines } from './request.js';
@@ -362,7 +362,9 @@ describe.skipIf(!hasDatabase)('triage reads the design (NP-D3)', () => {
     const at = stdin.indexOf(DESIGN_START);
     expect(at).toBeGreaterThan(stdin.indexOf('Add Pay now to invoices'));
     const frame = stdin.slice(at, stdin.indexOf(DESIGN_END) + DESIGN_END.length);
-    expect(frame.startsWith(`${DESIGN_START}\n${DESIGN_DATA_LINE}\n${PAGE}<p>[`)).toBe(true);
+    // The page's head and styles are left out of triage's view (review F4).
+    expect(frame.startsWith(`${DESIGN_START}\n${DESIGN_DATA_LINE}\n${triageViewOf(PAGE)}<p>[`)).toBe(true);
+    expect(frame).not.toContain('<style>');
     expect(frame.endsWith(`]</p>\n${DESIGN_END}`)).toBe(true);
     expect(stdin).not.toContain(SECRET);
     expect(stdin).not.toContain(DESIGN_TRACKER_LINE);
