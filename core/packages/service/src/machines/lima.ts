@@ -105,7 +105,9 @@ function stateOf(v: unknown): MachineState {
 
 /**
  * A rule that keeps every guest port off this machine: `ignore: true` on guest IP 0.0.0.0 (any
- * address, `guestIPMustBeZero: false`), ports 1-65535, any protocol (ci-local's template rule).
+ * address, `guestIPMustBeZero: false`), ports 1-65535, any protocol (ci-local's template rule). Lima
+ * applies the first rule that matches, so it blocks forwards only as the first rule: a rule before it
+ * (an override's, say) could forward ports it would have ignored.
  */
 function ignoresEveryPort(r: unknown): boolean {
   if (!isObject(r) || r.ignore !== true) return false;
@@ -132,7 +134,7 @@ export function pickLimaVm(o: unknown): LimaVm | null {
     hostLoopback = isObject(config.networkOpts) ? bool(config.networkOpts.hostLoopback) : null;
     const forwards = config.portForwards;
     if (plain === true) portForwardsBlocked = true;
-    else if (Array.isArray(forwards)) portForwardsBlocked = forwards.some(ignoresEveryPort);
+    else if (Array.isArray(forwards)) portForwardsBlocked = ignoresEveryPort(forwards[0]);
     else if (forwards === undefined) portForwardsBlocked = plain === false ? false : null;
   }
   return {
