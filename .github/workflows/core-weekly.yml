@@ -6,7 +6,8 @@
 # (workflow-trigger); this one runs only on schedule and workflow_dispatch, outside the check's scope.
 # Only the `test` job runs weekly, on purpose: the week-boundary tests are the point (#54); the
 # other core.yml jobs gain nothing from the date. Keep this job in step with core.yml's `test` job
-# by hand (steps, pins, services, env).
+# by hand (steps, pins, services, env); core.yml splits the tests across a matrix, this job runs them
+# all in one.
 name: core-weekly
 
 on:
@@ -29,12 +30,15 @@ defaults:
 env:
   NODE_VERSION: '24'
 
-# Runner: as core.yml (the self-hosted label `asf-ci`; docs/ci-local-runner.md).
+# Runner: as core.yml, GitHub-hosted `ubuntu-24.04` unless the repo variable CI_RUNNER is `asf-ci` (the
+# owner's Mac; docs/ci-local-runner.md). This workflow is outside the credential check's scope
+# (schedule and workflow_dispatch only), so the label may be an expression here. One job, unsharded,
+# on purpose: the whole suite has to run across the week boundary.
 jobs:
   test:
     name: Unit, contract, store and e2e
-    runs-on: asf-ci
-    timeout-minutes: 45
+    runs-on: ${{ vars.CI_RUNNER == 'asf-ci' && 'asf-ci' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:16
