@@ -11,7 +11,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ApiError, createApiClient, DOOR_HEADER, type HttpActionName, type Repo, type Store } from '@asf/api';
+import {
+  ApiError,
+  createApiClient,
+  DOOR_HEADER,
+  type HttpActionName,
+  type Repo,
+  type Store,
+  USER_TOKEN_HEADER,
+} from '@asf/api';
 import { corePack } from '@asf/pack-core';
 import type { Telemetry } from '@asf/seams';
 import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute, RecordingTelemetry } from '@asf/seams/fakes';
@@ -516,6 +524,52 @@ describe.skipIf(!baseUrl)('startService', () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  it('SA-7: with access.fromGitHub on, a refused CLI pause is one decision.refused row (per minute) that accessDecisions serves', async () => {
+    svc = await start();
+    // The legacy fixture cannot set `x-asf.policy.access`: the applied config is read with it on.
+    const applied = svc.ctx.factory as { current: () => ReturnType<RunningService['ctx']['factory']['current']> };
+    const current = applied.current.bind(applied);
+    applied.current = () => {
+      const c = current();
+      return c ? { ...c, policy: { ...c.policy, access: { fromGitHub: true } } } : c;
+    };
+    const wren = { login: 'wren', id: 7001 };
+    const wrenToken = 'ghu_MainTestWrenToken0123456789abcdefABCD';
+    forge.addUser(wrenToken, { ...wren });
+    forge.setAccess(REPO, wren.id, { permission: 'write', roleName: 'write' });
+    const opaque = (await store.personId(wren.id)).id;
+    const before = (await store.listLog({})).filter((e) => e.event === 'decision.refused').length;
+    for (let i = 0; i < 2; i++) {
+      const res = await fetch(`${svc.apiUrl}/v1/pause`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          [DOOR_HEADER]: 'cli',
+          [USER_TOKEN_HEADER]: wrenToken,
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      });
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as { error?: { rule?: string } }).error?.rule).toBe('role-too-low');
+    }
+    const rows = (await store.listLog({})).filter((e) => e.event === 'decision.refused');
+    // The second refusal within the minute is the service-log line only.
+    expect(rows).toHaveLength(before + 1);
+    expect(rows.find((e) => e.actor === `person:${opaque}@cli`)).toMatchObject({
+      decision: 'refused',
+      data: {
+        action: 'pause',
+        check: 'level-too-low',
+        access: { scope: 'control', role: 'write', level: null, source: 'repo-role' },
+      },
+    });
+    const out = await cli(svc).accessDecisions?.({});
+    expect(out?.rows).toContainEqual(
+      expect.objectContaining({ verb: 'refused', door: 'cli', refused: { action: 'pause', rule: 'level-too-low' } }),
+    );
   });
 
   it('ticks core and then the modules in order', async () => {

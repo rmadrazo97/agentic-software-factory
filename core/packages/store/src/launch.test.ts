@@ -566,6 +566,22 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     }
   });
 
+  it('knownPersonId reads an existing opaque ID and never creates one', async () => {
+    const count = async () =>
+      Number(
+        (await admin<{ n: string }>(`SELECT count(*) AS n FROM run_log WHERE event = 'person.created'`))[0]?.n ?? 0,
+      );
+    const links = async () => Number((await admin<{ n: string }>('SELECT count(*) AS n FROM person_ids'))[0]?.n ?? 0);
+    const before = { created: await count(), links: await links() };
+    expect(await s.knownPersonId(7101)).toBeNull();
+    for (const bad of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) expect(await s.knownPersonId(bad)).toBeNull();
+    expect({ created: await count(), links: await links() }).toEqual(before);
+    const { id } = await s.personId(7101);
+    expect(await s.knownPersonId(7101)).toBe(id);
+    expect(await s.forgetPerson(id)).toBe(true);
+    expect(await s.knownPersonId(7101)).toBeNull();
+  });
+
   it('forgetPerson drops the link row and the requester, writes person.forgotten, and leaves every log row', async () => {
     const id = (await s.personId(8001)).id;
     const put = await s.putItemRef({

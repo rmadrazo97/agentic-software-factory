@@ -6,6 +6,7 @@ import {
   AccessPeopleOutputSchema,
   type GitHubRole,
   HTTP_ACTION_NAMES,
+  type LogEntryInput,
   OPTIONAL_ACTIONS,
   type Repo,
   type RunLogEntry,
@@ -16,7 +17,8 @@ import type { Collaborators } from '@asf/seams';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type Caller, type ServiceLogger } from '../context.js';
 import { createHttpApi, type HttpApi } from '../http.js';
-import { createRoleGate } from '../people/role-gate.js';
+import { createRoleGate, ROLE_GATE_REFUSALS } from '../people/role-gate.js';
+import { createRefusalThrottle, recordRoleRefusal } from '../people/role-refusal.js';
 import type { RoleReading } from '../people/roles.js';
 import { type AccessViewDeps, createAccessView, LAST_GOOD_MS, PEOPLE_CACHE_MS } from './index.js';
 import { PROBE_CACHE_MS, probeDeviceFlowOnce } from './probe.js';
@@ -726,6 +728,124 @@ describe('accessDecisions', () => {
     ]);
     const out = AccessDecisionsOutputSchema.parse(await createAccessView(h.deps).decisions({}, cli(), null));
     expect(out.rows.map((r) => r.verb)).toEqual(['resumed']);
+  });
+});
+
+describe('SA-7: the role gate’s refusals reach the list (gaps 2 and 3, owner decision D3)', () => {
+  /** What `recordRoleRefusal` writes, with the store's `id` and `at`. */
+  async function written(
+    refusals: Parameters<typeof recordRoleRefusal>[1][],
+    known: Record<number, string>,
+  ): Promise<{ rows: RunLogEntry[]; minted: number[] }> {
+    const out: LogEntryInput[] = [];
+    const minted: number[] = [];
+    const ctx = {
+      config: { owner: OWNER },
+      factory: { current: () => ({ apps: APPS }) },
+      store: {
+        knownPersonId: async (id: number) => known[id] ?? null,
+        personId: async (id: number) => {
+          minted.push(id);
+          throw new Error('no opaque ID is minted for a refusal');
+        },
+        getWorkItemByKey: async (key: string) => (key === 'BAK-4' ? { id: ITEM_B, key, app: 'bakery' } : null),
+        appendLog: async (e: LogEntryInput) => {
+          out.push(e);
+        },
+      },
+      log: quiet,
+    } as unknown as Parameters<typeof recordRoleRefusal>[0];
+    // No throttle window here: each refusal is its own case (the throttle is tested in role-refusal).
+    const throttle = createRefusalThrottle({ windowMs: 0 });
+    for (const r of refusals) await recordRoleRefusal(ctx, r, throttle);
+    const rows = out.map((e, i) => ({
+      ...e,
+      id: 20_000 - i,
+      at: new Date(Date.parse('2026-12-22T09:50:00.000Z') - i * 60_000),
+    }));
+    return { rows: rows as RunLogEntry[], minted };
+  }
+
+  it('the mock’s row: a known writer refused pausing the factory on the console, by name and role', async () => {
+    const { rows, minted } = await written(
+      [
+        {
+          forgeId: WREN.id,
+          action: 'pause',
+          input: {},
+          door: 'console',
+          refusal: ROLE_GATE_REFUSALS.tooLow,
+          judged: { scope: 'control', role: 'write' },
+        },
+        {
+          forgeId: WREN.id,
+          action: 'retry',
+          input: { key: 'BAK-4' },
+          door: 'cli',
+          refusal: ROLE_GATE_REFUSALS.tooLow,
+          judged: { scope: 'app', app: 'bakery', role: 'triage' },
+        },
+        // A key or an app that names nothing: no row (it would show as factory-wide).
+        {
+          forgeId: WREN.id,
+          action: 'kill',
+          input: { key: 'NOPE-1' },
+          door: 'cli',
+          refusal: ROLE_GATE_REFUSALS.none,
+          judged: { scope: 'app', role: null },
+        },
+        {
+          forgeId: WREN.id,
+          action: 'resume',
+          input: { app: 'not-configured' },
+          door: 'console',
+          refusal: ROLE_GATE_REFUSALS.none,
+          judged: { scope: 'control', role: 'read' },
+        },
+        // A stranger: the service's row, counted, never named.
+        {
+          forgeId: STRANGER.id,
+          action: 'kill',
+          input: { app: 'ledger' },
+          door: 'console',
+          refusal: ROLE_GATE_REFUSALS.none,
+          judged: { scope: 'app', app: 'ledger', role: 'none' },
+        },
+      ],
+      { [WREN.id]: WREN_P },
+    );
+    expect(minted).toEqual([]);
+    const h = harness();
+    h.set.lists(LISTS);
+    h.set.log(rows);
+    const out = AccessDecisionsOutputSchema.parse(await createAccessView(h.deps).decisions({}, cli(), null));
+    expect(out.rows).toEqual([
+      {
+        at: '2026-12-22T09:50:00.000Z',
+        login: 'wren-a',
+        verb: 'refused',
+        role: 'write',
+        door: 'console',
+        refused: { action: 'pause', rule: 'level-too-low' },
+      },
+      {
+        at: '2026-12-22T09:49:00.000Z',
+        login: 'wren-a',
+        verb: 'refused',
+        key: 'BAK-4',
+        app: 'bakery',
+        role: 'triage',
+        door: 'cli',
+        refused: { action: 'retry', rule: 'level-too-low' },
+      },
+    ]);
+    expect(out.unnamedRefusals).toBe(1);
+    expect(out.hidden).toBe(0);
+    // A viewer of bakery only: the factory-wide pause and their bakery retry; the stranger still unnamed.
+    h.set.roles({ [WREN.id]: { 'factory-control': 'read', 'bakery-site': 'write', ledger: null } });
+    const wren = AccessDecisionsOutputSchema.parse(await createAccessView(h.deps).decisions({}, cli(WREN), WREN));
+    expect(wren.rows.map((r) => r.refused?.action)).toEqual(['pause', 'retry']);
+    expect(wren).toMatchObject({ hidden: 0, unnamedRefusals: 1 });
   });
 });
 

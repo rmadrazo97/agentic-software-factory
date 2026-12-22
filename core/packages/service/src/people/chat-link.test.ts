@@ -9,6 +9,7 @@ import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } fr
 import { createHttpApi, type DoorAuthorization, type HttpApi, type TeamChatRouteOptions } from '../http.js';
 import { isMemberFor, LinkedLogins, linkActionsFor, teamRoutesFor } from './chat-link.js';
 import { createRoleGate, type RoleGate } from './role-gate.js';
+import type { RoleGateRefused } from './role-refusal.js';
 
 const TOKEN = 'T'.repeat(48);
 const SLACK_TOKEN = 'S'.repeat(48);
@@ -43,6 +44,8 @@ async function start(o: {
   /** The switch-on sweep: this role gate, with `access.fromGitHub` on unless `rolesOn` is false. */
   roleGate?: RoleGate;
   rolesOn?: boolean;
+  /** SA-7: the role gate's refusals handed on for their run-log row. */
+  onRoleRefused?: (r: RoleGateRefused) => Promise<void>;
 }) {
   const calls: { name: string; caller: Caller; input: unknown }[] = [];
   api = createHttpApi({
@@ -63,6 +66,7 @@ async function start(o: {
       : {}),
     ...(o.authorize ? { authorizeCall: o.authorize } : {}),
     ...(o.roleGate ? { roleGate: o.roleGate, rolesOn: () => o.rolesOn !== false } : {}),
+    ...(o.onRoleRefused ? { onRoleRefused: o.onRoleRefused } : {}),
   });
   for (const name of HTTP_ACTION_NAMES) {
     const handler: ActionHandler<HttpActionName> = async (input, caller) => {
@@ -245,6 +249,35 @@ describe('the switch-on sweep: a team request reads the GitHub role on the appâ€
     const { calls, post } = await start({ team: team(), authorize: level, roleGate: g });
     expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' })).json.error?.rule).toBe('role-too-low');
     expect(calls).toHaveLength(0);
+  });
+
+  it('SA-7: a team refusal is handed on for its run-log row, with the app and role it was judged on', async () => {
+    const refused: RoleGateRefused[] = [];
+    const { g } = gate({ 'my-app': 'read' });
+    const { calls, post } = await start({
+      team: team(),
+      authorize: level,
+      roleGate: g,
+      onRoleRefused: async (r) => {
+        refused.push(r);
+        throw new Error('log down');
+      },
+    });
+    const r = await post('/v1/chat/request', { chatUser: LINKED, text: 'x' });
+    // A failing hook changes nothing: the same refusal, no handler run.
+    expect(r.status).toBe(422);
+    expect(r.json.error?.rule).toBe('role-too-low');
+    expect(calls).toHaveLength(0);
+    expect(refused).toEqual([
+      {
+        forgeId: ALICE.forgeId,
+        action: 'request',
+        input: { app: 'my-app' },
+        door: 'slack',
+        refusal: expect.objectContaining({ rule: 'role-too-low' }),
+        judged: { scope: 'app', app: 'my-app', role: 'read' },
+      },
+    ]);
   });
 
   it('several apps and no `app`: refused app-needed before any role is read', async () => {

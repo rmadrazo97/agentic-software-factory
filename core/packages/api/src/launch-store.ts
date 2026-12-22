@@ -247,6 +247,12 @@ export interface LaunchStore {
   /** The forge ID behind an opaque ID; null once forgotten (or never known). Never creates. */
   forgeIdOf(opaqueId: string): Promise<number | null>;
   /**
+   * The opaque ID `forgeId` already has; null when it has none (never linked, or forgotten). Never
+   * creates and writes nothing, so a refusal can name a person the factory already knows without
+   * giving a stranger an ID (inv-78; spec SA/RV SA-7).
+   */
+  knownPersonId(forgeId: number): Promise<string | null>;
+  /**
    * `factory-admin forget <id>` (C7): deletes the `person_ids` row, clears that forge ID from
    * `work_items.requester_id` and `briefs.accepted_by` (V8-14), and writes `person.forgotten`
    * (actor `service`) in one transaction, so the opaque ID no longer names anyone and no forge ID

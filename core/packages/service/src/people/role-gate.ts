@@ -35,6 +35,7 @@
 // it deleted the host-team levels only). An app outside the
 // configuration (an onboarding's proposed name) is judged on the control repository's admin.
 import {
+  DECISION_REFUSAL_ACTIONS,
   type GitHubRole,
   type Repo,
   type RoleAction,
@@ -87,6 +88,21 @@ export const RUN_READ_ROLE_ACTIONS: ReadonlySet<RoleAction> = new Set<RoleAction
   'onboard',
 ]);
 
+/**
+ * Spec SA/RV SA-7 (owner decision D3): the gated actions whose refusal here is also a run-log row
+ * (`decision.refused`): those in `DECISION_REFUSAL_ACTIONS` (`retry`, `close`, `kill`, `pause`,
+ * `resume`, `onboard`, `request`). A refused read writes no row (reads are polled).
+ */
+export type RoleRefusalLoggedAction = (typeof DECISION_REFUSAL_ACTIONS)[number] & RoleAction;
+export const ROLE_REFUSAL_LOGGED: ReadonlySet<RoleRefusalLoggedAction> = new Set(
+  DECISION_REFUSAL_ACTIONS.filter((a): a is RoleRefusalLoggedAction => RUN_READ_ROLE_ACTIONS.has(a as RoleAction)),
+);
+
+/** Whether a refusal of `action` here is also a `decision.refused` row (SA-7). */
+export function isRoleRefusalLogged(action: string): action is RoleRefusalLoggedAction {
+  return ROLE_REFUSAL_LOGGED.has(action as RoleRefusalLoggedAction);
+}
+
 /** Whether `action` is judged by this gate while the switch is on. */
 export function isRunReadRoleAction(action: string): action is RoleAction {
   return RUN_READ_ROLE_ACTIONS.has(action as RoleAction);
@@ -128,9 +144,20 @@ export const ROLE_GATE_REFUSALS = {
   },
 } as const satisfies Record<string, RoleGateRefusal>;
 
+/**
+ * What a refusal was judged on, for its run-log row (`access`, PRD §4.5): the named app's repository
+ * or the control repository, the configured app the call named (never a name outside the
+ * configuration: that is request text), and the role read there (`none`: no role; null: none read).
+ */
+export interface RoleGateJudged {
+  scope: 'app' | 'control';
+  app?: string;
+  role: GitHubRole | 'none' | null;
+}
+
 export type RoleGateResult =
   | { ok: true; person: ActingPerson; visible: AppVisibility }
-  | { ok: false; refusal: RoleGateRefusal };
+  | { ok: false; refusal: RoleGateRefusal; judged?: RoleGateJudged };
 
 export interface RoleGateDeps {
   /** The role reader (`intake/decision-role.ts` `roleReaderOf`: one per forge, its cache shared). */
@@ -201,16 +228,27 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
         visible,
       });
       if (need.scope === 'person') return pass(null, { kind: 'all' });
+      /** A refusal with what it was judged on (its run-log row's `access`, SA-7). */
+      const refuse = (refusal: RoleGateRefusal, judged: RoleGateJudged): RoleGateResult => ({
+        ok: false,
+        refusal,
+        judged,
+      });
+      /** The app as the row may name it: only a configured app's name (never request text). */
+      const inConfig = (app: string | undefined): { app?: string } =>
+        app !== undefined && Object.hasOwn(apps, app) ? { app } : {};
+      const needScope = need.scope === 'factory' ? 'control' : 'app';
       // `takeover` and `undo` record against the configured owner (the takeover marker is bound to
       // them) until a later change attributes them to the person; onboarding stays the owner's as
       // #277 left it (the owner's choice, narrower than §5.5). Until then they stay the owner's,
       // whatever the table allows. The owner still needs the role below.
       if (OWNER_ONLY.has(action) && forgeId !== deps.ownerId) {
-        return { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
+        return refuse(ROLE_GATE_REFUSALS.tooLow, { scope: needScope, role: null });
       }
 
       const named = await namedApp(deps, input);
-      if (named.kind === 'unknown-item') return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
+      if (named.kind === 'unknown-item') return refuse(ROLE_GATE_REFUSALS.none, { scope: needScope, role: null });
+      const namedInConfig = inConfig(named.kind === 'app' ? named.app : undefined);
 
       /** The role on one repository: a role, null for none, or `unreadable`. */
       const roleOn = async (repo: Repo | undefined): Promise<GitHubRole | null | 'unreadable'> => {
@@ -259,27 +297,28 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
         if (repo === undefined) {
           // An app outside the configuration (an onboarding's proposed name, a removed app) has no
           // repository to judge: only an admin of the control repository acts on it (§5.5).
-          const admin = await controlAdmin();
-          if (admin === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
-          if (admin) return pass('admin', { kind: 'all' });
-          return { ok: false, refusal: ROLE_GATE_REFUSALS.none };
+          const control = await roleOn(deps.controlRepo);
+          if (control === 'unreadable') return refuse(ROLE_GATE_REFUSALS.unreadable, { scope: 'control', role: null });
+          if (roleAtLeast(control, 'admin')) return pass('admin', { kind: 'all' });
+          return refuse(ROLE_GATE_REFUSALS.none, { scope: 'control', role: control ?? 'none' });
         }
         const appRole = await roleOn(repo);
-        if (appRole === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+        if (appRole === 'unreadable') return refuse(ROLE_GATE_REFUSALS.unreadable, { scope: 'app', app, role: null });
+        const judged: RoleGateJudged = { scope: 'app', app, role: appRole ?? 'none' };
         const need1 = { ...n, scope: 'app' } as const;
         if (roleMeets(need1, { appRole })) return pass(appRole, { kind: 'all' });
         if (n.orFactory !== undefined) {
           const factoryRole = await roleOn(deps.controlRepo);
-          if (factoryRole === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+          if (factoryRole === 'unreadable') return refuse(ROLE_GATE_REFUSALS.unreadable, judged);
           if (roleMeets(need1, { appRole, factoryRole })) return pass(factoryRole, { kind: 'all' });
         }
-        return { ok: false, refusal: appRole === null ? ROLE_GATE_REFUSALS.none : ROLE_GATE_REFUSALS.tooLow };
+        return refuse(appRole === null ? ROLE_GATE_REFUSALS.none : ROLE_GATE_REFUSALS.tooLow, judged);
       };
 
       if (need.scope === 'app') {
         if (named.kind !== 'app') {
           // `kill {app}` and the like name their app; an `orFactory` row with no app is refused too.
-          return { ok: false, refusal: ROLE_GATE_REFUSALS.noApp };
+          return refuse(ROLE_GATE_REFUSALS.noApp, { scope: 'app', role: null });
         }
         return appNeed(named.app, need);
       }
@@ -300,22 +339,24 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
 
       // `factory`: the control repository's role, and the named app's for `andApp`.
       const factoryRole = await roleOn(deps.controlRepo);
-      if (factoryRole === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+      if (factoryRole === 'unreadable') {
+        return refuse(ROLE_GATE_REFUSALS.unreadable, { scope: 'control', ...namedInConfig, role: null });
+      }
+      const judged: RoleGateJudged = { scope: 'control', ...namedInConfig, role: factoryRole ?? 'none' };
       let appRole: GitHubRole | null = null;
       if (need.andApp !== undefined) {
-        if (named.kind !== 'app') return { ok: false, refusal: ROLE_GATE_REFUSALS.noApp };
+        if (named.kind !== 'app') return refuse(ROLE_GATE_REFUSALS.noApp, judged);
         const r = await roleOn(repoOf(named.app));
-        if (r === 'unreadable') return { ok: false, refusal: ROLE_GATE_REFUSALS.unreadable };
+        if (r === 'unreadable') return refuse(ROLE_GATE_REFUSALS.unreadable, judged);
         appRole = r;
       }
       if (!roleMeets(need, { factoryRole, appRole })) {
-        return {
-          ok: false,
-          refusal:
-            factoryRole === null || (need.andApp !== undefined && appRole === null)
-              ? ROLE_GATE_REFUSALS.none
-              : ROLE_GATE_REFUSALS.tooLow,
-        };
+        return refuse(
+          factoryRole === null || (need.andApp !== undefined && appRole === null)
+            ? ROLE_GATE_REFUSALS.none
+            : ROLE_GATE_REFUSALS.tooLow,
+          judged,
+        );
       }
       if (need.rowsByApp === undefined) return pass(factoryRole, { kind: 'all' });
       if (ROWS_CUT_BY_HANDLER.has(action) && opts.whole !== true) return pass(factoryRole, { kind: 'all' });

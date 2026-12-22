@@ -126,6 +126,8 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: answer on the decision doors', () 
   it('plan item 15, off: the owner’s nonce presented with another person’s token is bad-nonce, the service’s row', async () => {
     const p = await parkedOnAnswer(w);
     const proof = await consoleProof(w, p.key, OWNER);
+    // SA-7 changes nothing with the switch off: even a person who has an opaque ID is not named.
+    await w.db.store.personId(HOLDER.id);
     const e = await refusal(answer({ key: p.key, answers: ANSWERS, ...proof, userToken: HOLDER_TOKEN }, onConsole()));
     expect(e.rule).toBe('bad-nonce');
     await stillParked(p.runId);

@@ -83,7 +83,8 @@ import {
 } from './context.js';
 import { HEALTHZ_PATH } from './health.js';
 import type { ActingPerson } from './launch-context.js';
-import { type AppVisibility, isRunReadRoleAction, type RoleGate } from './people/role-gate.js';
+import { type AppVisibility, isRunReadRoleAction, type RoleGate, type RoleGateResult } from './people/role-gate.js';
+import type { RoleGateRefused } from './people/role-refusal.js';
 import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE } from './schema-behind.js';
 import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
 
@@ -348,6 +349,13 @@ export interface HttpApiOptions {
    * Absent: today's level check.
    */
   roleGate?: RoleGate;
+  /**
+   * Spec SA/RV SA-7 (owner decision D3): the role gate refused a verified person. The service writes
+   * `decision.refused` for the actions in `ROLE_REFUSAL_LOGGED` (`people/role-refusal.ts`), naming
+   * the person only when they already have an opaque ID. A failure is logged; the call still gets the
+   * same refusal. Absent: the service log line only, as before.
+   */
+  onRoleRefused?: (r: RoleGateRefused) => Promise<void>;
   /** How long a stop waits on the forge (user check, then the owner's role read) before it falls back (ms; default 5000). */
   ownerStopRoleWaitMs?: number;
 }
@@ -576,6 +584,20 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     }
   }
 
+  /** SA-7: hands a role-gate refusal to `onRoleRefused`; never throws. */
+  async function roleRefused(
+    forgeId: number,
+    action: RoleAction,
+    input: unknown,
+    door: Caller['door'],
+    g: Extract<RoleGateResult, { ok: false }>,
+  ): Promise<void> {
+    if (!o.onRoleRefused) return;
+    await o
+      .onRoleRefused({ forgeId, action, input, door, refusal: g.refusal, judged: g.judged })
+      .catch(() => o.log.error('http.role_refusal_log_failed', { action }));
+  }
+
   /** The call's `Caller`: the door, the owner, and the acting person at their level now (inv-78). */
   async function callerFor(
     door: DoorKind,
@@ -634,6 +656,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       if (g === 'timeout') throw new ApiError('unavailable', 'GitHub roles could not be read; nothing was done');
       if (!g.ok) {
         o.log.info('http.person_refused', { action: role.action, door, rule: g.refusal.rule });
+        await roleRefused(user.id, role.action, role.input, door, g);
         throw new ApiError('refused', g.refusal.message, g.refusal.rule);
       }
       const caller: Caller = { ...base, actor: personActor(g.person.opaqueId, door), person: g.person };
@@ -968,12 +991,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   ): Promise<Caller> {
     if (o.roleGate && o.rolesOn?.() === true) {
       const key = (input as { key?: string }).key;
+      const gateInput = name === 'request' ? (app !== undefined ? { app } : {}) : key !== undefined ? { key } : {};
       const g =
         name === 'request'
-          ? await o.roleGate.check(p.forgeId, 'request', app !== undefined ? { app } : {})
-          : await o.roleGate.check(p.forgeId, name, key !== undefined ? { key } : {}, { whole: true });
+          ? await o.roleGate.check(p.forgeId, 'request', gateInput)
+          : await o.roleGate.check(p.forgeId, name, gateInput, { whole: true });
       if (!g.ok) {
         o.log.info('http.person_refused', { action: TEAM_CHAT_ACTIONS[name].name, door, rule: g.refusal.rule });
+        await roleRefused(p.forgeId, name, gateInput, door, g);
         throw new ApiError('refused', g.refusal.message, g.refusal.rule);
       }
       return { door, owner: { ...o.owner }, actor: personActor(g.person.opaqueId, door), person: g.person };

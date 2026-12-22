@@ -99,6 +99,8 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
   });
 
   it('on, CLI: read and triage are refused role-too-low, no role role-none; the row carries access; nothing changes', async () => {
+    // SA-7 (gap 3): a person the factory already knows is named on their refusal rows.
+    const holder = await opaque(HOLDER.id);
     await withRoles(async () => {
       for (const [role, rule, access] of [
         ['read', 'role-too-low', 'read'],
@@ -112,18 +114,70 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
         );
         expect([role, e.code, e.rule]).toEqual([role, 'refused', rule]);
         expect(await w.db.store.getWorkItem(d.item.id)).toMatchObject({ state: 'triaged' });
-        expect(await lastRow(w.db.store, d.item.id)).toMatchObject({
+        const row = await lastRow(w.db.store, d.item.id);
+        expect(row).toMatchObject({
           event: 'decision.refused',
-          actor: 'service',
+          actor: `person:${holder}@cli`,
           data: {
             action: 'adjust',
             check: 'not-owner',
-            door: 'cli',
             access: { scope: 'app', app: 'my-app', role: access, level: null, source: 'repo-role' },
           },
         });
+        expect(row?.data).not.toHaveProperty('door');
       }
     });
+  });
+
+  it('on: a refused account with no opaque ID stays service (with door) on adjust, cancel, answer and accept; none is created (inv-78)', async () => {
+    // SA-7 (gap 3): only a person the factory already knows is named; a stranger gets no ID.
+    const stranger = { login: 'stranger', id: 5099 };
+    const strangerToken = 'ghu_DecisionStrangerToken0123456789abcdA';
+    w.forge.addUser(strangerToken, { ...stranger });
+    w.forge.setAccess(w.repo, stranger.id, { permission: 'none', roleName: null });
+    expect(await w.db.store.knownPersonId(stranger.id)).toBeNull();
+    await withRoles(async () => {
+      const refusedAs = async (workItemId: string, event: string, action?: string) => {
+        const row = await lastRow(w.db.store, workItemId);
+        expect(row).toMatchObject({
+          event,
+          actor: 'service',
+          data: { ...(action ? { action } : {}), door: 'cli', check: 'not-owner', access: { role: 'none' } },
+        });
+      };
+
+      const a = await drafted(w);
+      const ea = await refusal(
+        w.http.call('adjust', { key: a.key, mode: 'triage', version: a.brief.version, note: 'n' }, cliAs(stranger)),
+      );
+      expect(ea.rule).toBe('role-none');
+      await refusedAs(a.item.id, 'decision.refused', 'adjust');
+
+      const c = await drafted(w);
+      expect((await refusal(w.http.call('cancel', { key: c.key }, cliAs(stranger)))).rule).toBe('role-none');
+      expect(await w.db.store.getWorkItem(c.item.id)).toMatchObject({ state: 'triaged' });
+      await refusedAs(c.item.id, 'decision.refused', 'cancel');
+
+      const p = await parkedOnAnswer(w);
+      expect((await refusal(w.http.call('answer', { key: p.key, answers: [...ANSWERS] }, cliAs(stranger)))).rule).toBe(
+        'role-none',
+      );
+      expect(await w.db.store.getRun(p.runId)).toMatchObject({ state: 'waiting', waitKind: 'answer' });
+      await refusedAs(p.item.id, 'decision.refused', 'answer');
+
+      const d = await drafted(w);
+      const input = {
+        key: d.key,
+        confirmKey: d.key,
+        version: d.brief.version,
+        sha256: d.brief.sha256,
+        userToken: strangerToken,
+      };
+      expect((await refusal(w.http.call('accept', input, caller()))).rule).toBe('role-none');
+      expect(await w.db.store.getActiveRun(d.item.id)).toBeNull();
+      await refusedAs(d.item.id, 'brief.refused');
+    });
+    expect(await w.db.store.knownPersonId(stranger.id)).toBeNull();
   });
 
   it('on, CLI: an unreadable role refuses everyone, the owner too (fail closed)', async () => {
@@ -156,6 +210,8 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
   });
 
   it('on, console: a collaborator with maintain answers a parked run after the nonce, proof and token; read is refused', async () => {
+    // SA-7 (gap 3): known before the refusal, so it names them.
+    const holder = await opaque(HOLDER.id);
     await withRoles(async () => {
       holderRole('read');
       const p = await parkedOnAnswer(w);
@@ -170,8 +226,8 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
       expect(await w.db.store.getRun(p.runId)).toMatchObject({ state: 'waiting', waitKind: 'answer' });
       expect(await lastRow(w.db.store, p.item.id)).toMatchObject({
         event: 'decision.refused',
-        actor: 'service',
-        data: { action: 'answer', check: 'not-owner', door: 'console', access: { role: 'read' } },
+        actor: `person:${holder}@console`,
+        data: { action: 'answer', check: 'not-owner', access: { role: 'read' } },
       });
 
       holderRole('maintain');
@@ -190,14 +246,16 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
 
   it('plan item 15, on, console: a nonce bound to nobody or to another person is bad-nonce, the owner too; no role is read', async () => {
     holderRole('write');
+    // SA-7 (gap 3): the holder is known, so their refusal rows name them.
+    const holder = `person:${await opaque(HOLDER.id)}@console`;
     await withRoles(async () => {
       const spy = vi.spyOn(w.forge, 'permission');
       try {
         for (const [nonceFor, token, actor] of [
           [undefined, USER_TOKEN, ownerActor(OWNER.id, 'console')],
-          [undefined, HOLDER_TOKEN, 'service'],
+          [undefined, HOLDER_TOKEN, holder],
           [HOLDER, USER_TOKEN, ownerActor(OWNER.id, 'console')],
-          [OWNER, HOLDER_TOKEN, 'service'],
+          [OWNER, HOLDER_TOKEN, holder],
         ] as const) {
           const p = await parkedOnAnswer(w);
           const proof = await consoleProof(w, p.key, nonceFor);
@@ -256,6 +314,8 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
   });
 
   it('on, CLI accept: write accepts (acceptor and actor are the person); read is refused and nothing starts', async () => {
+    // SA-7 (gap 3): known before the refusal, so it names them.
+    const holder = await opaque(HOLDER.id);
     await withRoles(async () => {
       holderRole('read');
       const d = await drafted(w);
@@ -271,8 +331,8 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
       expect(await w.db.store.getActiveRun(d.item.id)).toBeNull();
       expect(await lastRow(w.db.store, d.item.id)).toMatchObject({
         event: 'brief.refused',
-        actor: 'service',
-        data: { check: 'not-owner', door: 'cli', access: { role: 'read' } },
+        actor: `person:${holder}@cli`,
+        data: { check: 'not-owner', access: { role: 'read' } },
       });
 
       holderRole('write');

@@ -62,6 +62,7 @@ export function launchQueries(db: Db): LaunchStore {
     ownerActivity: (since) => ownerActivity(db, since),
     personId: (forgeId) => personId(db, forgeId),
     forgeIdOf: (opaqueId) => forgeIdOf(db, opaqueId),
+    knownPersonId: (forgeId) => knownPersonId(db, forgeId),
     forgetPerson: (opaqueId) => forgetPerson(db, opaqueId),
     setOpsState: (p) => setOpsState(db, p),
   };
@@ -627,6 +628,13 @@ export async function personId(db: Db, forgeId: number): Promise<{ id: string; c
     if (!rows[0]) throw new StoreConflictError('state', 'the person row was forgotten meanwhile');
     return { id: String(rows[0].id), created: false };
   });
+}
+
+/** The opaque ID of a forge ID that already has one; null otherwise. A plain read: nothing is created. */
+export async function knownPersonId(db: Db, forgeId: number): Promise<string | null> {
+  if (!Number.isSafeInteger(forgeId) || forgeId <= 0) return null;
+  const rows = await db.query<{ id: string }>('SELECT opaque_id AS id FROM person_ids WHERE forge_id = $1', [forgeId]);
+  return rows[0] ? String(rows[0].id) : null;
 }
 
 export async function forgeIdOf(db: Db, opaqueId: string): Promise<number | null> {

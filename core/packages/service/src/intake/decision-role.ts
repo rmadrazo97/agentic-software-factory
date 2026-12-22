@@ -33,6 +33,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
+import { refusalActor } from '../people/role-refusal.js';
 import { createRoleReader, type RoleReader } from '../people/roles.js';
 
 /** Whether `access.fromGitHub` is on in the applied configuration. No applied configuration: off. */
@@ -171,11 +172,16 @@ export async function roleActor(
   return personActor((await ctx.store.personId(forgeId)).id, door);
 }
 
-/** A refused person's row actor: the configured owner's own, otherwise the service's (no opaque ID minted). */
-export function refusedActor(
-  ctx: Pick<ServiceContext, 'config'>,
+/**
+ * A refused person's row actor: the configured owner's own, otherwise the service's (no opaque ID
+ * minted, inv-78). With `access.fromGitHub` on, a person who already has an opaque ID is named by it
+ * (spec SA/RV SA-7, gap 3); with it off, nothing changes.
+ */
+export async function refusedActor(
+  ctx: Pick<ServiceContext, 'config' | 'factory' | 'store'>,
   forgeId: number | null,
   door: Parameters<typeof ownerActor>[1],
-): Actor {
+): Promise<Actor> {
+  if (rolesOn(ctx)) return refusalActor(ctx, forgeId, door);
   return forgeId !== null && forgeId === ctx.config.owner.id ? ownerActor(forgeId, door) : 'service';
 }

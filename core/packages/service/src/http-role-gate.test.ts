@@ -13,8 +13,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from './context.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import { createRoleGate } from './people/role-gate.js';
+import type { RoleGateRefused } from './people/role-refusal.js';
 
 const TOKEN = 'T'.repeat(48);
+const CONSOLE_TOKEN = 'C'.repeat(48);
 const OWNER = { login: 'octo', id: 4242 };
 const ALICE = { login: 'alice', id: 77 };
 const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
@@ -29,6 +31,9 @@ let roleReads: string[];
 let readModes: { repo: string; cached: boolean }[];
 let asked: { forgeId: number; action: string }[];
 let calls: { name: string; caller: Caller }[];
+/** SA-7: what the gate handed to `onRoleRefused`, and whether the hook fails. */
+let refused: RoleGateRefused[];
+let refusedFails: boolean;
 
 const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
   request: { key: 'WEB-2', state: 'created' },
@@ -53,8 +58,15 @@ beforeEach(async () => {
   readModes = [];
   asked = [];
   calls = [];
+  refused = [];
+  refusedFails = false;
   api = createHttpApi({
     apiToken: TOKEN,
+    consoleApiToken: CONSOLE_TOKEN,
+    onRoleRefused: async (r) => {
+      refused.push(r);
+      if (refusedFails) throw new Error('log down');
+    },
     owner: OWNER,
     log: quiet,
     verifyUser: async (t) => {
@@ -102,12 +114,12 @@ afterEach(async () => {
   await api.close();
 });
 
-async function send(name: HttpActionName, body: unknown, userToken?: string) {
+async function send(name: HttpActionName, body: unknown, userToken?: string, token = TOKEN) {
   const res = await fetch(`${url}${ACTIONS[name].path}`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: `Bearer ${TOKEN}`,
+      authorization: `Bearer ${token}`,
       ...(userToken ? { [USER_TOKEN_HEADER]: userToken } : {}),
     },
     body: JSON.stringify(body),
@@ -346,5 +358,62 @@ describe('switch-on sweep: request, retry, close and onboard read the role table
     expect((await send('retry', { key: 'NEW-1' }, 'ghu_alice')).json.error?.rule).toBe('role-none');
     expect(calls).toHaveLength(1);
     expect(asked).toEqual([]);
+  });
+});
+
+describe('SA-7: a gate refusal is handed on for its run-log row (owner decision D3)', () => {
+  it('a console pause by a writer: refused as before, with the control role it was judged on', async () => {
+    rolesOn = true;
+    roles = { control: 'write' };
+    const r = await send('pause', {}, 'ghu_alice', CONSOLE_TOKEN);
+    expect(r.status).toBe(422);
+    expect(r.json.error?.rule).toBe('role-too-low');
+    expect(calls).toEqual([]);
+    expect(refused).toEqual([
+      {
+        forgeId: ALICE.id,
+        action: 'pause',
+        input: {},
+        door: 'console',
+        refusal: expect.objectContaining({ rule: 'role-too-low' }),
+        judged: { scope: 'control', role: 'write' },
+      },
+    ]);
+  });
+
+  it('a CLI kill of one item: the item’s app and role', async () => {
+    rolesOn = true;
+    roles = { web: 'triage' };
+    expect((await send('kill', { key: 'WEB-1' }, 'ghu_alice')).status).toBe(422);
+    expect(refused).toEqual([
+      expect.objectContaining({
+        action: 'kill',
+        input: { key: 'WEB-1' },
+        door: 'cli',
+        judged: { scope: 'app', app: 'web', role: 'triage' },
+      }),
+    ]);
+  });
+
+  it('a failing hook changes nothing: the same refusal, no handler run', async () => {
+    rolesOn = true;
+    refusedFails = true;
+    roles = { control: 'write' };
+    const r = await send('pause', {}, 'ghu_alice');
+    expect(r.status).toBe(422);
+    expect(r.json.error?.rule).toBe('role-too-low');
+    expect(refused).toHaveLength(1);
+    expect(calls).toEqual([]);
+  });
+
+  it('nothing is handed on with the switch off, for a pass, or for the owner’s stop that went ahead', async () => {
+    roles = { control: 'write' };
+    expect((await send('pause', {}, 'ghu_alice')).status).toBe(200);
+    rolesOn = true;
+    roles = { control: 'maintain' };
+    expect((await send('pause', {}, 'ghu_alice')).status).toBe(200);
+    roles = { control: 'unreadable', web: 'unreadable', api: 'unreadable' };
+    expect((await send('pause', {}, 'ghu_owner')).status).toBe(200);
+    expect(refused).toEqual([]);
   });
 });
