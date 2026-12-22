@@ -351,6 +351,29 @@ d('RV-7: approve and requestChanges', { timeout: 20_000 }, () => {
       );
     });
 
+    it('8. self-review: an asker the store cannot name means admin only', async () => {
+      switchOn();
+      const askerId = (await db.store.personId(STRANGER.id)).id;
+      const { item, head } = await inReview({ requester: askerId });
+      vi.spyOn(h.ctx.store, 'forgeIdOf').mockResolvedValue(null);
+      await refusedWith(handlers.approve(approveInput(item.key, head, WRITER), consoleCaller()), 'self-review');
+      expect(h.forge.reviewSubmitCalls).toBe(0);
+      expect((await handlers.approve(approveInput(item.key, head, owner), consoleCaller())).state).toBe('approved');
+    });
+
+    it("7. role-owner-only: an item with no recorded asker is the owner's alone", async () => {
+      switchOn();
+      const { item, head } = await inReview();
+      const read = h.ctx.store.getWorkItemByKey.bind(h.ctx.store);
+      vi.spyOn(h.ctx.store, 'getWorkItemByKey').mockImplementation(async (key) => {
+        const it = await read(key);
+        return it ? { ...it, requesterId: null } : it;
+      });
+      await refusedWith(handlers.approve(approveInput(item.key, head, WRITER), consoleCaller()), 'role-owner-only');
+      expect((await lastRefusal())?.data).toMatchObject({ action: 'approve', check: 'not-owner' });
+      expect(h.forge.reviewSubmitCalls).toBe(0);
+    });
+
     it('9. head-moved: the card showed another head, or the branch moved on GitHub', async () => {
       const { item, head, run } = await inReview();
       const old = 'e'.repeat(40);
@@ -399,10 +422,24 @@ d('RV-7: approve and requestChanges', { timeout: 20_000 }, () => {
       expect(out).toMatchObject({ reviewId: done.id, adopted: true, state: 'approved' });
       expect(out.url).toBe(`https://github.com/${h.repo.owner}/${h.repo.name}/pull/${n}#pullrequestreview-${done.id}`);
       expect(h.forge.reviewSubmitCalls).toBe(0);
+      // A second click adopts the same review again: still one review.submitted row for it.
+      expect((await handlers.approve(approveInput(item.key, head, owner), consoleCaller())).adopted).toBe(true);
+      const submitted = async () =>
+        (await db.store.listLog({ workItemId: item.id })).filter((r) => r.event === 'review.submitted');
+      expect(await submitted()).toHaveLength(1);
       // A later request for changes is the latest: an approval is then a new one, not the old one adopted.
       h.forge.addReview(h.repo, n, { authorId: owner.id, state: 'changes_requested', commitSha: head, body: 'x' });
       const again = await handlers.approve(approveInput(item.key, head, owner), consoleCaller());
       expect(again.adopted).toBe(false);
+      expect(h.forge.reviewSubmitCalls).toBe(1);
+      expect(await submitted()).toHaveLength(2);
+    });
+
+    it("11. adopt only the person's own review: another author's approval on the head is not theirs", async () => {
+      const { item, head, n } = await inReview();
+      h.forge.addReview(h.repo, n, { authorId: WRITER.id, state: 'approved', commitSha: head });
+      const out = await handlers.approve(approveInput(item.key, head, owner), consoleCaller());
+      expect(out.adopted).toBe(false);
       expect(h.forge.reviewSubmitCalls).toBe(1);
     });
 
@@ -507,8 +544,11 @@ d('RV-7: approve and requestChanges', { timeout: 20_000 }, () => {
         'bad-nonce',
       );
     }
-    await refusedWith(handlers.approve(approveInput(item.key, head, owner), consoleCaller()), 'rate-limited');
+    const limited = approveInput(item.key, head, owner);
+    await refusedWith(handlers.approve(limited, consoleCaller()), 'rate-limited');
     h.clock.advance(REVIEW_SUBMIT_LIMIT.windowMs + 1);
+    // The limited call spent its nonce (§5.3 step 5: whatever follows).
+    await refusedWith(handlers.approve(limited, consoleCaller()), 'bad-nonce');
     expect((await handlers.approve(approveInput(item.key, head, owner), consoleCaller())).state).toBe('approved');
   });
 

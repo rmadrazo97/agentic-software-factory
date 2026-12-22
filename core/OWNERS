@@ -106,6 +106,10 @@ packages/service/src/intake/**                  WP-11   standard
 packages/service/src/run/**                     WP-12   full
 packages/service/src/publish/**                 WP-13   full
 packages/service/src/review/**                  WP-14   standard
+# Reviews from the console (spec SA/RV RV-7): a person's own GitHub review, sent with their token.
+# These rows are more specific than review/** above, and the specific row wins.
+packages/service/src/review/submit.ts           RV      full
+packages/service/src/review/submit.test.ts      RV      full
 packages/service/src/gates/**                   WP-14   full
 packages/service/src/raise/**                   V5-6    full
 # The crash sweep (plan-v0.3 V3-13), observation (plan-v0.4 V4-6 to V4-8) and the curator's
@@ -119,9 +123,6 @@ packages/service/src/skills-catalogue/**        SKT     standard
 packages/service/src/machines/**                MACH    full
 packages/service/src/agents/**                  AGT     standard
 packages/service/src/access-view/**             SA      full
-# Reviews from the console (spec SA/RV RV-7): a person's own GitHub review, sent with their token.
-packages/service/src/review/submit.ts           RV      full
-packages/service/src/review/submit.test.ts      RV      full
 e2e/**                                          WP-15   standard
 scripts/poc-setup.sh                            WP-16   standard
 scripts/poc.sh                                  WP-16   standard

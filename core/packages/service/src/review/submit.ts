@@ -241,18 +241,18 @@ async function submit(
     if (e instanceof ForgeError && e.code !== 'bad-token') ctx.log.warn('review.submit.forge_error', { code: e.code });
     throw await unverified('bad-token');
   }
-  if (overLimit(person.id)) {
-    ctx.log.warn('review.submit.limited', { action });
-    throw new ApiError('refused', 'too many reviews from the console; wait a minute', 'rate-limited');
-  }
 
-  // 5. The nonce: spent now, whatever follows.
+  // 5. The nonce: spent now, whatever follows (a rate-limited call too).
   const on = rolesOn(ctx);
   const taken = decisionNoncesOf(ctx).take(
     input.nonce,
     ctx.clock.now(),
     (b) => b.key === input.key && b.door === 'console' && nonceFitsHead(b, input.headSha),
   );
+  if (overLimit(person.id)) {
+    ctx.log.warn('review.submit.limited', { action });
+    throw new ApiError('refused', 'too many reviews from the console; wait a minute', 'rate-limited');
+  }
   if (taken === null || !nonceFitsPerson(taken.person, person.id, on)) throw await refuseFor(person.id, 'bad-nonce');
 
   // 6. A run in review: waiting on CI or review, with a pull request and a head.
@@ -359,17 +359,25 @@ async function submit(
     }
   }
 
-  // 13. The audit row: the person at the console door. No note, no token.
-  await ctx.store.appendLog({
-    event: 'review.submitted',
-    data: { reviewId: sent.id, state, headSha: head, adopted: adopt !== null, ...(access ? { access } : {}) },
-    workItemId: item.id,
-    runId: run.id,
-    stepId: null,
-    decision: 'info',
-    reason: null,
-    actor,
-  });
+  // 13. The audit row: the person at the console door. No note, no token. An adopted review that
+  // already has its row (a second click on the same head) is not listed twice.
+  const logged =
+    adopt !== null &&
+    (await ctx.store.listLog({ runId: run.id })).some(
+      (r) => r.event === 'review.submitted' && (r.data as { reviewId?: unknown } | null)?.reviewId === sent.id,
+    );
+  if (!logged) {
+    await ctx.store.appendLog({
+      event: 'review.submitted',
+      data: { reviewId: sent.id, state, headSha: head, adopted: adopt !== null, ...(access ? { access } : {}) },
+      workItemId: item.id,
+      runId: run.id,
+      stepId: null,
+      decision: 'info',
+      reason: null,
+      actor,
+    });
+  }
   ctx.log.info('review.submitted', { action, adopted: adopt !== null });
 
   // 14. What happens next (the poller's to do).
