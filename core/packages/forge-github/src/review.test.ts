@@ -275,6 +275,18 @@ describe('submitReview (RV-4)', () => {
     expect(statuses).toEqual([404, 403]);
   });
 
+  it('another 403 (an SSO or IP allow-list, a blocked person) is review-rejected, not not-accessible', async () => {
+    const e = await setup();
+    const { n, head } = await openPr(e);
+    for (const message of ['Resource protected by organization SAML enforcement.', 'Forbidden']) {
+      e.emu.fail({ method: 'POST', path: /\/pulls\/\d+\/reviews$/, status: 403, body: { message } });
+      expect(
+        await codeOf(e.forge.submitReview(e.repo, n, { token: REVIEW_TOKEN, event: 'APPROVE', commitSha: head })),
+        message,
+      ).toBe('review-rejected');
+    }
+  });
+
   it('a token of another client cannot post: the identity token gets not-accessible, an unknown one bad-token', async () => {
     const e = await setup();
     const { n, head } = await openPr(e);

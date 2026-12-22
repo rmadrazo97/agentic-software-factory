@@ -129,11 +129,16 @@ function isReviewTokenShape(t: unknown): t is string {
   return typeof t === 'string' && TOKEN_RE.test(t) && t.startsWith(REVIEW_TOKEN_PREFIX);
 }
 
+/** Console reviews (RV-4): how long one call with a person's review token may take before it is dropped. */
+const REVIEW_CALL_TIMEOUT_MS = 30_000;
+
 /**
  * Console reviews (RV-4): a failed `POST .../reviews` with the person's token, as a fixed-text
- * `ForgeError`. 401: the token. A rate limit. 422: GitHub refused the review. 403 or 404 (the pull
- * request was just read with the App's token, so it exists): the review App cannot reach the
- * repository. Anything else, a network failure or a timeout: `unavailable`.
+ * `ForgeError`. 401: the token. A rate limit. 422: GitHub refused the review. 404, or 403 "Resource
+ * not accessible by integration" (the pull request was just read with the App's token, so it
+ * exists): the review App cannot reach the repository. Any other 403 (an SSO or IP allow-list, a
+ * blocked person, access lost): GitHub refused the review. Anything else, a network failure or the
+ * timeout: `unavailable`.
  */
 function reviewFailure(e: unknown): ForgeError {
   const s = statusOf(e);
@@ -141,9 +146,10 @@ function reviewFailure(e: unknown): ForgeError {
   if (isHttpFailure(e) && isRateLimited(e))
     return new ForgeError('rate-limited', 'GitHub: POST review was rate limited');
   if (s === 422) return new ForgeError('review-rejected', 'GitHub: the review was refused');
-  if (s === 403 || s === 404) {
+  if (s === 404 || (s === 403 && /^Resource not accessible by integration/i.test(githubMessage(e)))) {
     return new ForgeError('not-accessible', 'GitHub: the review App cannot reach the repository');
   }
+  if (s === 403) return new ForgeError('review-rejected', 'GitHub: the review was refused');
   return new ForgeError('unavailable', `GitHub: POST review failed${s === null ? '' : ` (HTTP ${s})`}`);
 }
 
@@ -924,7 +930,7 @@ export class GitHubForge implements Forge {
   /**
    * Console reviews (RV-4): the twin of `verifyUserSession` for the review client. The token must be
    * a GitHub App user token (`ghu_`) of the configured review App. Local first: the prefix, sane
-   * characters. Then one `GET /user` with it, no retry. Refused (`bad-token`) on any failure: when no
+   * characters. Then one `GET /user` with it, no retry, dropped after 30 s. Refused (`bad-token`) on any failure: when no
    * review client is configured (without a call), when GitHub does not name the client
    * (`x-oauth-client-id` missing: fail closed), names another one (the factory App, the identity
    * client and the remote door client included), or reports any OAuth scope. A review token is never
@@ -938,7 +944,10 @@ export class GitHubForge implements Forge {
     if (!isReviewTokenShape(reviewToken)) throw bad();
     let res: Awaited<ReturnType<Kit['rest']['users']['getAuthenticated']>>;
     try {
-      res = await this.userKit.rest.users.getAuthenticated({ headers: { authorization: `token ${reviewToken}` } });
+      res = await this.userKit.rest.users.getAuthenticated({
+        headers: { authorization: `token ${reviewToken}` },
+        request: { signal: AbortSignal.timeout(REVIEW_CALL_TIMEOUT_MS) },
+      });
     } catch {
       throw bad();
     }
@@ -958,7 +967,7 @@ export class GitHubForge implements Forge {
   /**
    * Console reviews (RV-4): `POST /repos/{o}/{r}/pulls/{n}/reviews` with the person's review token,
    * `commit_id` = `i.commitSha` and `event` APPROVE or REQUEST_CHANGES, once (no retry, no
-   * throttling queue holding the token). The note is sent as written: never cut (it goes out under
+   * throttling queue holding the token, dropped after 30 s). The note is sent as written: never cut (it goes out under
    * the person's name), refused when over GitHub's limit. Before it, one read of the pull request with
    * the App's own token: missing is `not-found`, not open is `review-rejected`; so a later 404 on the
    * person's call means their review App cannot see the repository (`not-accessible`, as a 403
@@ -992,6 +1001,7 @@ export class GitHubForge implements Forge {
         event: i.event,
         ...(body !== '' ? { body } : {}),
         headers: { authorization: `token ${i.token}` },
+        request: { signal: AbortSignal.timeout(REVIEW_CALL_TIMEOUT_MS) },
       }));
     } catch (e) {
       // Fixed text only: Octokit's error holds the request, with the token and the note.
