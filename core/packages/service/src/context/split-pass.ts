@@ -35,7 +35,7 @@ import type { ServiceContext } from '../context.js';
 import { failedPrsMerged } from '../intake/failed-pr-merged.js';
 import { errorName, runRow } from '../review/steps.js';
 import { takenBackBy } from '../undo/taken-back.js';
-import { type RunSplit, splitFinished, splitSettingOn } from './split-facts.js';
+import { inBatches, type RunSplit, splitFinished, splitSettingOn } from './split-facts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Merged heads kept in memory before the map starts again (a bound, not a cache policy). */
@@ -89,10 +89,16 @@ export async function contextSplitPass(
   const now = ctx.clock.now();
   const live = [...splits.values()].filter((s) => s.held !== null && !splitFinished(s));
   if (live.length === 0) return;
-  const runs = new Map((await ctx.store.getRuns(live.map((s) => s.runId))).map((r) => [r.id, r]));
-  const items = new Map(
-    (await ctx.store.getWorkItems([...new Set([...runs.values()].map((r) => r.workItemId))])).map((i) => [i.id, i]),
+  const runs = new Map(
+    (
+      await inBatches(
+        live.map((s) => s.runId),
+        (ids) => ctx.store.getRuns(ids),
+      )
+    ).map((r) => [r.id, r]),
   );
+  const itemIds = [...new Set([...runs.values()].map((r) => r.workItemId))];
+  const items = new Map((await inBatches(itemIds, (ids) => ctx.store.getWorkItems(ids))).map((i) => [i.id, i]));
   const gone = takenBackBy(await ctx.store.mergedUndos());
   const facts: Facts[] = [];
   for (const split of live) {

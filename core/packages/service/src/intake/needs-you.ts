@@ -39,7 +39,7 @@ import {
 } from '@asf/api';
 import type { RaisedNeedsYou } from '@asf/raise';
 // V1 plan, item 4
-import { readSplits, splitNeedsYou } from '../context/split-facts.js';
+import { inBatches, readSplits, splitNeedsYou, splitWait } from '../context/split-facts.js';
 import type { Caller, LaneReads, ServiceContext } from '../context.js';
 import { ACCOUNTABLE_LEVEL } from '../people/levels.js';
 import { failedText, handOverField, handOverOf } from '../review/hand-over.js';
@@ -436,9 +436,13 @@ async function contextPrRows(
   now: Date,
   agentBriefs: boolean,
 ): Promise<{ rows: Row<'context-pr'>[]; missing: boolean }> {
-  const splits = [...(await readSplits(ctx.store, now)).values()];
+  // The rows alone first: only a run whose wait is past its time, or whose notes were lost, is read.
+  const splits = [...(await readSplits(ctx.store, now)).values()].filter((s) => splitWait(s, now) !== null);
   if (splits.length === 0) return { rows: [], missing: false };
-  const runs = await ctx.store.getRuns(splits.map((s) => s.runId));
+  const runs = await inBatches(
+    splits.map((s) => s.runId),
+    (ids) => ctx.store.getRuns(ids),
+  );
   const byId = new Map(runs.filter((r) => app === undefined || r.app === app).map((r) => [r.id, r]));
   if (byId.size === 0) return { rows: [], missing: false };
   const gone = takenBackBy(await ctx.store.mergedUndos());

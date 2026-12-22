@@ -164,11 +164,25 @@ export function splitRememberState(
 }
 
 /**
- * Whether a split run's notes need a person (3.7): `open`, its context pull request has been open
- * longer than `CONTEXT_SPLIT_NEEDS_YOU_DAYS` and neither merged nor ended; `lost`, its notes could
- * not be held. A `lost` row leaves needs-you when the loss is older than `CONTEXT_SPLIT_WINDOW_DAYS`
- * (by then the recent note would have expired anyway), or when the item was cancelled (its pull
- * request closed unmerged: there is nothing to remember) or taken back. Null: nothing to say.
+ * What the rows alone say about a person (3.7), before any run or item is read: `open`, the context
+ * pull request has been open longer than `CONTEXT_SPLIT_NEEDS_YOU_DAYS` and neither merged nor ended;
+ * `lost`, the notes could not be held, in the last `CONTEXT_SPLIT_WINDOW_DAYS` (by then the recent
+ * note would have expired anyway). Null: nothing to say, whatever the item is.
+ */
+export function splitWait(s: RunSplit, now: Date): { state: 'open' | 'lost'; since: Date } | null {
+  if (s.lost !== null) {
+    if (now.getTime() - s.lost.at.getTime() > CONTEXT_SPLIT_WINDOW_DAYS * DAY_MS) return null;
+    return { state: 'lost', since: s.lost.at };
+  }
+  if (s.opened === null || s.merged !== null || s.ended !== null) return null;
+  if (now.getTime() - s.opened.at.getTime() <= CONTEXT_SPLIT_NEEDS_YOU_DAYS * DAY_MS) return null;
+  return { state: 'open', since: s.opened.at };
+}
+
+/**
+ * Whether a split run's notes need a person (3.7): `splitWait`, except that a `lost` row also leaves
+ * needs-you when the item was cancelled (its pull request closed unmerged: there is nothing to
+ * remember) or taken back. Null: nothing to say.
  */
 export function splitNeedsYou(
   s: RunSplit,
@@ -176,12 +190,20 @@ export function splitNeedsYou(
   takenBack: boolean,
   now: Date,
 ): { state: 'open' | 'lost'; since: Date } | null {
-  if (s.lost !== null) {
-    if (item.state === 'cancelled' || takenBack) return null;
-    if (now.getTime() - s.lost.at.getTime() > CONTEXT_SPLIT_WINDOW_DAYS * DAY_MS) return null;
-    return { state: 'lost', since: s.lost.at };
-  }
-  if (s.opened === null || s.merged !== null || s.ended !== null) return null;
-  if (now.getTime() - s.opened.at.getTime() <= CONTEXT_SPLIT_NEEDS_YOU_DAYS * DAY_MS) return null;
-  return { state: 'open', since: s.opened.at };
+  const wait = splitWait(s, now);
+  if (wait?.state === 'lost' && (item.state === 'cancelled' || takenBack)) return null;
+  return wait;
+}
+
+/** The most IDs one batched store read takes (`StoreQueries.getRuns`, `getWorkItems`). */
+export const BATCH_READ_MAX = 1000;
+
+/** `read` over `ids` in batches of `BATCH_READ_MAX`, the answers joined. */
+export async function inBatches<T>(
+  ids: readonly string[],
+  read: (ids: readonly string[]) => Promise<T[]>,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += BATCH_READ_MAX) out.push(...(await read(ids.slice(i, i + BATCH_READ_MAX))));
+  return out;
 }
