@@ -80,7 +80,7 @@ export async function handleAnswer(
   if (!item) throw new ApiError('not-found', 'no such item');
   if (caller.door === 'console') {
     // The nonce is for this item (a parked run has no draft: `(key, null, null)`; with a draft
-    // shown, it must still be the latest), then the proof age, the token and the owner.
+    // shown, it must still be the latest), then the token, the nonce's person and the owner.
     const latest = await ctx.store.getLatestBrief(item.id);
     const draft = latest?.status === 'draft' ? latest : null;
     caller = (

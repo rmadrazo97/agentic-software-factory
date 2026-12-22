@@ -33,7 +33,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
   - `accept` and `adjust` still need an item the owner asked for (`mayAccept`), and `answer` and `retry` refuse any item whose requester is not the owner. So with the switch on, a request filed by anyone but the owner can be accepted by nobody, the owner included.
   - The CLI and the console cannot see the switch or the roles yet (`ConfigView` and `whoami` carry neither).
   - Merge still needs the configured owner's approval. Counting other approvals that the ruleset accepts is plan item 11.
-  - A console decision still needs a sign-in under 8 hours old. Binding the nonce to the person is plan item 15.
+  - The console asks `status` with no person, so with the switch on every console decision is `bad-nonce` until the console sends the signed-in person's token on `status` (plan item 16).
   - Nobody has checked that the factory App's installation token gets the `user.permissions` booleans and the collaborator 204. If it does not, every role reads as none and the owner's own runs park.
   - A legacy control tree cannot set `access`, so it needs an OFS migration first.
   - Whether another account can sign in through a private sign-in App is untested, so keep the App public.
