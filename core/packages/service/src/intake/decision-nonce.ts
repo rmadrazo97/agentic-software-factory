@@ -81,8 +81,8 @@ export interface DecisionNonces {
    */
   issue(b: NonceBinding, now: Date, person?: NoncePerson): string;
   /**
-   * Consumes `nonce` and says whether it was live and bound to exactly `b` (its head included). A nonce is gone after
-   * this call, whatever the answer: it can never be presented twice.
+   * Consumes `nonce` and says whether it was live and bound to exactly `b` (its head included).
+   * A nonce is gone after this call, whatever the answer: it can never be presented twice.
    */
   consume(nonce: string, b: NonceBinding, now: Date): boolean;
   /**
