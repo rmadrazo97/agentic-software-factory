@@ -133,6 +133,12 @@ export interface FakeForgeOptions {
    * ruleset check itself.
    */
   mergeGuard?: boolean;
+  /**
+   * Remote MCP door (spec 5.2): whether a remote door client is configured (GitHubForge's
+   * `remoteDoorClientId`). Default true. False models the door off: every `remote-door` check is
+   * refused without a call, whatever tokens were added.
+   */
+  remoteDoor?: boolean;
 }
 
 export const FAKE_DEFAULT_RULES: BranchRules = {
@@ -189,6 +195,8 @@ export class FakeForge implements Forge {
   readonly statusWrites: FakeStatusWrite[] = [];
   /** v0.5: whether `merge` checks the owner's approval on the head (`FakeForgeOptions.mergeGuard`). */
   mergeGuard: boolean;
+  /** Remote MCP door: whether a remote door client is configured (`FakeForgeOptions.remoteDoor`). */
+  readonly remoteDoor: boolean;
   /** v0.5: every merge the guard refused (a test asserts this stays empty). */
   readonly mergeGuardTrips: { repo: Repo; prNumber: number }[] = [];
   /** v0.5: every merge that went through, in order (inv-43: one call site, owner-approved heads only). */
@@ -201,6 +209,7 @@ export class FakeForge implements Forge {
     this.appId = opts.appId ?? 900001;
     this.now = opts.now ?? (() => new Date());
     this.mergeGuard = opts.mergeGuard ?? true;
+    this.remoteDoor = opts.remoteDoor ?? true;
   }
 
   // ---- scripting (tests and e2e) ----
@@ -885,11 +894,15 @@ export class FakeForge implements Forge {
     userToken: string,
     o?: { client?: UserSessionClient },
   ): Promise<{ login: string; id: number }> {
-    this.verifyCalls += 1;
     const client = o?.client ?? 'identity';
+    // Refused without a call, as GitHubForge does: an unknown client, or the remote door when off.
     if (client !== 'identity' && client !== 'remote-door') {
       throw new ForgeError('bad-token', 'the user session was not accepted');
     }
+    if (client === 'remote-door' && !this.remoteDoor) {
+      throw new ForgeError('bad-token', 'the user session was not accepted');
+    }
+    this.verifyCalls += 1;
     const u = typeof userToken === 'string' && userToken ? this.users.get(userToken) : undefined;
     if (!u || u.client !== client) throw new ForgeError('bad-token', 'the user session was not accepted');
     if (u.expiresAt !== null && u.expiresAt.getTime() <= this.now().getTime()) {

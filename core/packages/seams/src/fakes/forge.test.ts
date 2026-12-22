@@ -279,6 +279,25 @@ describe('FakeForge scripting', () => {
         code: 'bad-token',
       });
     });
+
+    it('remote MCP door: an unknown client, or the door off, is refused without a call', async () => {
+      const forge = new FakeForge();
+      forge.addUser('ghu_rd', forge.owner, { client: 'remote-door' });
+      await expect(forge.verifyUserSession('ghu_rd', { client: 'factory' as never })).rejects.toMatchObject({
+        code: 'bad-token',
+      });
+      expect(forge.verifyCalls).toBe(0);
+      const off = new FakeForge({ remoteDoor: false });
+      off.addUser('ghu_rd', off.owner, { client: 'remote-door' });
+      off.addUser('gho_id', off.owner);
+      await expect(off.verifyUserSession('ghu_rd', { client: 'remote-door' })).rejects.toMatchObject({
+        code: 'bad-token',
+      });
+      expect(off.verifyCalls).toBe(0);
+      // The identity path does not depend on the remote door.
+      await expect(off.verifyUserSession('gho_id')).resolves.toEqual(off.owner);
+      expect(off.verifyCalls).toBe(1);
+    });
   });
 
   describe('RV-3: console reviews', () => {
