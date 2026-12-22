@@ -283,6 +283,11 @@ describe('designProblem and request.input.design', () => {
     expect(designProblem(designBody('<a href=\u00A0"#x">x</a>'))).not.toBeNull();
     expect(designProblem(designBody('<img src=\u00A0"data:image/png;base64,AA==">'))).not.toBeNull();
     expect(designProblem(designBody('<a href="#x">x</a>'))).toBeNull();
+    // Nor is it a separator a handler can hide behind: still refused, in a design and in a visual.
+    expect(designProblem(designBody('<a href="#x"\u00A0onclick="x()">x</a>'))).not.toBeNull();
+    expect(designProblem(designBody('<p\u00A0onclick="x()">x</p>'))).not.toBeNull();
+    expect(visualProblem(html('<p\u00A0onclick="x()">x</p>'))).not.toBeNull();
+    expect(visualProblem(html('<a href="#x"\u00A0onclick="x()">x</a>'))).not.toBeNull();
   });
 
   it('NP-D1b: designBody is linear in the number of comments', () => {
