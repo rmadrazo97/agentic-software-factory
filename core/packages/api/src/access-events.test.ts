@@ -27,13 +27,14 @@ const BEFORE: Record<(typeof ACCESS_EVENTS)[number], Record<string, unknown>> = 
   'request.refused': { requesterId: null, check: 'not-owner' },
   'factory.paused': { killLive: false },
   'factory.resumed': {},
+  'review.submitted': { reviewId: 7, state: 'approved', headSha: HEAD, adopted: false },
 };
 
 const APP_ACCESS = { scope: 'app', app: 'shop', role: 'write', level: 'build', source: 'repo-role' } as const;
 const OWNER_ACCESS = { scope: 'control', role: null, level: 'ship', source: 'owner' } as const;
 
 describe('A3: access on decision and refusal rows', () => {
-  it('lists the nine events of §4.5, each one a run-log event', () => {
+  it('lists the nine events of §4.5 and review.submitted (RV-2), each one a run-log event', () => {
     expect([...ACCESS_EVENTS].sort()).toEqual(
       [
         'brief.accepted',
@@ -44,6 +45,7 @@ describe('A3: access on decision and refusal rows', () => {
         'factory.resumed',
         'item.cancelled',
         'request.refused',
+        'review.submitted',
         'run.answered',
       ].sort(),
     );
