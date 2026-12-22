@@ -10,7 +10,7 @@ const loaded = vi.hoisted(() => ({ count: 0, passes: 0 }));
 vi.mock('./split-pass.js', () => {
   loaded.count += 1;
   return {
-    newSplitPassMemory: () => ({ mergedHead: new Map() }),
+    newSplitPassMemory: () => ({ codePr: new Map(), handChecked: new Map(), moved: new Map(), closedOurs: new Map() }),
     contextSplitPass: async () => {
       loaded.passes += 1;
     },

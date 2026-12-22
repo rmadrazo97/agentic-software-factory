@@ -224,21 +224,50 @@ describe('context split pass: open after the code merged (3.3)', () => {
     expect(w.rows('context.split')).toHaveLength(0);
   });
 
-  it('a branch head other than the held one opens none', async () => {
+  it('a branch head other than the held one opens none; seen on two passes, the notes are lost (3.2, 3.7)', async () => {
     const w = await world();
     const r = await w.heldRun();
     await w.f.pushAs(REPO, r.branch, { authorId: 99, files: { 'context/recent/x.md': 'pushed by someone\n' } });
     await w.pass();
     expect(await w.openContextPrs()).toHaveLength(0);
     expect(w.logs.some((l) => l.event === 'context.split_waiting' && l.fields?.why === 'head-moved')).toBe(true);
+    // One sight may be a push in flight: no row yet. The second ends the split, so needs-you shows it.
+    expect(w.rows('context.held_lost')).toHaveLength(0);
+    await w.pass();
+    expect(w.rows('context.held_lost').map((x) => x.data)).toEqual([{ reason: 'head-moved' }]);
+    await w.pass();
+    expect(w.rows('context.held_lost')).toHaveLength(1);
+    expect(await w.openContextPrs()).toHaveLength(0);
   });
 
-  it('a run that ended more than 30 days ago opens none', async () => {
+  it('a merged run that ended more than 30 days ago opens none and ends expired, once (3.7)', async () => {
     const w = await world();
     await w.heldRun({ endedDaysAgo: 31 });
     await w.pass();
+    await w.pass();
     expect(await w.openContextPrs()).toHaveLength(0);
+    expect(w.rows('context.split_ended').map((x) => x.data)).toEqual([{ reason: 'expired' }]);
   });
+
+  it('a run not known merged that ended more than 30 days ago gets no row', async () => {
+    const w = await world();
+    await w.heldRun({ merge: 'closed', endedDaysAgo: 31 });
+    await w.pass();
+    expect(w.rows('context.split_ended')).toHaveLength(0);
+  });
+
+  it('hand merges: past the lookup cap, the least recently read go first, so none is starved (11)', async () => {
+    const w = await world();
+    for (let i = 0; i < 12; i++) await w.heldRun({ merge: 'none', runState: 'failed', itemState: 'failed' });
+    await w.heldRun({ runState: 'failed', itemState: 'failed' });
+    await w.pass();
+    expect(w.rows('context.split')).toHaveLength(0);
+    // One pass later the "not merged" answers have expired; the three not yet read go first.
+    w.clock.now = new Date(w.clock.now.getTime() + 5 * 60 * 1000);
+    await w.pass();
+    expect(w.rows('context.split')).toHaveLength(1);
+    expect(await w.openContextPrs()).toHaveLength(1);
+  }, 120_000);
 
   it('an open that fails once succeeds on a later pass (10)', async () => {
     const w = await world();
@@ -340,6 +369,59 @@ describe('context split pass: take-back, close and merge by a person (3.6)', () 
     await w.f.mergeByOwner(REPO, open?.number as number, open?.headSha as string, 'notes');
     await w.pass();
     expect(w.rows('context.split_ended').map((x) => x.data)).toEqual([{ reason: 'merged-by-person' }]);
+  });
+});
+
+describe("context split pass: only the App's own pull request on the notes branch counts", () => {
+  const STRANGER = 4242;
+
+  it("a stranger's closed pull request on the branch is not a decline: the App opens its own", async () => {
+    const w = await world();
+    const r = await w.heldRun();
+    const theirs = await w.f.openPrAs(REPO, { branch: r.branch, title: 'mine now', authorId: STRANGER });
+    await w.f.closePr(REPO, theirs.number);
+    await w.pass();
+    expect(w.rows('context.split_ended')).toHaveLength(0);
+    const open = await w.openContextPrs();
+    expect(open).toHaveLength(1);
+    expect(open[0]?.authorId).toBe(w.f.appId);
+    expect(w.rows('context.split').map((x) => (x.data as { pr: number }).pr)).toEqual([open[0]?.number]);
+  });
+
+  it("a stranger's merged pull request on the branch is not remembered", async () => {
+    const w = await world();
+    const r = await w.heldRun();
+    const theirs = await w.f.openPrAs(REPO, { branch: r.branch, title: 'mine now', authorId: STRANGER });
+    await w.f.mergeByOwner(REPO, theirs.number, r.ctxHead, 'theirs');
+    await w.pass();
+    expect(w.rows('context.split_ended')).toHaveLength(0);
+  });
+
+  it("a stranger's open pull request on the branch is never adopted: the notes wait, its text untouched", async () => {
+    const w = await world();
+    const r = await w.heldRun();
+    const theirs = await w.f.openPrAs(REPO, { branch: r.branch, title: 'mine now', authorId: STRANGER, body: 'b' });
+    await w.pass();
+    await w.pass();
+    expect(w.rows('context.split')).toHaveLength(0);
+    expect(w.f.prText(REPO, theirs.number)).toEqual({ title: 'mine now', body: 'b' });
+    expect(w.logs.some((l) => l.event === 'context.split_waiting' && l.fields?.why === 'foreign-pr')).toBe(true);
+    // Closed by them: it says nothing, and the App opens its own.
+    await w.f.closePr(REPO, theirs.number);
+    await w.pass();
+    expect(w.rows('context.split_ended')).toHaveLength(0);
+    const open = await w.openContextPrs();
+    expect(open.map((p) => p.authorId)).toEqual([w.f.appId]);
+  });
+
+  it('an open pull request onto another base is never adopted', async () => {
+    const w = await world();
+    const r = await w.heldRun();
+    const theirs = await w.f.openPrAs(REPO, { branch: r.branch, title: 'x', authorId: w.f.appId });
+    w.f.setPrBase(REPO, theirs.number, 'release');
+    await w.pass();
+    expect(w.rows('context.split')).toHaveLength(0);
+    expect(w.logs.some((l) => l.event === 'context.split_waiting' && l.fields?.why === 'foreign-pr')).toBe(true);
   });
 });
 
