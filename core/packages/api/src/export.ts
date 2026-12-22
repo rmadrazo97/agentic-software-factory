@@ -621,6 +621,13 @@ export const EXPORT_MAP = {
   'notes.given': null,
   // Not exported (a count on the run's own log).
   'publish.notes_put_back': null,
+  // Context pull request split: not exported (codes, SHAs and numbers on the run's own log).
+  'context.split_decided': null,
+  'context.held': null,
+  'context.held_lost': null,
+  'context.split': null,
+  'context.merged': null,
+  'context.split_ended': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

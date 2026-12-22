@@ -402,6 +402,7 @@ const NEED_LABELS: Readonly<Record<NeedsYouRow['kind'], [string, string]>> = {
   'session-branch': ['branch without a pull request', 'branches without a pull request'],
   blocked: ['blocked run', 'blocked runs'],
   'level-wait': ['run waiting for a level', 'runs waiting for a level'],
+  'context-pr': ['notes pull request waiting', 'notes pull requests waiting'],
 };
 
 /** V1 plan, item 4: the service's sentence (ready, or why it needs a decision); '' from an older service. */
@@ -477,6 +478,14 @@ function needsYouRowLine(r: NeedsYouRow): string {
       return itemLine(r.key ?? '-', r.app, r.title, line(r.prUrl));
     case 'session-branch':
       return itemLine(r.key ?? '-', r.app, `branch ${r.branch}`, `open a pull request: ${line(r.branchUrl)}`);
+    // Context pull request split: a split run's notes that wait for a person.
+    case 'context-pr':
+      return itemLine(
+        r.key,
+        r.app,
+        r.title ?? 'notes',
+        r.state === 'lost' ? 'notes not held: not remembered' : `merge the notes: ${line(r.prUrl ?? '')}`,
+      );
   }
 }
 
