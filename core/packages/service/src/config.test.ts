@@ -109,6 +109,27 @@ describe('parseServiceConfig', () => {
     expect(codeOf(() => parseServiceConfig({ ...VALID, identityApp: { clientId: 'x', kind: 'pat' } }))).toBe('invalid');
   });
 
+  it('SA/RV H-1: takes a review App and a sign-in App slug; refuses a secret or a shared client', () => {
+    const V = { ...VALID, identityApp: { clientId: 'Iv23liIDENTITY', slug: 'octo-signin' } };
+    const c = parseServiceConfig({ ...V, reviewApp: { clientId: 'Iv23liREVIEW', slug: 'octo-review' } });
+    expect(c).toMatchObject({
+      identityApp: { clientId: 'Iv23liIDENTITY', kind: 'github-app', slug: 'octo-signin' },
+      reviewApp: { clientId: 'Iv23liREVIEW', slug: 'octo-review' },
+    });
+    expect(parseServiceConfig(VALID)).not.toHaveProperty('reviewApp');
+    for (const reviewApp of [
+      { clientId: 'Iv23liREVIEW', clientSecretPath: '/nonexistent/fake-review-secret' },
+      { clientId: 'Iv23liREVIEW', slug: 'Octo Review' },
+      { clientId: 'Iv1.abc123' },
+      { clientId: 'Iv23liIDENTITY' },
+    ]) {
+      expect(codeOf(() => parseServiceConfig({ ...V, reviewApp }))).toBe('invalid');
+    }
+    expect(codeOf(() => parseServiceConfig({ ...V, identityApp: { clientId: 'Iv23liIDENTITY', slug: '../x' } }))).toBe(
+      'invalid',
+    );
+  });
+
   it('v0.3 (request V3-16): takes the oauth block setup writes, never with the factory App as client', () => {
     const oauth = { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY', mode: 'direct' };
     const V = { ...VALID, identityApp: { clientId: 'Iv23liIDENTITY' } };
