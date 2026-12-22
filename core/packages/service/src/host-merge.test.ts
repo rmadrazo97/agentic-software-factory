@@ -84,6 +84,17 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     expect(mergeHostConfig(host(), APPLIED, HOME)).toEqual(legacy);
   });
 
+  it('SA/RV H-1: reviewApp and identityApp.slug go across as service.yaml has them', async () => {
+    const apps = {
+      identityApp: { clientId: 'Iv23liIDENTITY', slug: 'octo-signin' },
+      reviewApp: { clientId: 'Iv23liREVIEW', slug: 'octo-review' },
+    };
+    const d = await folder({ 'service.yaml': { ...LEGACY, ...apps } });
+    const legacy = await loadServiceConfig(join(d, 'service.yaml'), HOME);
+    expect(legacy).toMatchObject(apps);
+    expect(mergeHostConfig(host(apps), APPLIED, HOME)).toEqual(legacy);
+  });
+
   it('no enabled ask automation: Ask is off (fail closed)', () => {
     const { ask: _ask, ...rest } = APPLIED;
     expect(mergeHostConfig(host(), rest, HOME).deploy?.ask).toBe(false);
