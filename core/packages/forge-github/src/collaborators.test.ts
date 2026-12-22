@@ -111,6 +111,30 @@ describe('collaborators (spec SA §4.2)', () => {
     expect(listCalls(e)).toHaveLength(COLLABORATORS_LIMIT / 2);
   });
 
+  it('the bound is on rows read: a bot row or a duplicate never makes it read a fourth page', async () => {
+    const e = await setup({ pageSize: 100 });
+    const base = `${API}/repos/${OWNER.login}/${e.repo.name}/collaborators`;
+    const page = (p: number) =>
+      Array.from({ length: 100 }, (_, i) => row({ id: 6000 + (p - 1) * 100 + i, login: `p-${(p - 1) * 100 + i}` }));
+    const [p1, p2, p3] = [page(1), page(2), page(3)];
+    p2[0] = row({ type: 'Bot', id: 9999, login: 'helper' }); // no person: left out
+    p3[0] = p1[0] as ReturnType<typeof row>; // listed again as the list shifted: listed once
+    const pages = [p1, p2, p3];
+    for (const [i, body] of pages.entries()) {
+      e.emu.fail({
+        method: 'GET',
+        path: LIST,
+        status: 200,
+        body,
+        headers: { link: `<${base}?page=${i + 2}>; rel="next"` },
+      });
+    }
+    const got = await e.forge.collaborators(e.repo);
+    expect(listCalls(e)).toHaveLength(3);
+    expect(got.people).toHaveLength(298);
+    expect(got.more).toBe(true);
+  });
+
   it('is conditional: an unchanged list is answered 304 page by page', async () => {
     const e = await setup({ pageSize: 2 });
     addPeople(e, 2); // three people: a full page with a next link, then a short last page
