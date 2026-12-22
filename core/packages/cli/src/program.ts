@@ -243,6 +243,23 @@ const UNDO_HINTS: Readonly<Record<UndoErrorRule, string>> = {
   'undo-unreadable': 'say what should change, in your words: factory request "<text>"',
 };
 
+/**
+ * Parity review: what to do next after a `request --design` refusal (`DesignRefusalRule`). A saved
+ * web page often carries `<meta>`, `<link>` or comments, which the mock rules refuse. Fixed text.
+ */
+const DESIGN_FIX = 'nothing was created: fix the file and repeat, or send the request without --design';
+const DESIGN_HINTS: Readonly<Record<string, string>> = {
+  'design-html-meta': `the design has a <meta> tag (a saved page's <head> often does): remove it; ${DESIGN_FIX}`,
+  'design-html-link': `the design has a <link> tag (a stylesheet or icon): put the CSS in a <style> block; ${DESIGN_FIX}`,
+  'design-html-external-url': `the design has a URL attribute (src, href, …): a mock fetches and links nothing; ${DESIGN_FIX}`,
+  'design-hidden-text': `the design has hidden text (an <!-- comment -->, an invisible character or an odd end tag): remove it; ${DESIGN_FIX}`,
+  'design-too-large': `the design is over 32 KB; ${DESIGN_FIX}`,
+  'design-unavailable':
+    'a design needs the visual pack pinned (factory install --update); send the request without --design',
+};
+/** Any other `design-` rule: one of the HTML mock rules (docs/getting-started/07-optional-modules.md). */
+const DESIGN_OTHER_HINT = `the design breaks one of the HTML mock rules (the visual pack's Safety section); ${DESIGN_FIX}`;
+
 /** What to do next after a v0.2 refusal rule (§3.5); the service's message says what was found. */
 const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]: `the session diff touches a guardrail path: ${SESSION_HEAD_FIX}`,
@@ -266,7 +283,11 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
   if (e instanceof ApiError) {
     const what = `${e.code}${e.rule ? `/${e.rule}` : ''}`;
     deps.io.err(`factory: ${API_FAILURE.has(e.code) ? 'failed' : 'refused'} (${what}): ${line(e.message)}`);
-    const hint = e.rule ? REFUSAL_HINTS[e.rule] : undefined;
+    const hint = e.rule
+      ? (REFUSAL_HINTS[e.rule] ??
+        DESIGN_HINTS[e.rule] ??
+        (e.rule.startsWith('design-') ? DESIGN_OTHER_HINT : undefined))
+      : undefined;
     if (hint) deps.io.err(`factory: ${hint}`);
     return API_FAILURE.has(e.code) ? EXIT.error : EXIT.refused;
   }
@@ -357,8 +378,12 @@ export function buildProgram(
     .option('--app <name>', 'the app (default: the app whose repo is this folder’s origin)')
     .option('--wait', 'wait for triage and go on to accept')
     .option('--timeout <minutes>', 'how long --wait waits for triage', parseMinutes)
+    .option(
+      '--design <file>',
+      'your own static HTML mock (one page, at most 32 KB; no <meta>, <link>, comments or URLs), sent with the request',
+    )
     .action(
-      run(async (words: string[], o: { app?: string; wait?: boolean; timeout?: number }) =>
+      run(async (words: string[], o: { app?: string; wait?: boolean; timeout?: number; design?: string }) =>
         requestCommand(deps, (await api()).client, words, o),
       ),
     );

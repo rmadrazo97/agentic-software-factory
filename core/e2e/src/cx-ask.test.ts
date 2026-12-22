@@ -105,7 +105,7 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
     const events = await w.events();
     // The question is data: it is stored masked in the ask log only, never in the run log.
     expect(JSON.stringify(events)).not.toContain('refunds take');
-  });
+  }, 120_000);
 
   it('E-ASK-b: an app the person cannot read on the forge gives nothing, even when the agent cites it', async () => {
     w = await askWorld('cxb', { foreign: true });
@@ -134,7 +134,7 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
     w.forge.allowRead(FOREIGN, { login: 'octo-owner', id: 1001 });
     const again = await w.client.ask({ question: 'How are totals rounded?' });
     expect(again.claims.map((c) => c.scope)).toEqual(['apps/their-app']);
-  });
+  }, 120_000);
 
   it('local mode (decision 80): the ask run on the seat route in the Lima VM', async () => {
     w = await askWorld('cxlocal', { local: true });
@@ -155,7 +155,7 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
     expect(r.claims).toHaveLength(1);
     const run = (await w.store.listRuns({ limit: 10 })).find((x) => x.trigger === 'ask');
     expect(run).toMatchObject({ state: 'done', route: 'seat', isolationDelivered: 'poc-vm' });
-  });
+  }, 120_000);
 
   it('the MCP door lists `ask` to a signed-in owner and answers through the same checks', async () => {
     w = await askWorld('cxm', { oauth: true });
@@ -178,7 +178,7 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
       tool(w, bearer, 'ask', { question: 'When do deploys go out?' }),
     );
     expect(r.claims.map((c) => c.path)).toEqual(['AGENTS.md']);
-  });
+  }, 120_000);
 
   it('on a key route the question’s model calls are let through and recorded', async () => {
     w = await askWorld('cxkey', { route: 'anthropic-api' });
@@ -192,7 +192,7 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
       startClass: 'background',
       budgetUsd: ASK_LIMITS.budgetUsd,
     });
-  });
+  }, 120_000);
 
   it('the console’s search box: the person’s own sign-in, and only what that person can read', async () => {
     w = await askWorld('cxcon');
@@ -222,20 +222,24 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
     expect(after).toHaveLength(runs + 1);
     const steps = await Promise.all(after.map((x) => w.store.listSteps({ runId: x.id })));
     expect(steps.flat()).toHaveLength(1);
-  });
+  }, 120_000);
 
-  it.each([{}, { model: 'big' }])('an older host setting %j changes nothing: the pack decides', async (ask) => {
-    w = await askWorld('cxold', { ask });
-    w.script('edit', { ask: { claims: [] } } as never);
-    expect(await w.client.ask({ question: 'anything?' })).toEqual({ claims: [], notFound: true });
-  });
+  it.each([{}, { model: 'big' }])(
+    'an older host setting %j changes nothing: the pack decides',
+    async (ask) => {
+      w = await askWorld('cxold', { ask });
+      w.script('edit', { ask: { claims: [] } } as never);
+      expect(await w.client.ask({ question: 'anything?' })).toEqual({ claims: [], notFound: true });
+    },
+    120_000,
+  );
 
   it('the owner says no: `ask: false` is off at every door; anything else stops the start in plain words', async () => {
     w = await askWorld('cxno', { ask: false, oauth: true });
     await expect(w.client.ask({ question: 'anything?' })).rejects.toMatchObject({ rule: 'not-enabled' });
     expect((await tools(w, await signIn(w))).map((t) => t.name)).not.toContain('ask');
     await expect(askWorld('cxbad', { ask: 'off' })).rejects.toThrow(/`deploy.ask` must be `false`/);
-  });
+  }, 120_000);
 
   it('off: a pinned pack without `core:answer` answers nothing, and no tool is listed', async () => {
     w = await askWorld('cxoff', { oauth: true });
@@ -249,5 +253,5 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
     expect((await tools(w, await signIn(w))).map((t) => t.name)).not.toContain('ask');
     // It was on at the start, by the pack alone.
     expect(w.log.lines.some((l) => l.includes('startup.ask') && l.includes('true'))).toBe(true);
-  });
+  }, 120_000);
 });

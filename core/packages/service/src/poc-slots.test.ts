@@ -435,7 +435,7 @@ describe('decision 93: up, restart, down and toolchain-sync cover every slot', (
     await writeFile(join(fake, 'runner-asf'), 'old runner\n');
     await writeFile(join(fake, 'runner-asf-2'), 'old runner\n');
     await mkdir(cfg(), { recursive: true });
-    await writeFile(join(cfg(), 'service.yaml'), 'version: 1\n');
+    await writeFile(join(cfg(), 'service.yaml'), 'version: 1\ndeploy:\n  mode: local\n');
     await writeFile(join(root, 'main.js'), '');
     const r = await sh(
       `${STUBS}asf_service_cmd() { printf '%s\\n' "${join(root, 'main.js')}"; }; asf_update_preflight() { :; }; asf_proc_stop() { :; }; asf_bg_start() { echo "STARTED $1"; }; asf_cmd_restart`,

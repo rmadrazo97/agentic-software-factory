@@ -15,6 +15,13 @@ const BUILDER = { login: 'b-builder', id: 3101 };
 const PROPOSER = { login: 'p-proposer', id: 3102 };
 const OUTSIDER = { login: 'x-outsider', id: 3103 };
 const tok = () => `ghu_${randomBytes(18).toString('hex')}`;
+/**
+ * Whether an event names a forge user ID as a number of its own. UUIDs and hex hashes are masked
+ * first: they are random, so their digits once held `3102` (CI: `person:…-2f3102c2c4d6@cli`).
+ */
+const OPAQUE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{7,}/gi;
+const namesId = (event: unknown, id: number): boolean =>
+  new RegExp(`(?<![0-9])${id}(?![0-9])`).test(JSON.stringify(event).replace(OPAQUE, '<opaque>'));
 
 describe.skipIf(!hasDatabase)('(bv) levels from the control repository (decision 60)', () => {
   let w: World;
@@ -65,10 +72,11 @@ describe.skipIf(!hasDatabase)('(bv) levels from the control repository (decision
     expect(s.run?.prNumber).toBeTruthy();
     // Refused accepts made no link row for anyone; the builder has one, stored as an opaque ID only.
     const accepted = (await w.events()).find((e) => e.event === 'brief.accepted');
-    expect(JSON.stringify(accepted)).not.toContain(String(BUILDER.id));
+    expect(accepted).toBeDefined();
+    expect(namesId(accepted, BUILDER.id)).toBe(false);
     const refused = (await w.events()).filter((e) => e.event === 'brief.refused');
     expect(refused.length).toBeGreaterThanOrEqual(3);
-    for (const e of refused) expect(JSON.stringify(e)).not.toMatch(/310[123]/);
+    for (const e of refused) for (const p of [BUILDER, PROPOSER, OUTSIDER]) expect(namesId(e, p.id)).toBe(false);
   }, 240_000);
 
   it('an old config that still sets the removed levels: the owner alone acts, no team is read', async () => {

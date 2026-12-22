@@ -47,6 +47,7 @@ import {
   RunLogEntryWireSchema,
   START_CHECKS,
 } from './events.js';
+import { GitHubRoleSchema } from './github-roles.js';
 import { GET_STEP_INPUT_TOOL } from './harness.js';
 import { AppHeartbeatSchema, DigestValueNoteSchema, NoOwnerSchema } from './heartbeat.js';
 import {
@@ -612,6 +613,26 @@ export type NeedsYouRow = z.infer<typeof NeedsYouRowSchema>;
 
 // ---- Inbox reads: `whoami` and `history` ----
 
+/**
+ * GitHub sign-in F1 (decision github-signin §5.5): the caller's GitHub roles, so a door can show
+ * what a person may do before they try. Present exactly while `access.fromGitHub` is on.
+ * - `factory`: the role on the control repository (factory-wide actions); null: none.
+ * - `apps`: the apps on whose repository the person holds a role, with that role. An app the person
+ *   holds nothing on is left out, so a signed-in stranger learns no app's name.
+ * - `unreadable`: GitHub could not answer for at least one repository just now. A role it could not
+ *   read is shown as none (fail closed); every action still reads the role for itself.
+ * A call with no verified person (a door's token alone, or nobody signed in on the console) holds
+ * nothing: `factory` null and no apps. Roles read for this view may be up to 60 s old (§5.6).
+ */
+export const WhoamiRolesSchema = z
+  .object({
+    factory: GitHubRoleSchema.nullable(),
+    apps: z.array(z.object({ app: AppNameSchema, role: GitHubRoleSchema }).strict()).max(200),
+    unreadable: z.literal(true).optional(),
+  })
+  .strict();
+export type WhoamiRoles = z.infer<typeof WhoamiRolesSchema>;
+
 /** `whoami`'s answer (see the action). */
 export const WhoamiViewSchema = z
   .object({
@@ -623,6 +644,8 @@ export const WhoamiViewSchema = z
     /** Retiring (plan item 14): the end of the 8-hour console proof window. Dropped in plan item 15. */
     signInFreshUntil: TimestampSchema.optional(),
     decisionDoors: z.array(DecisionDoorSchema),
+    /** GitHub sign-in F1: the caller's GitHub roles (`WhoamiRolesSchema`). Absent: `access.fromGitHub` is off, or an older service. */
+    roles: WhoamiRolesSchema.optional(),
   })
   .strict();
 export type WhoamiView = z.infer<typeof WhoamiViewSchema>;
@@ -2026,6 +2049,10 @@ export const ACTIONS = {
    * then the end of the 8-hour proof window a console decision needs. Both are retiring (GitHub
    * sign-in §5.1, plan item 14): the service drops them in plan item 15, and the input stays accepted
    * for an older console.
+   * GitHub sign-in F1: while `access.fromGitHub` is on, `roles` carries the caller's GitHub roles
+   * (the control repository and each app they hold a role on), and any verified person may call it
+   * (the role table's `person`). `owner`, `canDecide` and `canAct` keep speaking for the configured
+   * owner's gates; with the switch on a door reads what a person may do from `roles` and `ACTION_ROLES`.
    */
   whoami: action({
     name: 'whoami',

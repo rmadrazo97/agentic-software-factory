@@ -305,6 +305,14 @@
 // `digest` output schemas' hashes moved; every input, every other output and every MCP tool's listed
 // schema are unchanged. Re-recorded for those three outputs only, on the owner's yes (decision 4,
 // 2026-12-20).
+//
+// GitHub sign-in F1 (the contract; decision github-signin §5.5, §5.6): the `config` output gains an
+// optional `access {fromGitHub}`, and the `whoami` output an optional `roles {factory, apps,
+// unreadable?}` (the caller's GitHub roles, present only while `access.fromGitHub` is on). GitHub's
+// five roles move to the leaf `github-roles.ts`; `roles.ts` re-exports them unchanged. Only the
+// `config` and `whoami` output schemas' hashes moved; every input, every other output and every MCP
+// tool's listed schema are unchanged. Re-recorded for those two outputs only, on the owner's yes
+// (2026-12-21).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
