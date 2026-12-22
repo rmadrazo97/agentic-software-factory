@@ -163,7 +163,7 @@ function levelOf(forgeId: number, ownerId: number, role: GitHubRole | null): Act
 
 type Named = { kind: 'none' } | { kind: 'app'; app: string } | { kind: 'unknown-item' };
 
-/** The actions only the configured owner takes while the switch is on (they record the owner). */
+/** The actions only the configured owner takes while the switch is on. */
 const OWNER_ONLY: ReadonlySet<RoleAction> = new Set<RoleAction>(['takeover', 'undo', 'onboard']);
 
 /** `onboard`'s need without its `target` (the named repository is not read: the owner's only). */
@@ -189,9 +189,9 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
       });
       if (need.scope === 'person') return pass(null, { kind: 'all' });
       // `takeover` and `undo` record against the configured owner (the takeover marker is bound to
-      // them) until a later change attributes them to the person, and an onboarding item records the
-      // owner as its requester: until then they stay the owner's, whatever the table allows. The
-      // owner still needs the role below.
+      // them) until a later change attributes them to the person; onboarding stays the owner's as
+      // #277 left it (the owner's choice, narrower than §5.5). Until then they stay the owner's,
+      // whatever the table allows. The owner still needs the role below.
       if (OWNER_ONLY.has(action) && forgeId !== deps.ownerId) {
         return { ok: false, refusal: ROLE_GATE_REFUSALS.tooLow };
       }

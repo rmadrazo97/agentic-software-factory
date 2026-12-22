@@ -942,9 +942,13 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // CHT-1 at the service as well as the door: an unlinked chat account reaches no handler.
     const p = await team.resolve(input.chatUser);
     if (!p) throw new ApiError('forbidden', 'this chat account is not linked; type `/factory link`', 'unlinked');
-    // `request`'s app: with the switch on, the role is read on that app's repository (none named
-    // and no sole app: the gate refuses `role-no-app`).
+    // `request`'s app: with the switch on, the role is read on that app's repository.
     const requestApp = name === 'request' ? ((input as TeamChatInput<'request'>).app ?? team.soleApp()) : null;
+    // With the switch on, several apps and none named: the line that names the fix, before any role
+    // is read (with it off, the level check runs first, as before).
+    if (name === 'request' && requestApp === null && o.roleGate && o.rolesOn?.() === true) {
+      throw new ApiError('invalid-input', 'name the app: `request --app <app> …`', 'app-needed');
+    }
     const caller = await teamCaller(name, door, p, input, requestApp ?? undefined);
     if (caller.person !== undefined && caller.person.opaqueId !== p.person) {
       throw new ApiError('forbidden', 'the link does not name this person', 'unlinked');

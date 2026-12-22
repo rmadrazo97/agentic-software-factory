@@ -324,10 +324,27 @@ describe('switch-on sweep: request, retry, close and onboard read the role table
     rolesOn = true;
     expect((await send('request', { app: 'web', text: 'Add a flag' })).status).toBe(200);
     expect((await send('retry', { key: 'WEB-1' })).status).toBe(200);
+    expect((await send('close', { key: 'WEB-1', reason: 'wrong' })).status).toBe(200);
+    expect((await send('onboard', ONBOARD)).status).toBe(200);
     expect(roleReads).toEqual([]);
     expect(asked).toEqual([
       { forgeId: OWNER.id, action: 'request' },
       { forgeId: OWNER.id, action: 'retry' },
+      { forgeId: OWNER.id, action: 'close' },
+      { forgeId: OWNER.id, action: 'onboard' },
     ]);
+  });
+
+  it('switch on: retrying an onboarding (its app not yet configured) needs admin on the control repository', async () => {
+    rolesOn = true;
+    roles = { control: 'admin' };
+    expect((await send('retry', { key: 'NEW-1' }, 'ghu_owner')).status).toBe(200);
+    expect(calls.map((c) => [c.name, c.caller.person?.level])).toEqual([['retry', 'ship']]);
+    // The owner's own onboarding needs only the control repository's write; its retry needs admin.
+    roles = { control: 'write' };
+    expect((await send('retry', { key: 'NEW-1' }, 'ghu_owner')).json.error?.rule).toBe('role-none');
+    expect((await send('retry', { key: 'NEW-1' }, 'ghu_alice')).json.error?.rule).toBe('role-none');
+    expect(calls).toHaveLength(1);
+    expect(asked).toEqual([]);
   });
 });

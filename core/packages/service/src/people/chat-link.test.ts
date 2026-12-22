@@ -247,10 +247,10 @@ describe('the switch-on sweep: a team request reads the GitHub role on the appâ€
     expect(calls).toHaveLength(0);
   });
 
-  it('several apps and no `app`: refused before any role is read', async () => {
+  it('several apps and no `app`: refused app-needed before any role is read', async () => {
     const { g, reads } = gate({ 'my-app': 'write', other: 'write' });
     const { calls, post } = await start({ team: team({ soleApp: () => null }), authorize: level, roleGate: g });
-    expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' })).json.error?.rule).toBe('role-no-app');
+    expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' })).json.error?.rule).toBe('app-needed');
     expect(reads).toEqual([]);
     expect(calls).toHaveLength(0);
   });
