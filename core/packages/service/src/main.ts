@@ -121,6 +121,7 @@ import { createPackSource } from './packs/index.js';
 import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
 import { createRoleGate } from './people/role-gate.js';
+import { recordRoleRefusal } from './people/role-refusal.js';
 import { whoami } from './people/whoami.js';
 import { type PipelineCtx, readPipeline } from './pipeline/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
@@ -1016,6 +1017,9 @@ export async function startService(
         itemApp: async (key) => (await store.getWorkItemByKey(key))?.app ?? null,
         personId: async (forgeId) => (await store.personId(forgeId)).id,
       }),
+      // Spec SA/RV SA-7 (owner decision D3): a gate refusal of run control or a decision-like action is
+      // a `decision.refused` row, naming only a person who already has an opaque ID.
+      onRoleRefused: (r) => recordRoleRefusal(ctx, r),
       onDoorRefused: async (name, door) => {
         // Accept needs a forge session; the Slack door must never reach it (invariant 13, 17).
         if (name !== 'accept') return;

@@ -315,7 +315,7 @@ export async function handleAccept(
     // item's repository decides (the table's `write`), read live, in place of levels and the owner
     // check. On a pass their rows name them (the owner keeps `owner:<id>@<door>`).
     const r = await decisionRole(ctx, caller.as ? 'adjust' : 'accept', user.id, item);
-    if (!r.ok) throw await refuseRole(ctx, caller, refusedActor(ctx, user.id, caller.door), item.id, r);
+    if (!r.ok) throw await refuseRole(ctx, caller, await refusedActor(ctx, user.id, caller.door), item.id, r);
     const { person: _levelPerson, ...rest } = caller;
     caller = { ...rest, actor: await roleActor(ctx, user.id, caller.door) };
   } else if (config) {
@@ -416,7 +416,7 @@ async function handleConsoleAccept(
   // 6b. GitHub sign-in plan item 15: the nonce names this verified person (with the switch off, a nonce
   // bound to nobody passes as before). The nonce is gone already: the person shows the brief again.
   if (!nonceFitsPerson(taken.person, user.id, on)) {
-    const actor = refusedActor(ctx, user.id, 'console');
+    const actor = await refusedActor(ctx, user.id, 'console');
     throw caller.as
       ? await caller.as.refuse(actor, item.id, R.badNonce, actor === 'service' ? { door: 'console' } : {})
       : await refuseAccept(
@@ -434,7 +434,7 @@ async function handleConsoleAccept(
     // item's repository decides (the table's `write`), read live, in place of the owner check. The
     // item must still be one the owner may accept (`mayAccept`: a requester-coupled rule kept).
     if (!mayAccept(item, owner.id)) {
-      const actor = refusedActor(ctx, user.id, 'console');
+      const actor = await refusedActor(ctx, user.id, 'console');
       throw caller.as
         ? await caller.as.refuse(actor, item.id, R.notOwner, actor === 'service' ? { door: 'console' } : {})
         : await refuseAccept(
@@ -447,7 +447,7 @@ async function handleConsoleAccept(
           );
     }
     const r = await decisionRole(ctx, caller.as ? 'adjust' : 'accept', user.id, item);
-    if (!r.ok) throw await refuseRole(ctx, caller, refusedActor(ctx, user.id, 'console'), item.id, r);
+    if (!r.ok) throw await refuseRole(ctx, caller, await refusedActor(ctx, user.id, 'console'), item.id, r);
     if (user.id !== owner.id) {
       const { person: _levelPerson, ...rest } = caller;
       caller = { ...rest, actor: await roleActor(ctx, user.id, 'console') };

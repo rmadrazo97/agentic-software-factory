@@ -168,7 +168,7 @@ async function cliRoleGate(
   }
   const r = await decisionRole(ctx, action, forgeId, item);
   if (!r.ok) {
-    const actor = refusedActor(ctx, forgeId, caller.door);
+    const actor = await refusedActor(ctx, forgeId, caller.door);
     throw await refuseDecision(ctx, action, actor, item.id, r.refusal, {
       access: r.access,
       ...(actor === 'service' ? { door: caller.door } : {}),
@@ -230,7 +230,7 @@ export async function consoleOwnerProof(
   if (on) {
     const r = await decisionRole(ctx, action, user.id, item);
     if (!r.ok) {
-      const actor = refusedActor(ctx, user.id, 'console');
+      const actor = await refusedActor(ctx, user.id, 'console');
       throw await refuseDecision(ctx, action, actor, item.id, r.refusal, {
         access: r.access,
         ...(actor === 'service' ? { door: 'console' as const } : {}),
@@ -261,16 +261,16 @@ export async function consoleOwnerProof(
 
 /**
  * GitHub sign-in plan item 15: a verified person presented a nonce issued to someone else (or, the
- * switch on, to nobody). `bad-nonce`, as the owner's row when it is the owner, else the service's at
- * `@console` (no opaque ID is made for it).
+ * switch on, to nobody). `bad-nonce`, as the owner's row when it is the owner, the person's when they
+ * already have an opaque ID (SA-7), else the service's at `@console` (no opaque ID is made for it).
  */
-export function refuseNonceTaker(
+export async function refuseNonceTaker(
   ctx: ServiceContext,
   action: OwnerDecisionAction,
   workItemId: string,
   forgeId: number,
 ): Promise<ApiError> {
-  const actor = refusedActor(ctx, forgeId, 'console');
+  const actor = await refusedActor(ctx, forgeId, 'console');
   return refuseDecision(
     ctx,
     action,

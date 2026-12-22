@@ -5,6 +5,8 @@ import {
   type AppVisibility,
   createRoleGate,
   filterRoleRows,
+  isRoleRefusalLogged,
+  ROLE_REFUSAL_LOGGED,
   type RoleGateDeps,
   RUN_READ_ROLE_ACTIONS,
   roleReadIsLive,
@@ -374,6 +376,66 @@ describe('createRoleGate: factory actions', () => {
     const { g, reads } = gate({});
     expect((await g.check(ALICE, 'whoami', {})).ok).toBe(true);
     expect(reads).toEqual([]);
+  });
+});
+
+describe('createRoleGate: what a refusal was judged on (SA-7)', () => {
+  it('the logged actions are the gated ones of DECISION_REFUSAL_ACTIONS; reads are not', () => {
+    expect([...ROLE_REFUSAL_LOGGED].sort()).toEqual(
+      ['close', 'kill', 'onboard', 'pause', 'request', 'resume', 'retry'].sort(),
+    );
+    for (const a of ROLE_REFUSAL_LOGGED) expect(RUN_READ_ROLE_ACTIONS.has(a)).toBe(true);
+    expect(isRoleRefusalLogged('status')).toBe(false);
+    expect(isRoleRefusalLogged('accessDecisions')).toBe(false);
+  });
+
+  it('pause: the control repository and the role read there', async () => {
+    expect(await gate({ control: 'write' }).g.check(ALICE, 'pause', {})).toEqual({
+      ok: false,
+      refusal: expect.objectContaining({ rule: 'role-too-low' }),
+      judged: { scope: 'control', role: 'write' },
+    });
+    expect(await gate({}).g.check(ALICE, 'pause', {})).toMatchObject({
+      refusal: { rule: 'role-none' },
+      judged: { scope: 'control', role: 'none' },
+    });
+    expect(await gate({ control: 'unreadable' }).g.check(ALICE, 'pause', {})).toMatchObject({
+      refusal: { rule: 'role-unreadable' },
+      judged: { scope: 'control', role: null },
+    });
+  });
+
+  it('an app action: the named app, by key or by name, and the role on its repository', async () => {
+    expect(await gate({ web: 'triage' }).g.check(ALICE, 'retry', { key: 'WEB-1' })).toMatchObject({
+      refusal: { rule: 'role-too-low' },
+      judged: { scope: 'app', app: 'web', role: 'triage' },
+    });
+    expect(await gate({ web: 'write', control: 'write' }).g.check(ALICE, 'kill', { app: 'web' })).toMatchObject({
+      refusal: { rule: 'role-too-low' },
+      judged: { scope: 'app', app: 'web', role: 'write' },
+    });
+    expect(await gate({ web: 'unreadable' }).g.check(ALICE, 'request', { app: 'web' })).toMatchObject({
+      refusal: { rule: 'role-unreadable' },
+      judged: { scope: 'app', app: 'web', role: null },
+    });
+    expect(await gate({ web: 'admin' }).g.check(ALICE, 'request', {})).toMatchObject({
+      refusal: { rule: 'role-no-app' },
+      judged: { scope: 'app', role: null },
+    });
+  });
+
+  it('a name outside the configuration is never put on the row (request text)', async () => {
+    const r = await gate({ control: 'write' }).g.check(ALICE, 'request', { app: 'not-an-app' });
+    expect(r).toMatchObject({ refusal: { rule: 'role-none' }, judged: { scope: 'control', role: 'write' } });
+    expect(r.ok === false && r.judged && 'app' in r.judged).toBe(false);
+    const k = await gate({}).g.check(ALICE, 'retry', { key: 'NOPE-1' });
+    expect(k).toMatchObject({ refusal: { rule: 'role-none' }, judged: { scope: 'app', role: null } });
+    const onboard = await gate({ control: 'admin' }).g.check(ALICE, 'onboard', { app: 'brand-new' });
+    expect(onboard).toEqual({
+      ok: false,
+      refusal: expect.objectContaining({ rule: 'role-too-low' }),
+      judged: { scope: 'control', role: null },
+    });
   });
 });
 
