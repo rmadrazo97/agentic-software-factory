@@ -120,13 +120,13 @@ describe.skipIf(!hasDatabase)('NP-D3: a build step reads the design', () => {
     (w.ctx as { visuals?: VisualStore }).visuals = designStore(() => itemId, '<p>x</p><script>alert(1)</script>');
     const puts = recordPuts(w);
     const kits = recordKits(w);
-    const { item } = await queuedRun(w);
+    const { item, run } = await queuedRun(w);
     itemId = item.id;
     await w.run.worker.tick();
     expect(puts.filter((p) => p.destRel === 'kit')).toEqual([]);
     expect(kits[0]).not.toContain(DESIGN_DATA_LINE);
     expect(w.log.lines.filter((l) => l.event === 'design.left_out').map((l) => l.fields)).toEqual([
-      { why: 'design-html-script' },
+      { run: run.id, why: 'design-html-script' },
     ]);
   }, 30_000);
 

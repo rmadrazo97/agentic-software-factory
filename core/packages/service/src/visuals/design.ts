@@ -12,9 +12,8 @@
 // callers check it. A design that is missing, expired, unreadable or breaks a rule on the way back
 // is left out and logged by rule only; the step starts as it would without one. The body is never
 // logged.
-import { DESIGN_VISUAL_NAME, designProblem, type RedactField } from '@asf/api';
+import { DESIGN_VISUAL_NAME, designProblem, type RedactField, STEP_LIMITS } from '@asf/api';
 import type { ServiceContext } from '../context.js';
-import { TRIAGE_TEXT_MAX } from '../items/text.js';
 
 /** Where a step finds the design, under its kit folder. */
 export const DESIGN_KIT_PATH = 'design/design.html';
@@ -79,7 +78,7 @@ export async function designForStep(
   body = ctx.mask(body);
   if (ctx.redactor) {
     // A design (up to 32 KiB) can be longer than the redactor takes at once (Presidio's `maxChars`,
-    // which wiring only holds at `TRIAGE_TEXT_MAX` or more), so it is redacted in pieces no longer
+    // which wiring only holds at the triage text cap or more), so it is redacted in pieces no longer
     // than that, each cut after a line end or a tag; any piece that fails leaves the whole design out.
     const out: string[] = [];
     for (const piece of redactPieces(body)) {
@@ -101,8 +100,12 @@ export async function designForStep(
   return body;
 }
 
-/** The longest piece of a design sent to the redactor at once: the triage text cap wiring requires. */
-export const DESIGN_REDACT_PIECE = TRIAGE_TEXT_MAX;
+/**
+ * The longest piece of a design sent to the redactor at once: the triage text cap that wiring
+ * requires a redactor to take (`TRIAGE_TEXT_MAX`, which is `STEP_LIMITS.requestText`; `items/text`
+ * is triage's only, inv-72).
+ */
+export const DESIGN_REDACT_PIECE = STEP_LIMITS.requestText;
 
 /**
  * The design in pieces of at most `DESIGN_REDACT_PIECE` units that join back to it, each cut just
