@@ -6,7 +6,9 @@ import {
   type Decision,
   EXPORT_LOCK,
   type ItemState,
+  LOG_EVENT_NAMES,
   type LogEntryInput,
+  type LogEventName,
   parseLogEntry,
   RUN_REASONS,
   type RunLogEntry,
@@ -81,6 +83,41 @@ export async function listLog(
     `SELECT ${LOG_COLUMNS} FROM run_log ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
      ORDER BY id ASC LIMIT $${params.length}`,
     params,
+  );
+  return rows.map(toLogEntry);
+}
+
+/** `recentLog`'s default and largest window: how many of the newest rows it looks at. */
+export const RECENT_LOG_WINDOW_MAX = 20_000;
+/** `recentLog`'s default and largest answer. */
+export const RECENT_LOG_LIMIT_MAX = 1000;
+
+function count(n: number, what: string, max: number): number {
+  if (typeof n !== 'number' || !Number.isFinite(n)) throw new StoreInputError('log-entry', `${what} must be a number`);
+  return Math.max(1, Math.min(Math.trunc(n), max));
+}
+
+/**
+ * SA-4 (api `StoreQueries.recentLog`): the newest `window` rows by primary key first (a backward
+ * scan of the key's index, so no index of its own), then the event filter, newest first. The window
+ * is applied before the filter on purpose: the read costs at most `window` rows however rare the
+ * events are.
+ */
+export async function recentLog(
+  db: Db,
+  f: { events: readonly LogEventName[]; window?: number; limit?: number },
+): Promise<RunLogEntry[]> {
+  for (const e of f.events) {
+    if (!(LOG_EVENT_NAMES as readonly string[]).includes(e)) throw new StoreInputError('log-entry', 'unknown event');
+  }
+  const window = count(f.window ?? RECENT_LOG_WINDOW_MAX, 'window', RECENT_LOG_WINDOW_MAX);
+  const limit = count(f.limit ?? RECENT_LOG_LIMIT_MAX, 'limit', RECENT_LOG_LIMIT_MAX);
+  if (f.events.length === 0) return [];
+  const rows = await db.query(
+    `SELECT ${LOG_COLUMNS} FROM (SELECT ${LOG_COLUMNS} FROM run_log ORDER BY id DESC LIMIT $1) w
+      WHERE event = ANY($2::text[])
+      ORDER BY id DESC LIMIT $3`,
+    [window, [...new Set(f.events)], limit],
   );
   return rows.map(toLogEntry);
 }
