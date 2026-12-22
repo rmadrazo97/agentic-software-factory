@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
 import {
   ACCEPT_HANDOVER_TOOL,
   ACTION_NAMES,
@@ -10,6 +11,7 @@ import {
   HTTP_ACTION_NAMES,
   MCP_ACTION_NAMES,
   MCP_SESSION_ACTION_NAMES,
+  OPTIONAL_ACTION_NAMES,
   OPTIONAL_ACTIONS,
   OWNER_DECISION_ACTIONS,
   UNDO_ACTION,
@@ -18,6 +20,7 @@ import { briefSha256, canonicalJson } from './canonical.js';
 import { createApiClient } from './client.js';
 import { ApiError } from './errors.js';
 import { LOG_EVENTS, parseLogEntry, RUN_FAIL_CHECKS } from './events.js';
+import { MCP_PUBLIC_TOOLS } from './remote-mcp.js';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 
 describe('catalogue', () => {
@@ -103,10 +106,49 @@ describe('catalogue', () => {
       expect(OPTIONAL_ACTIONS[n].doors, n).toContain('console');
       expect(OPTIONAL_ACTIONS[n].mutates, n).toBe(false);
     }
+    // Every optional action on the console that changes state names its signed-in person in the
+    // user-token header (`ask`, `settingsPropose`), or carries its proof in a strict body: the nonce,
+    // the person's identity token and, for a review, the review token (`approve`, `requestChanges`).
+    const headerPerson: readonly string[] = ['ask', 'settingsPropose'];
+    const bodyProof = ['approve', 'requestChanges'] as const;
+    for (const n of OPTIONAL_ACTION_NAMES) {
+      const def = OPTIONAL_ACTIONS[n];
+      if (!(def.doors as readonly string[]).includes('console') || !def.mutates) continue;
+      expect(headerPerson.includes(n) || (bodyProof as readonly string[]).includes(n), n).toBe(true);
+    }
+    for (const n of bodyProof) {
+      const shape = (OPTIONAL_ACTIONS[n].input as unknown as z.ZodObject).shape;
+      for (const f of ['nonce', 'userToken', 'reviewToken', 'headSha'])
+        expect(shape[f]?.safeParse(undefined).success, `${n}.${f}`).toBe(false);
+    }
     // The MCP `slots` tool, a read; no MCP accept, adjust or cancel.
     expect(OPTIONAL_ACTIONS.slots).toMatchObject({ mcpTool: 'slots', mutates: false });
     expect(OPTIONAL_ACTIONS.slots.doors).toContain('mcp');
     for (const n of ['accept', 'adjust', 'cancel'] as const) expect(ACTIONS[n].mcpTool, n).toBeNull();
+  });
+  it('reviews from the console (spec SA/RV §4.1): the console door only, no MCP tool, never a remote MCP tool', () => {
+    expect(OPTIONAL_ACTIONS.reviewCard).toMatchObject({ path: '/v1/review/card', mcpTool: null, mutates: false });
+    expect(OPTIONAL_ACTIONS.approve).toMatchObject({ path: '/v1/review/approve', mcpTool: null, mutates: true });
+    expect(OPTIONAL_ACTIONS.requestChanges).toMatchObject({
+      path: '/v1/review/request-changes',
+      mcpTool: null,
+      mutates: true,
+    });
+    for (const n of ['reviewCard', 'approve', 'requestChanges'] as const) {
+      // An agent or an MCP caller can never approve: no other door, no tool, not on any MCP list.
+      expect(OPTIONAL_ACTIONS[n].doors, n).toEqual(['console']);
+      expect(ACTION_NAMES, n).not.toContain(n);
+      expect(MCP_ACTION_NAMES, n).not.toContain(n);
+      expect(MCP_SESSION_ACTION_NAMES, n).not.toContain(n);
+      expect(MCP_PUBLIC_TOOLS as readonly string[], n).not.toContain(n);
+    }
+    const tools: readonly string[] = MCP_PUBLIC_TOOLS;
+    for (const t of tools) expect(t).not.toMatch(/approv|review|change/);
+    // No other optional action is an MCP tool for reviewing either.
+    for (const n of OPTIONAL_ACTION_NAMES) {
+      const tool = OPTIONAL_ACTIONS[n].mcpTool;
+      if (tool !== null) expect(tool, n).not.toMatch(/approv|review|change/);
+    }
   });
   it('has unique MCP tool names, and none is the hand-over tool', () => {
     const tools = MCP_ACTION_NAMES.map((n) => ACTIONS[n].mcpTool);

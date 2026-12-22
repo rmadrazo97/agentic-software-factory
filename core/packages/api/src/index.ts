@@ -69,6 +69,8 @@ export * from './records.js';
 export * from './redactor.js';
 // Remote MCP door: the public listener's limits, tool set and "fields" answers.
 export * from './remote-mcp.js';
+// Reviews from the console: the `reviewCard`, `approve` and `requestChanges` actions and their rules.
+export * from './review-actions.js';
 // autonomy AU-4, AU-6
 export * from './review-agent.js';
 // GitHub sign-in, plan item 3: GitHub's five roles and the action-to-role table.

@@ -67,6 +67,11 @@ describe('the action list (plan items 7 and 8)', () => {
         'accessChecks',
         'accessDecisions',
         'accessPeople',
+        // Reviews from the console: no handler yet. RV-6 brings the card under this gate; RV-7's
+        // handler reads the role live itself, as the decisions do (item 7).
+        'approve',
+        'requestChanges',
+        'reviewCard',
         // The owner-only level (`replay`'s Ship) and sign-in F1's.
         'settingsPropose',
         'whoami',

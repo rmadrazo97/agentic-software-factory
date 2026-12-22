@@ -85,6 +85,8 @@ const factory = (role: GitHubRole) => ({ scope: 'factory', role }) as const;
  * - The Security & access screen is the control repository's `read`. `accessPeople` and
  *   `accessDecisions` show only the apps (their people, their decisions) the person reads
  *   (`rowsByApp`); `accessChecks` carries public App and door facts, no app's rows.
+ * - `approve` and `requestChanges` (reviews from the console) are decisions, so `write` on the
+ *   item's app, as `accept`; the review card is that app's `read`.
  * - `kill {app}` and `resume {app}` also pass for the control repository's `admin` and `maintain`, so
  *   an emergency on one app never needs the wider `kill {all}`.
  * - The chat-link actions are `person`: they link an account, and every action after them is checked.
@@ -141,6 +143,11 @@ export const ACTION_ROLES = {
   accessPeople: { ...factory('read'), rowsByApp: 'read' },
   accessChecks: factory('read'),
   accessDecisions: { ...factory('read'), rowsByApp: 'read' },
+  // Reviews from the console (spec SA/RV §4.1): the card is a read of one item's app; approving and
+  // requesting changes are decisions, `write` on that app's repository, read live by their handler.
+  reviewCard: app('read'),
+  approve: app('write'),
+  requestChanges: app('write'),
   // Optional reads of one app or across apps.
   ask: apps('read'),
   learnSuggestions: apps('read'),
