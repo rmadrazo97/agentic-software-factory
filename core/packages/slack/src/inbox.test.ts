@@ -42,6 +42,35 @@ describe('Inbox reads in Slack', () => {
     expect(t.history({ items: [], next: null })).toBe('Nothing finished yet.');
   });
 
+  it('a context-pr row: an open notes pull request with its number, lost notes without one', () => {
+    const base = { kind: 'context-pr' as const, app: 'web', runId: RUN, codePrNumber: 6, since: AT };
+    const open = t.needsYouRow({
+      ...base,
+      id: `context-pr:${RUN}:open`,
+      key: 'ASF-8',
+      title: 'Add a flag',
+      state: 'open',
+      prNumber: 7,
+      prUrl: 'https://github.com/o/r/pull/7',
+    });
+    expect(open).toContain('ASF-8 notes PR #7 waiting');
+    expect(open).toContain('open since');
+    expect(open).toContain('<https://github.com/o/r/pull/7|PR #7>');
+    const lost = t.needsYouRow({
+      ...base,
+      id: `context-pr:${RUN}:lost`,
+      key: 'ASF-9',
+      state: 'lost',
+      prNumber: null,
+      prUrl: null,
+    });
+    expect(lost).toContain('ASF-9 notes not held');
+    expect(lost).not.toContain('PR #');
+    expect(t.rowCleared({ ...base, id: 'x', key: 'ASF-9', state: 'lost', prNumber: null, prUrl: null })).toBe(
+      'Cleared: ASF-9 notes.',
+    );
+  });
+
   it('a blocked row posts its kind and the way out, never a reason; a level-wait row its level', () => {
     const blocked = t.needsYouRow({
       kind: 'blocked',
