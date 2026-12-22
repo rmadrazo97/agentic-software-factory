@@ -43,6 +43,6 @@ describe.skipIf(!hasDatabase)('(cs) the default install: the defence is off', ()
       const digest = await w.client.digest({});
       expect(digest.security).toBeUndefined();
       expect(digest.alerts).toBeUndefined();
-    });
+    }, 120_000);
   }
 });

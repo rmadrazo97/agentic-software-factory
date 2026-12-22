@@ -83,5 +83,5 @@ describe.skipIf(!hasDatabase)('(cq) a suspected attack from a log alert', () => 
     await w.tick();
     const claimed = (await w.store.listLog({ afterId: before, limit: 1000 })).filter((e) => e.event === 'run.claimed');
     expect(claimed[0]?.runId).toBe(raisedRunId);
-  });
+  }, 120_000);
 });

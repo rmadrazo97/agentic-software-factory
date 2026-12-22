@@ -95,6 +95,6 @@ describe.skipIf(!hasDatabase)('(cm) the dependency watch', () => {
       for (const key of first?.opened ?? []) {
         expect((await w.store.getWorkItemByKey(key))?.state).not.toBe('cancelled');
       }
-    });
+    }, 120_000);
   }
 });

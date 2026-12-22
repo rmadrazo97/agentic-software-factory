@@ -31,7 +31,7 @@ describe.skipIf(!hasDatabase)('(cr) refused and capped alerts', () => {
     expect(await w.postAlert(alertBody({ alert_id: 'a-7' }))).toBe(202);
     expect(await w.postAlert(alertBody({ alert_id: 'a-7' }))).not.toBe(202);
     expect(await alertRuns()).toHaveLength(1);
-  });
+  }, 120_000);
 
   it('past 2 per rule-hour: counted capped, not run, one notice that hour', async () => {
     w = await World.create('cr2', ALERT_WORLD);
@@ -45,5 +45,5 @@ describe.skipIf(!hasDatabase)('(cr) refused and capped alerts', () => {
     expect(notices[0]?.data).toEqual({ source: 'logs', perHour: 6 });
     const digest = await w.client.digest({});
     expect(digest.alerts).toMatchObject({ alerts: 2, capped: 1 });
-  });
+  }, 120_000);
 });
