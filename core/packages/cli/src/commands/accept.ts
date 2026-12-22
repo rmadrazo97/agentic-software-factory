@@ -219,7 +219,7 @@ export const DEFAULT_WAIT_MINUTES = 20;
 
 /**
  * Reads `--design <file>` as `request.input.design` (NP-D1): a regular file of UTF-8 text, not
- * empty, at most `DESIGN_LIMITS.htmlBytes`. Only the shape and the size are checked here, before
+ * empty, starting with markup (`<`), at most `DESIGN_LIMITS.htmlBytes`. Only the shape and the size are checked here, before
  * anything is sent; the service applies the design rules (`designProblem`) and names the one broken.
  */
 export async function readDesignFile(deps: Pick<CliDeps, 'cwd'>, file: string): Promise<Design> {
@@ -236,6 +236,8 @@ export async function readDesignFile(deps: Pick<CliDeps, 'cwd'>, file: string): 
     throw new CliError(`--design: ${file} is not UTF-8 text`);
   }
   if (!body.trim()) throw new CliError(`--design: ${file} is empty`);
+  // Parity review: an HTML page starts with markup; any other text file (notes, a config) is not sent.
+  if (!body.trimStart().startsWith('<')) throw new CliError(`--design: ${file} is not an HTML page`);
   return { kind: 'html', body };
 }
 

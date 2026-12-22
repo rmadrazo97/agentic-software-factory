@@ -5,7 +5,7 @@
 // deploy line, from `status {key}.deploy`).
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEPLOY_CHECK_STATES, DESIGN_LIMITS } from '@asf/api';
+import { ApiError, DEPLOY_CHECK_STATES, DESIGN_LIMITS } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderDeploy, renderItemHeader } from './render.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
@@ -76,12 +76,54 @@ describe('factory request --design', () => {
       },
       'is not UTF-8 text',
     ],
+    [
+      'a text file that is not HTML',
+      async () => {
+        await writeFile(join(t.deps.cwd, 'notes.txt'), 'KEY=value\nOTHER=thing\n');
+        return 'notes.txt';
+      },
+      'is not an HTML page',
+    ],
   ])('refuses %s before anything is sent', async (_what, make, says) => {
     const file = await make();
     t.server.on('request', () => ({ key: 'ASF-1', state: 'created' }));
     expect(await t.run('request', '--app', 'my-app', '--design', file, 'hello')).toBe(2);
     expect(t.server.callsOf('request')).toHaveLength(0);
     expect(t.stderr()).toContain(`--design: ${file} ${says}`);
+  });
+});
+
+describe('factory request --design: the service refuses the design', () => {
+  it.each([
+    ['invalid-input', 'design-html-meta', 'the design breaks rule design-html-meta; nothing was created', '<meta> tag'],
+    [
+      'invalid-input',
+      'design-hidden-text',
+      'the design breaks rule design-hidden-text; nothing was created',
+      'hidden text',
+    ],
+    [
+      'invalid-input',
+      'design-html-tag',
+      'the design breaks rule design-html-tag; nothing was created',
+      'HTML mock rules',
+    ],
+    [
+      'refused',
+      'design-unavailable',
+      'a design needs the visual pack pinned; nothing was created',
+      'visual pack pinned',
+    ],
+  ] as const)('%s/%s: exit 1, no key, and what to do next', async (code, rule, message, hint) => {
+    await writeFile(join(t.deps.cwd, 'mock.html'), PAGE);
+    t.server.on('request', () => {
+      throw new ApiError(code, message, rule);
+    });
+    expect(await t.run('request', '--app', 'my-app', '--design', 'mock.html', 'A sign-up page')).toBe(1);
+    expect(t.server.callsOf('request')).toHaveLength(1);
+    expect(t.stdout()).not.toContain('created for');
+    expect(t.stderr()).toContain(`factory: refused (${code}/${rule})`);
+    expect(t.stderr()).toContain(hint);
   });
 });
 
@@ -108,7 +150,7 @@ describe('factory status <key>: the deploy line', () => {
     expect(lines.every((l) => l?.startsWith('deploy: '))).toBe(true);
     expect(new Set(lines).size).toBe(DEPLOY_CHECK_STATES.length);
     expect(renderDeploy({ state: 'unknown', sha: SHA })).not.toContain('passed on');
-    expect(renderDeploy({ state: 'none', sha: SHA })).toContain('nothing deploys on merge');
+    expect(renderDeploy({ state: 'none', sha: SHA })).toContain('no check named `deploy` on this commit');
     expect(renderItemHeader(merged({ state: 'failed', sha: SHA }), new Date())).toContain(
       'deploy: failed or cancelled on aaaaaaa',
     );

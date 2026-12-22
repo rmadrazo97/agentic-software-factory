@@ -472,9 +472,9 @@ export function renderDeploy(d: ItemStatus['deploy']): string | null {
     case 'skipped':
       return `deploy: skipped on ${sha} (nothing was deployed)`;
     case 'none':
-      return 'deploy: none (no check named `deploy` on this repo, so nothing deploys on merge)';
+      return 'deploy: none (no check named `deploy` on this commit)';
     case 'unknown':
-      return 'deploy: unknown (GitHub did not answer; never shown as passed)';
+      return 'deploy: unknown (GitHub did not answer; check the run on GitHub)';
   }
 }
 
