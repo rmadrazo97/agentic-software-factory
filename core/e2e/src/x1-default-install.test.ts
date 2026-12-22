@@ -313,6 +313,12 @@
 // `config` and `whoami` output schemas' hashes moved; every input, every other output and every MCP
 // tool's listed schema are unchanged. Re-recorded for those two outputs only, on the owner's yes
 // (2026-12-21).
+//
+// Remote MCP door P6 (`policy.spec.remoteMcp.{text,write}`, default false): the `config` output gains
+// an optional `remoteMcp {text, write}`. The effective policy carries `remoteMcp` only when a local
+// policy turns a switch on, so the `validate` entry of the fixture is unchanged. Only the `config`
+// output schema's hash moved; every input, every other output and every MCP tool's listed schema are
+// unchanged. Re-recorded for that output only, on the owner's yes (2026-12-21).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

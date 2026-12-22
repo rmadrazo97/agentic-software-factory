@@ -424,6 +424,19 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
       ),
     );
   }
+  // Remote MCP door P6: only the factory's own policy widens what the public listener serves.
+  if (spec?.remoteMcp !== undefined) {
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'remoteMcp']),
+        'remoteMcp is not supported in a pack policy: only the factory policy, merged by a person, says what the remote MCP door serves',
+        'Remove remoteMcp.',
+      ),
+    );
+  }
   // ---- AU-16: only the factory's own policy turns the autopilot on or sets the merge risk limit ----
   for (const field of ['autopilot', 'autoMergeMaxRisk'] as const) {
     if (spec?.[field] === undefined) continue;

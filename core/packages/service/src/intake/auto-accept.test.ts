@@ -705,6 +705,29 @@ describe.skipIf(!hasDatabase)('AU-1 standing rules on the store', () => {
     expect(await serviceAcceptOf(w.t.ctx, item.id)).toEqual({ via: 'rule', rule: { index: 1, commit: SHA_C } });
   });
 
+  it('remote MCP door P6: a request through the public listener is other, so no standing rule accepts it', async () => {
+    // A rule naming every origin a rule may name: the owner's request from the remote door still waits.
+    w.t.state.config = withPolicy(w.base, {
+      autoAccept: [{ ...RULE, requesters: ['owner', 'owner-agent', 'follow-up', 'level:ship', 'level:build'] }],
+    });
+    const { key } = await w.http.call(
+      'request',
+      { app: 'my-app', text: 'From a chat on the internet' },
+      { ...caller('mcp'), remote: true },
+    );
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+    expect(await triageNext(w.t.ctx)).toBe(key);
+    const item = await w.db.store.getWorkItemByKey(key);
+    if (!item) throw new Error('no item');
+    expect(item.requestOrigin).toBe('other');
+    await standingAccepts(w.t.ctx);
+    expect((await w.db.store.getWorkItem(item.id))?.state).toBe('triaged');
+    expect(await w.db.store.listRuns({ workItemId: item.id })).toEqual([]);
+    // Even a member's person on the caller does not change it.
+    const member = { ...caller('mcp'), remote: true as const, person: { opaqueId: 'x', level: 'ship' } };
+    expect(await requestOriginFor(w.t.ctx, member as Caller)).toBe('other');
+  });
+
   it('owner-agent is not accepted by a rule that lists only owner', async () => {
     w.t.state.config = withPolicy(w.base, { autoAccept: [RULE] });
     const { item } = await drafted(w, BRIEF, true);

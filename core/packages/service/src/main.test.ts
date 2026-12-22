@@ -691,6 +691,10 @@ describe.skipIf(!baseUrl)('startService', () => {
     await expect(verify(remote)).resolves.toEqual(OWNER);
     // The sign-in App's token is not the remote door's: refused.
     await expect(verify(signIn)).rejects.toMatchObject({ code: 'bad-token' });
+    // P6: the applied policy's switches reach the listener as a function, asked at each list and call.
+    expect(o.public).not.toHaveProperty('policy');
+    const policy = () => ({ text: true, write: false, mcpDecides: false });
+    expect(mcpPublicOptions(config(PUBLIC_DOOR), { forge }, onAuth, undefined, policy).public?.policy).toBe(policy);
     // A config that skipped the parser's rules still cannot start the listener on `proxy`.
     const proxy = { ...config(PUBLIC_DOOR), oauth: { ...config(PUBLIC_DOOR).oauth, mode: 'proxy' } } as ServiceConfig;
     expect(() => mcpPublicOptions(proxy, { forge }, onAuth)).toThrow(ServiceStartError);

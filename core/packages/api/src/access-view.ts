@@ -206,8 +206,9 @@ export type AccessReviewApp = z.infer<typeof AccessReviewAppSchema>;
 
 /**
  * The remote MCP door (`mcp.public`). `tools`: tool names as `MCP_PUBLIC_TOOLS` lists them (a pattern
- * here: `remote-mcp.ts` imports `actions.ts`, which imports this file; a test keeps them parsing). `who`, `text` and `write` are literals until the remote door's
- * policy exists: the owner only, no request text, no writes.
+ * here: `remote-mcp.ts` imports `actions.ts`, which imports this file; a test keeps them parsing). `who` is
+ * the owner only. `text` and `write`: the local policy's `remoteMcp` switches (P6; both false by default:
+ * fields only, no writes).
  */
 export const AccessMcpPublicSchema = z
   .object({
@@ -215,8 +216,8 @@ export const AccessMcpPublicSchema = z
     clientId: ClientIdSchema,
     tools: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(ACCESS_LIMITS.tools),
     who: z.literal('owner'),
-    text: z.literal(false),
-    write: z.literal(false),
+    text: z.boolean(),
+    write: z.boolean(),
   })
   .strict();
 export type AccessMcpPublic = z.infer<typeof AccessMcpPublicSchema>;

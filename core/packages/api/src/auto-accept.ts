@@ -27,8 +27,9 @@ import type { ItemRoute } from './states.js';
  * - `level:ship`, `level:build`, `level:propose`: a team member's tracker issue, the level the people
  *   registry gave the forge's record of its author on the poll (a small team: the owner's engineer,
  *   designer, business person). Read again from the forge before a rule accepts (levels change).
- * - `other`: anyone else (a non-member, a bot, an event item, an unknown or unreadable author).
- *   Never matched by a rule.
+ * - `other`: anyone else (a non-member, a bot, an event item, an unknown or unreadable author), and
+ *   any request through the remote MCP door's public listener (P6), whoever made it. Never matched
+ *   by a rule, so a person accepts it.
  */
 export const REQUEST_ORIGINS = [
   'owner',

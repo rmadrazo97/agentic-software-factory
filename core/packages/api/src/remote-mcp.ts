@@ -8,9 +8,10 @@
 // text a run wrote, and no forge URL. `remoteView` copies the allowed fields by name and parses the
 // copy with a strict schema; anything that does not parse is `refused: unavailable`.
 import { z } from 'zod';
-import { type ActionOutput, SESSION_ROW_STATES } from './actions.js';
+import { ACTIONS, type ActionOutput, type McpActionName, SESSION_ROW_STATES } from './actions.js';
 import { CONTEXT_PR_NEEDS_YOU_STATES } from './context-split.js';
-import { DecisionDoorSchema } from './decision-doors.js';
+import { DecisionDoorSchema, type DecisionDoorsConfig, decisionDoorOn } from './decision-doors.js';
+import { RAISE_TOOL, SANDBOX_TOOLS } from './harness.js';
 import {
   AppNameSchema,
   ForgeLoginSchema,
@@ -66,6 +67,12 @@ export const MCP_PUBLIC_RECHECK_WINDOW_MS = 24 * 60 * 60_000;
 export const MCP_PUBLIC_RECHECK_MAX_TOKENS = 8;
 /** Tool calls a minute per passing token; over it: 429. */
 export const MCP_PUBLIC_CALLS_PER_MINUTE = 120;
+/**
+ * P6: calls a minute per passing token of the tools that change something (the `write` tools and
+ * `ask`), inside `MCP_PUBLIC_CALLS_PER_MINUTE`; over it: `refused: unavailable`, nothing is called.
+ * Each `request` opens an issue as the factory App and starts triage.
+ */
+export const MCP_PUBLIC_WRITE_CALLS_PER_MINUTE = 6;
 
 // ---- 4: the public side's fixed values ----
 
@@ -79,6 +86,91 @@ export const MCP_PUBLIC_RESOURCE_NAME = 'asf-factory';
 /** The tools the public listener lists and serves by default (`text` and `write` off), by MCP name. */
 export const MCP_PUBLIC_TOOLS = ['whoami', 'needs_you', 'status'] as const;
 export type McpPublicTool = (typeof MCP_PUBLIC_TOOLS)[number];
+
+// ---- P6 (spec 3.2, 5.3): the owner's switches, `policy.spec.remoteMcp` in the local policy ----
+//
+// Both off (the default, and with no applied config): `MCP_PUBLIC_TOOLS`, fields only. `text`: the
+// read tools are the `/session` list (plus `whoami`), answering in full, masked by `maskDeep` as
+// `/session` does. `write`: the run-control tools too (`answer` only while `mcp` is a decision door);
+// with `text` off their answers are fields (`remoteWriteView`). `ask` needs both. Never served on
+// the public listener, whatever the policy says: `MCP_REMOTE_NEVER_TOOLS`. The door lists and
+// dispatches `remoteMcpTools` only, and the service refuses any action outside `remoteMcpActions`:
+// both layers read the same applied policy on every call.
+
+/** The two switches as the applied policy holds them (absent: both false). */
+export interface RemoteMcpSwitches {
+  readonly text: boolean;
+  readonly write: boolean;
+}
+
+/** What the public listener serves now: the switches, and whether `mcp` is a decision door. */
+export interface RemoteMcpPolicy extends RemoteMcpSwitches {
+  /** `mcp` is in the effective `decisionDoors`: `answer` is served (with `write`). */
+  readonly mcpDecides: boolean;
+}
+
+/** The default: three read tools, fields only, nothing changes. */
+export const REMOTE_MCP_OFF: RemoteMcpPolicy = Object.freeze({ text: false, write: false, mcpDecides: false });
+
+/** The part of `EffectiveConfig` `remoteMcpPolicyOf` reads (structural: this file does not import `config.ts`). */
+export type RemoteMcpConfig = DecisionDoorsConfig & {
+  readonly policy?: { readonly remoteMcp?: { readonly text?: boolean; readonly write?: boolean } };
+};
+
+/** The applied config's remote door policy. No config: `REMOTE_MCP_OFF`'s switches. Only `true` turns a switch on. */
+export function remoteMcpPolicyOf(config: RemoteMcpConfig | null | undefined): RemoteMcpPolicy {
+  const r = config?.policy?.remoteMcp;
+  return { text: r?.text === true, write: r?.write === true, mcpDecides: decisionDoorOn(config ?? null, 'mcp') };
+}
+
+/** With `text`: the `/session` read tools (`MCP_SESSION_ACTION_NAMES` but `get_step_input`) and `whoami`. */
+export const MCP_REMOTE_TEXT_TOOLS = ['whoami', 'needs_you', 'status', 'config'] as const;
+/** With `write`: the run-control tools (`answer` only while `mcp` is a decision door). */
+export const MCP_REMOTE_WRITE_TOOLS = ['request', 'answer', 'pause', 'resume', 'retry', 'kill', 'close'] as const;
+export type McpRemoteWriteTool = (typeof MCP_REMOTE_WRITE_TOOLS)[number];
+/** The optional `ask` tool: with `text` and `write` both on (and `ask` served). */
+export const MCP_REMOTE_ASK_TOOL = 'ask' as const;
+/** Never on the public listener, whatever the policy says (spec 5.3). */
+export const MCP_REMOTE_NEVER_TOOLS = [
+  'settings_propose',
+  'onboard',
+  RAISE_TOOL,
+  ...SANDBOX_TOOLS,
+  'get_step_input',
+] as const;
+
+/** A tool the public listener may serve, by MCP name. */
+export type McpRemoteTool = McpPublicTool | (typeof MCP_REMOTE_TEXT_TOOLS)[number] | McpRemoteWriteTool | 'ask';
+/** The catalogue action behind each remote tool but `ask` (an optional action, `OPTIONAL_ACTIONS.ask`). */
+export const REMOTE_TOOL_ACTIONS = {
+  whoami: 'whoami',
+  needs_you: 'needsYou',
+  status: 'status',
+  config: 'config',
+  request: 'request',
+  answer: 'answer',
+  pause: 'pause',
+  resume: 'resume',
+  retry: 'retry',
+  kill: 'kill',
+  close: 'close',
+} as const satisfies Record<Exclude<McpRemoteTool, 'ask'>, McpActionName>;
+
+/** The tools the public listener lists and serves under `p`, in a fixed order. `askOn`: `ask` is served now. */
+export function remoteMcpTools(p: RemoteMcpPolicy, askOn = false): McpRemoteTool[] {
+  const out: McpRemoteTool[] = p.text ? [...MCP_REMOTE_TEXT_TOOLS] : [...MCP_PUBLIC_TOOLS];
+  if (p.write) for (const t of MCP_REMOTE_WRITE_TOOLS) if (t !== 'answer' || p.mcpDecides) out.push(t);
+  if (p.text && p.write && askOn) out.push(MCP_REMOTE_ASK_TOOL);
+  return out;
+}
+
+/**
+ * The actions (catalogue and optional) a `remote` caller may reach under `p`: the service's own
+ * layer, whatever a door lists. `ask` is the optional action's name.
+ */
+export function remoteMcpActions(p: RemoteMcpPolicy): ReadonlySet<string> {
+  return new Set(remoteMcpTools(p, true).map((t) => (t === 'ask' ? 'ask' : REMOTE_TOOL_ACTIONS[t])));
+}
 
 // ---- 5.1: the public host name, one rule for `mcp.public.url`, `mcp.public.origins` and `remoteView` ----
 
@@ -416,6 +508,40 @@ export const REMOTE_VIEW_SCHEMAS = {
   needs_you: RemoteNeedsYouSchema,
   status: RemoteStatusSchema,
 } as const satisfies Record<McpPublicTool, z.ZodType>;
+
+/**
+ * P6: the "fields" answer of each write tool, served while `write` is on and `text` is off. Every
+ * catalogue answer of these is already fields but `request`'s tracker `url` (a forge link), which is
+ * dropped. The schema walk checks each.
+ */
+export const REMOTE_WRITE_VIEW_SCHEMAS = {
+  request: z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
+  answer: ACTIONS.answer.output,
+  pause: ACTIONS.pause.output,
+  resume: ACTIONS.resume.output,
+  retry: ACTIONS.retry.output,
+  kill: ACTIONS.kill.output,
+  close: ACTIONS.close.output,
+} as const satisfies Record<McpRemoteWriteTool, z.ZodType>;
+
+/**
+ * P6: a write tool's answer with `text` off: the fields of `REMOTE_WRITE_VIEW_SCHEMAS[tool]`, copied by
+ * name and parsed strictly; anything else is `refused: unavailable`. Never throws.
+ */
+export function remoteWriteView(
+  tool: McpRemoteWriteTool,
+  output: unknown,
+): { ok: true; value: unknown } | { ok: false; refused: 'unavailable' } {
+  const refused = { ok: false, refused: 'unavailable' } as const;
+  try {
+    if (!isObj(output) || !Object.hasOwn(REMOTE_WRITE_VIEW_SCHEMAS, tool)) return refused;
+    const copy = tool === 'request' ? pick(output, ['key', 'state']) : output;
+    const parsed = (REMOTE_WRITE_VIEW_SCHEMAS[tool] as z.ZodType).safeParse(copy);
+    return parsed.success ? { ok: true, value: parsed.data } : refused;
+  } catch {
+    return refused;
+  }
+}
 
 /** The catalogue output each public tool projects. */
 export interface RemoteViewSource {

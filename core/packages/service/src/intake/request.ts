@@ -47,12 +47,18 @@ export async function handleRequest(
   caller: Caller,
 ): Promise<ActionOutput<'request'>> {
   await requestRepo(ctx, input.app, caller);
+  // Remote MCP door P6: no HTML mock from the internet (the door refuses it too); nothing is created.
+  if (caller.remote === true && input.design !== undefined) {
+    throw new ApiError('forbidden', 'a design is not taken through the remote door', 'remote-door');
+  }
   // NP-D2: the design is checked before anything is written; a refusal creates nothing.
   const design = input.design ? checkedDesign(ctx, input.design) : undefined;
   // Masking can change a valid design (a digit run read as a phone or card); say so in the log.
   const designMasked = input.design !== undefined && design !== designLines(input.design.body);
   const masked = ctx.mask(input.text);
-  const body = design === undefined ? masked : `${masked}\n\n${DESIGN_TRACKER_LINE}`;
+  // P6: a remote request's issue says where it came from, in fixed words (the title is the chat's).
+  const tail = caller.remote === true ? REMOTE_TRACKER_LINE : design === undefined ? null : DESIGN_TRACKER_LINE;
+  const body = tail === null ? masked : `${masked}\n\n${tail}`;
   const { key } = await requestInTracker(
     ctx,
     { app: input.app, title: requestTitle(masked), body, ...(design === undefined ? {} : { design, designMasked }) },
@@ -75,6 +81,14 @@ export async function handleRequest(
  * it names where the design is shown, the item in the console's Inbox.
  */
 export const DESIGN_TRACKER_LINE = "A design is attached; see this item in the console's Inbox.";
+
+/**
+ * Remote MCP door P6: the one fixed line the issue of a request made through the public listener
+ * gets, so the person who accepts it sees that a chat (which may have read injected text) wrote it.
+ * Triage takes it out, as it does the design line.
+ */
+export const REMOTE_TRACKER_LINE =
+  'Filed through the remote MCP door (a chat): no rule accepts it; accept it only if you asked for this.';
 
 /** NP-D3: every wording of that line an issue may hold (NP-D2's first one too); triage takes each out. */
 export const DESIGN_TRACKER_LINES: readonly string[] = [DESIGN_TRACKER_LINE, 'A design is attached; see the console.'];
@@ -237,12 +251,16 @@ export function requestTitle(masked: string): string {
  * opaque ID maps back to the configured owner's forge ID; any other member is `level:<x>` at the
  * level read for this call (a Propose member's `level:propose` is never in a rule). Anything that
  * cannot be read is `other` (no rule names it). The owner from an agent session (the CLI's marker,
- * or the MCP door) is `owner-agent`; a member's agent session keeps the member's level.
+ * or the MCP door) is `owner-agent`; a member's agent session keeps the member's level. A call
+ * through the remote MCP door's public listener (`Caller.remote`) is `other`, whoever made it.
  */
 export async function requestOriginFor(
   ctx: Pick<ServiceContext, 'store' | 'config'>,
-  caller: Pick<Caller, 'person' | 'agentShell' | 'door'>,
+  caller: Pick<Caller, 'person' | 'agentShell' | 'door' | 'remote'>,
 ): Promise<RequestOrigin> {
+  // Remote MCP door P6: a request from the internet is never accepted by a standing rule
+  // (`autoAccept`, the autopilot): `other` is never matched, so a person accepts it.
+  if (caller.remote === true) return 'other';
   const owner = (): RequestOrigin => (caller.agentShell === true || caller.door === 'mcp' ? 'owner-agent' : 'owner');
   if (caller.person === undefined) return owner();
   let forgeId: number | null;

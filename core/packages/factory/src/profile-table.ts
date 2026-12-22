@@ -262,6 +262,8 @@ const factoryXAsfRows: ProfileRow[] = [
   policy('packs.allow[]'),
   policy('learn'),
   policy('context.autoMerge'),
+  policy('remoteMcp.text'),
+  policy('remoteMcp.write'),
   policy(
     'access.fromGitHub',
     'the control repo only (packs cannot govern); true: GitHub repo roles decide, never with levels; absent or false: today (sign-in §5.5)',

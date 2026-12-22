@@ -819,9 +819,27 @@ A claude.ai chat (a custom connector over streamable HTTP) reaches the factory a
 `https://<your domain>/mcp`, the console's domain, through the Cloudflare tunnel. The door is a
 resource server only: claude.ai signs you in at GitHub with a GitHub App of its own (the **remote
 door App**), and the service checks each bearer with one `GET /user` a minute: the App must be the
-remote door App, with no scope, and the ID must be the owner's. It serves three read tools
-(`whoami`, `needs_you`, `status`) with fields only: keys, states, reason codes, numbers, dates and
-console links. No run-written text, no tool that changes anything, no `accept`.
+remote door App, with no scope, and the ID must be the owner's. By default it serves three read
+tools (`whoami`, `needs_you`, `status`) with fields only: keys, states, reason codes, numbers, dates
+and console links. No run-written text, no tool that changes anything, no `accept`.
+
+Two switches in the control repo's local policy widen it, changed by pull request like any setting
+(`factory config` prints them on its `remote mcp` line):
+
+```yaml
+spec:
+  remoteMcp:
+    text: false    # true: whoami, needs_you, status and config answer in full (masked), as /session does
+    write: false   # true: request, answer, pause, resume, retry, kill and close too
+```
+
+With `write` on and `text` off, the write tools answer with fields too. `answer` also needs `mcp` in
+`decisionDoors`, and `ask` needs both switches. A request made from the chat is never accepted by a
+standing rule or the autopilot: you accept it as any request that waits (on a decision door, or with
+`/accept` on its issue while `acceptFromTracker` is on). Its issue ends with a fixed line naming the
+remote door, it cannot carry a design, and the write tools and `ask` have their own cap of 6 calls a
+minute. `config` from the chat never refreshes the control repo. `settings_propose`,
+`onboard`, `raise`, the sandbox tools, `get_step_input` and `accept` are never served there.
 
 It is off until the host file has an `mcp.public` block. `factory setup remote-mcp --url
 https://<your domain>`, run in your own terminal, does steps 1 and 2 except the restart: it makes the

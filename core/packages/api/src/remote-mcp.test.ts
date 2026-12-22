@@ -3,15 +3,26 @@
 // sentences in every free-text field of the catalogue answers and check none comes out.
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { ACTIONS, NeedsYouRowSchema } from './actions.js';
+import { ACTIONS, MCP_ACTION_NAMES, MCP_SESSION_ACTION_NAMES, NeedsYouRowSchema } from './actions.js';
 import { AppNameSchema, ForgeLoginSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
 import {
   MCP_PUBLIC_TOOLS,
   MCP_PUBLIC_VERIFY_PER_MINUTE,
+  MCP_REMOTE_NEVER_TOOLS,
+  MCP_REMOTE_TEXT_TOOLS,
+  MCP_REMOTE_WRITE_TOOLS,
   REMOTE_CONSOLE_LINK_RE,
+  REMOTE_MCP_OFF,
+  REMOTE_TOOL_ACTIONS,
   REMOTE_VIEW_SCHEMAS,
+  REMOTE_WRITE_VIEW_SCHEMAS,
+  type RemoteMcpPolicy,
   RemoteNeedsYouRowSchema,
+  remoteMcpActions,
+  remoteMcpPolicyOf,
+  remoteMcpTools,
   remoteView,
+  remoteWriteView,
 } from './remote-mcp.js';
 
 const ORIGIN = 'https://factory.example.com';
@@ -479,5 +490,118 @@ describe('remote MCP door, spec 5.3: remoteView', () => {
   it('a link is built from the configured origin only, and the origin is normalised', () => {
     const r = remoteView('status', STATUS_FACTORY, { origin: 'https://Factory.Example.com/' });
     expect(r.ok && r.value.kind === 'factory' && r.value.items[0]?.consoleUrl).toBe(`${ORIGIN}/#app/shop/inbox/GH-2`);
+  });
+});
+
+// ---- P6 (spec 3.2, 5.3): the owner's switches ----
+
+describe('remote MCP door P6: the tool set under the policy', () => {
+  const policy = (text: boolean, write: boolean, mcpDecides = true): RemoteMcpPolicy => ({ text, write, mcpDecides });
+
+  it('remoteMcpPolicyOf: only true turns a switch on; no config is off; mcpDecides follows decisionDoors', () => {
+    expect(remoteMcpPolicyOf(null)).toEqual(REMOTE_MCP_OFF);
+    expect(remoteMcpPolicyOf({ policy: {} })).toEqual(REMOTE_MCP_OFF);
+    expect(remoteMcpPolicyOf({ policy: { remoteMcp: { text: true } } })).toEqual({
+      text: true,
+      write: false,
+      mcpDecides: false,
+    });
+    expect(
+      remoteMcpPolicyOf({ policy: { remoteMcp: { text: false, write: true }, decisionDoors: ['cli', 'mcp'] } }),
+    ).toEqual({ text: false, write: true, mcpDecides: true });
+    expect(remoteMcpPolicyOf({ policy: { remoteMcp: { write: 'yes' as never } } }).write).toBe(false);
+  });
+
+  it('both off: exactly the three read tools, whatever ask says', () => {
+    expect(remoteMcpTools(REMOTE_MCP_OFF, true)).toEqual([...MCP_PUBLIC_TOOLS]);
+    expect(remoteMcpTools(policy(false, false), true)).toEqual(['whoami', 'needs_you', 'status']);
+  });
+
+  it('text: the /session read tools (but get_step_input) and whoami', () => {
+    const session = MCP_SESSION_ACTION_NAMES.map((n) => ACTIONS[n].mcpTool).filter((t) => t !== 'get_step_input');
+    expect([...MCP_REMOTE_TEXT_TOOLS].sort()).toEqual([...session, 'whoami'].sort());
+    expect(remoteMcpTools(policy(true, false), true)).toEqual(['whoami', 'needs_you', 'status', 'config']);
+  });
+
+  it('write: the seven run-control tools; answer only while mcp is a decision door', () => {
+    expect(remoteMcpTools(policy(false, true))).toEqual([
+      'whoami',
+      'needs_you',
+      'status',
+      'request',
+      'answer',
+      'pause',
+      'resume',
+      'retry',
+      'kill',
+      'close',
+    ]);
+    expect(remoteMcpTools(policy(false, true, false))).not.toContain('answer');
+    expect(remoteMcpActions(policy(false, true, false)).has('answer')).toBe(false);
+    // Every write tool is a mutating catalogue action with an MCP tool of that name.
+    for (const t of MCP_REMOTE_WRITE_TOOLS) {
+      const action = REMOTE_TOOL_ACTIONS[t];
+      expect(MCP_ACTION_NAMES).toContain(action);
+      expect(ACTIONS[action].mcpTool).toBe(t);
+      expect(ACTIONS[action].mutates).toBe(true);
+    }
+  });
+
+  it('ask needs both switches and ask served', () => {
+    expect(remoteMcpTools(policy(true, true), true)).toContain('ask');
+    expect(remoteMcpTools(policy(true, true), false)).not.toContain('ask');
+    expect(remoteMcpTools(policy(true, false), true)).not.toContain('ask');
+    expect(remoteMcpTools(policy(false, true), true)).not.toContain('ask');
+    expect(remoteMcpActions(policy(true, true)).has('ask')).toBe(true);
+    expect(remoteMcpActions(policy(false, true)).has('ask')).toBe(false);
+  });
+
+  it('never: settings_propose, onboard, raise, the sandbox tools and get_step_input, in any combination', () => {
+    expect([...MCP_REMOTE_NEVER_TOOLS].sort()).toEqual(
+      ['settings_propose', 'onboard', 'raise', 'sh', 'read', 'write', 'edit', 'get_step_input'].sort(),
+    );
+    const never = new Set<string>([...MCP_REMOTE_NEVER_TOOLS, 'accept', 'replay', 'digest', 'history']);
+    const neverActions = new Set<string>(['settingsPropose', 'onboard', 'getStepInput', 'accept', 'replay', 'undo']);
+    for (const text of [false, true]) {
+      for (const write of [false, true]) {
+        for (const mcpDecides of [false, true]) {
+          const p = policy(text, write, mcpDecides);
+          expect(remoteMcpTools(p, true).filter((t) => never.has(t))).toEqual([]);
+          expect([...remoteMcpActions(p)].filter((a) => neverActions.has(a))).toEqual([]);
+        }
+      }
+    }
+  });
+
+  for (const tool of MCP_REMOTE_WRITE_TOOLS) {
+    it(`${tool} with text off: every string is an enum, a literal or a named pattern; every object is strict`, () => {
+      const out = { strings: [] as [string, Node][], objects: [] as [string, Node][] };
+      walk(z.toJSONSchema(REMOTE_WRITE_VIEW_SCHEMAS[tool], { io: 'output' }), tool, out);
+      const free = out.strings.filter(([, s]) => {
+        if ('const' in s || Array.isArray(s.enum)) return false;
+        if (typeof s.format === 'string' && NAMED_FORMATS.has(s.format)) return false;
+        return !(typeof s.pattern === 'string' && NAMED_PATTERNS.has(s.pattern));
+      });
+      expect(free.map(([p, s]) => `${p}: ${JSON.stringify(s)}`)).toEqual([]);
+      const open = out.objects.filter(([, o]) => o.additionalProperties !== false);
+      expect(open.map(([p]) => p)).toEqual([]);
+    });
+  }
+
+  it('remoteWriteView: request drops the tracker link; a non-field value is refused, never partial', () => {
+    const req = remoteWriteView('request', { key: 'GH-7', state: 'created', url: 'https://github.com/o/r/issues/7' });
+    expect(req).toEqual({ ok: true, value: { key: 'GH-7', state: 'created' } });
+    expect(
+      remoteWriteView('kill', { cancelled: [{ key: 'GH-7', runId: RUN }], paused: false, killedLiveStep: true }),
+    ).toEqual({
+      ok: true,
+      value: { cancelled: [{ key: 'GH-7', runId: RUN }], paused: false, killedLiveStep: true },
+    });
+    expect(remoteWriteView('pause', { paused: true, note: PLANTED })).toEqual({ ok: false, refused: 'unavailable' });
+    expect(remoteWriteView('close', { key: PLANTED, state: 'cancelled', reason: 'later' })).toEqual({
+      ok: false,
+      refused: 'unavailable',
+    });
+    expect(remoteWriteView('retry', null)).toEqual({ ok: false, refused: 'unavailable' });
   });
 });

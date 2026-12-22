@@ -359,6 +359,8 @@ const CHAT_HISTORY =
   'the team chat door (only while DeployConfig.chat is set): false, the default, works through /factory in DMs only with the minimal Slack scopes; true, the install asks for the channel history scopes and the door reads mentions in the channels its bot is in';
 const CONTEXT_AUTO_MERGE_REASON =
   'context auto-merge: true lets the factory merge the curator own context-only pull requests (AGENTS.md, context/**) with no person, under every guard; absent or false: a person merges them';
+const REMOTE_MCP_REASON =
+  'remote MCP door: text true answers the /session read tools in full (masked); write true adds request, answer, pause, resume, retry, kill and close; absent or false: three read tools with fields only';
 const PACK_TRUST =
   'the resolve layer refuses a packs.core URL outside packs.allow; local lines replace the official default, pack policies intersect';
 const RAISE_ONLY = `v0.5 registers one tool, ${RAISE_TOOL}: a build or fix step carries it only when the agent's tools and ceilings.tools both list it`;
@@ -1021,6 +1023,10 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // Context auto-merge (a local policy only; `checkSubset` refuses it in a pack policy).
   { path: 'policy:spec.context', class: 'enforced', reason: CONTEXT_AUTO_MERGE_REASON },
   { path: 'policy:spec.context.autoMerge', class: 'enforced', reason: CONTEXT_AUTO_MERGE_REASON },
+  // Remote MCP door P6 (a local policy only; `checkSubset` refuses it in a pack policy).
+  { path: 'policy:spec.remoteMcp', class: 'enforced', reason: REMOTE_MCP_REASON },
+  { path: 'policy:spec.remoteMcp.text', class: 'enforced', reason: REMOTE_MCP_REASON },
+  { path: 'policy:spec.remoteMcp.write', class: 'enforced', reason: REMOTE_MCP_REASON },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
   { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
   // AU-1

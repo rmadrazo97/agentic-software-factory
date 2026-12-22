@@ -43,7 +43,7 @@ import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js';
 import { DAY_MS, requestApp } from './common.js';
 import { isAgentItem, isTrackerItem, mayTriage } from './raised.js';
-import { DESIGN_TRACKER_LINES } from './request.js'; // NP-D3
+import { DESIGN_TRACKER_LINES, REMOTE_TRACKER_LINE } from './request.js'; // NP-D3, P6
 
 /** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */
 export const TRIAGE_BUDGET_MS = 10 * 60 * 1000;
@@ -238,7 +238,8 @@ async function requestTextOf(
     if (!read.ok) return { fail: read.why === 'hidden-text' ? 'hidden-text' : 'expired' };
     // NP-D3: the issue's design line is not evidence of a design (a save can fail after the issue
     // exists, and anyone can type it); the store says, `withItemDesign`.
-    return withoutDesignLines(read.text, DESIGN_TRACKER_LINES);
+    // P6: nor is the remote door's line text to triage.
+    return withoutDesignLines(read.text, [...DESIGN_TRACKER_LINES, REMOTE_TRACKER_LINE]);
   }
   // v0.8 (inv-70): an agent item's words are its `raised` row (they expire as before); the
   // service holds no other item text, so any other untracked item has none to triage.

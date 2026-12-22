@@ -209,14 +209,17 @@ describe('accessChecks', () => {
     expect(AccessChecksOutputSchema.safeParse({ ...ok, github: 'ok' }).success).toBe(true);
   });
 
-  it('carries no secret, and the MCP door stays owner-only, no text, no writes', () => {
+  it('carries no secret, and the MCP door stays owner-only; text and write are the policy switches (P6)', () => {
     const secret = { ...checks, reviewApp: { ...checks.reviewApp, clientSecret: 'x' } };
     expect(AccessChecksOutputSchema.safeParse(secret).success).toBe(false);
     const pub = checks.mcp.public;
-    for (const bad of [{ who: 'anyone' }, { text: true }, { write: true }]) {
+    for (const bad of [{ who: 'anyone' }, { text: 'yes' }, { write: 1 }]) {
       expect(AccessChecksOutputSchema.safeParse({ ...checks, mcp: { public: { ...pub, ...bad } } }).success).toBe(
         false,
       );
+    }
+    for (const ok of [{ text: true }, { write: true }, { text: true, write: true }]) {
+      expect(AccessChecksOutputSchema.safeParse({ ...checks, mcp: { public: { ...pub, ...ok } } }).success).toBe(true);
     }
   });
 

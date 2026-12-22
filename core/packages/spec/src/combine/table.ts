@@ -485,6 +485,11 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       learn: learn(a.learn, b.learn, mode),
       // Context auto-merge: off wins, as `learn`; a pack policy never sets it.
       context: prune({ autoMerge: learn(a.context?.autoMerge, b.context?.autoMerge, mode) }),
+      // Remote MCP door P6: off wins per switch, as `learn`; a pack policy never sets it.
+      remoteMcp: prune({
+        text: learn(a.remoteMcp?.text, b.remoteMcp?.text, mode),
+        write: learn(a.remoteMcp?.write, b.remoteMcp?.write, mode),
+      }),
       // AU-16
       autopilot: autopilot(a.autopilot, b.autopilot, mode),
       autoMergeMaxRisk: autoMergeMaxRisk(a.autoMergeMaxRisk, b.autoMergeMaxRisk, mode),

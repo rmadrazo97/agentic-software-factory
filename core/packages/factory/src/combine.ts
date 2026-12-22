@@ -110,6 +110,9 @@ export interface CombinedPolicy {
   learn: boolean | null;
   /** Context auto-merge: `context.autoMerge`; null when no policy sets it. */
   contextAutoMerge: boolean | null;
+  /** Remote MCP door P6: `remoteMcp.text` and `remoteMcp.write`; each null when no policy sets it. */
+  remoteMcpText: boolean | null;
+  remoteMcpWrite: boolean | null;
   /** Operate from the console (PRD §4.7): `access.fromGitHub`; null when no policy sets it. */
   accessFromGitHub: boolean | null;
   /** `access.remoteDecisions`; null when no policy sets it. */
@@ -205,6 +208,9 @@ export function toCombined(spec: AsfPolicySpec): CombinedPolicy {
     // AU-17
     learn: spec.learn ?? null,
     contextAutoMerge: spec.context?.autoMerge ?? null,
+    // Remote MCP door P6
+    remoteMcpText: spec.remoteMcp?.text ?? null,
+    remoteMcpWrite: spec.remoteMcp?.write ?? null,
     accessFromGitHub: spec.access?.fromGitHub ?? null,
     accessRemoteDecisions: spec.access?.remoteDecisions ?? null,
     // AU-16

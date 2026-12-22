@@ -512,6 +512,17 @@ describe('GH-107: the config pack view carries packs.core git and path', () => {
     expect(ConfigViewSchema.parse(on).context).toEqual({ autoMerge: true });
   });
 
+  it('remote MCP door P6: both switches served read-only, off unless the applied policy turns them on', async () => {
+    expect((await viewOf(null, {}, { decisionDoors: ['cli', 'console'] })).remoteMcp).toEqual({
+      text: false,
+      write: false,
+    });
+    expect((await viewOf(null)).remoteMcp).toEqual({ text: false, write: false });
+    const on = await viewOf(null, {}, { decisionDoors: ['cli', 'console'], remoteMcp: { text: false, write: true } });
+    expect(on.remoteMcp).toEqual({ text: false, write: true });
+    expect(ConfigViewSchema.parse(on).remoteMcp).toEqual({ text: false, write: true });
+  });
+
   it('no applied pack: null, as before', async () => {
     expect((await viewOf(null)).pack).toBeNull();
   });
