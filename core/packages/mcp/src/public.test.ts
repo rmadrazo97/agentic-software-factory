@@ -577,6 +577,8 @@ describe('spec 5.4: budgets', () => {
     const seventh = await rpc(ghu('junk7'), 'tools/list');
     expect(seventh.status).toBe(503);
     expect(seventh.body).toContain('refused: unavailable');
+    expect(seventh.headers['retry-after']).toBe('60');
+    expect(seventh.headers['www-authenticate']).toBeUndefined();
     expect(r.remote.calls).toHaveLength(MCP_PUBLIC_VERIFY_PER_MINUTE);
     expect(r.publicAuth.at(-1)).toBe('unavailable');
     // The owner's new remote door token is refused too while the budget is full (it was never seen).

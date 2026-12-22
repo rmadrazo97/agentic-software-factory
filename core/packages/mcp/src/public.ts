@@ -265,6 +265,8 @@ function refuseAuth(res: ServerResponse, r: AuthRefusal, d: PublicDeps): void {
     parts.push(`resource_metadata="${d.origin}${MCP_PROTECTED_RESOURCE_PATH}${MCP_PATH}"`);
     headers['www-authenticate'] = `Bearer ${parts.join(', ')}`;
   }
+  // A full forge budget or a forge outage: tell the client when to try again.
+  if (r.status === 503) headers['retry-after'] = String(MCP_PUBLIC_RETRY_AFTER_S);
   send(res, r.status, `refused: ${r.code}`, headers);
 }
 
