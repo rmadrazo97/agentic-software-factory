@@ -113,6 +113,10 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
     expect(roleNeedFor('accessPeople')).toEqual({ scope: 'factory', role: 'read', rowsByApp: 'read' });
     expect(roleNeedFor('accessDecisions')).toEqual({ scope: 'factory', role: 'read', rowsByApp: 'read' });
     expect(roleNeedFor('accessChecks')).toEqual({ scope: 'factory', role: 'read' });
+    // Reviews from the console: the card reads the item's app; approving and requesting changes decide on it.
+    expect(roleNeedFor('reviewCard')).toEqual({ scope: 'app', role: 'read' });
+    expect(roleNeedFor('approve')).toEqual({ scope: 'app', role: 'write' });
+    expect(roleNeedFor('requestChanges')).toEqual({ scope: 'app', role: 'write' });
   });
 
   it('orFactory below admin does not reach admin-only actions', () => {

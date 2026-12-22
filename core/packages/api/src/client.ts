@@ -108,6 +108,14 @@ export type ApiClient = {
   accessChecks?(input: OptionalActionInput<'accessChecks'>): Promise<OptionalActionOutput<'accessChecks'>>;
   accessDecisions?(input: OptionalActionInput<'accessDecisions'>): Promise<OptionalActionOutput<'accessDecisions'>>;
   /**
+   * Reviews from the console: `reviewCard`, `approve` and `requestChanges`, optional actions on the
+   * `console` door only (any other door is refused `forbidden`). An older service, or one with no
+   * review App, answers `not-found`. Optional here so a hand-made client need not carry them.
+   */
+  reviewCard?(input: OptionalActionInput<'reviewCard'>): Promise<OptionalActionOutput<'reviewCard'>>;
+  approve?(input: OptionalActionInput<'approve'>): Promise<OptionalActionOutput<'approve'>>;
+  requestChanges?(input: OptionalActionInput<'requestChanges'>): Promise<OptionalActionOutput<'requestChanges'>>;
+  /**
    * V1 plan, item 7: `undo` (`UNDO_ACTION`). A service that does not serve it answers `not-found`.
    * Optional here so a hand-made client need not carry it.
    */
@@ -254,6 +262,13 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
       post(OPTIONAL_ACTIONS.accessDecisions as unknown as Def, input) as Promise<
         OptionalActionOutput<'accessDecisions'>
       >,
+    // Reviews from the console (the console door only).
+    reviewCard: (input: OptionalActionInput<'reviewCard'>) =>
+      post(OPTIONAL_ACTIONS.reviewCard as unknown as Def, input) as Promise<OptionalActionOutput<'reviewCard'>>,
+    approve: (input: OptionalActionInput<'approve'>) =>
+      post(OPTIONAL_ACTIONS.approve as unknown as Def, input) as Promise<OptionalActionOutput<'approve'>>,
+    requestChanges: (input: OptionalActionInput<'requestChanges'>) =>
+      post(OPTIONAL_ACTIONS.requestChanges as unknown as Def, input) as Promise<OptionalActionOutput<'requestChanges'>>,
     // V1 plan, item 7.
     undo: (input: UndoInput) => post(UNDO_ACTION as unknown as Def, input) as Promise<UndoOutput>,
   } as Record<string, unknown>;
@@ -353,6 +368,14 @@ export interface ConsoleApiClient {
     input: OptionalActionInput<'accessDecisions'>,
     userToken?: string,
   ): Promise<OptionalActionOutput<'accessDecisions'>>;
+  /** A review card: the head, the checks, the reviews and what each button would do, for the signed-in person. */
+  reviewCard(input: OptionalActionInput<'reviewCard'>, userToken?: string): Promise<OptionalActionOutput<'reviewCard'>>;
+  /**
+   * Approve and request changes: the person's proof (nonce, identity token, review token) travels in
+   * the body, so the call goes with the console's token alone, as `adjust` and `cancel` do.
+   */
+  approve(input: OptionalActionInput<'approve'>): Promise<OptionalActionOutput<'approve'>>;
+  requestChanges(input: OptionalActionInput<'requestChanges'>): Promise<OptionalActionOutput<'requestChanges'>>;
   /**
    * Inbox reads. `whoami`: who the console's caller is and what would pass now; with `signedInAt`
    * (when the GitHub sign-in finished) it also says when the 8-hour proof ends (both retiring, plan
@@ -439,6 +462,9 @@ export function createConsoleApiClient(
     accessPeople: (input, userToken) => optional(as(userToken).accessPeople)(input),
     accessChecks: (input, userToken) => optional(as(userToken).accessChecks)(input),
     accessDecisions: (input, userToken) => optional(as(userToken).accessDecisions)(input),
+    reviewCard: (input, userToken) => optional(as(userToken).reviewCard)(input),
+    approve: (input) => optional(c.approve)(input),
+    requestChanges: (input) => optional(c.requestChanges)(input),
     // `ActionInput<'whoami'>` reads `{}` as a record of nothing, so the console's own field is cast in.
     whoami: (input, userToken) => as(userToken).whoami(input as ActionInput<'whoami'>),
     history: (input, userToken) => as(userToken).history(input),

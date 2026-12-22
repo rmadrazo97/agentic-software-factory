@@ -78,6 +78,13 @@ import { PACK_REFUSALS } from './pack.js';
 import { PipelineInputSchema, PipelineOutputSchema } from './pipeline.js';
 import { PLAIN_TEXT_MAX, PlainStatusFields } from './plain.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
+import {
+  ApproveInputSchema,
+  RequestChangesInputSchema,
+  ReviewCardInputSchema,
+  ReviewCardOutputSchema,
+  ReviewSubmitOutputSchema,
+} from './review-actions.js';
 import { SettingsProposeInputSchema, SettingsProposeOutputSchema } from './settings.js';
 import { SkillsCatalogueInputSchema, SkillsCatalogueOutputSchema } from './skills-catalogue.js';
 import {
@@ -2815,6 +2822,54 @@ export const OPTIONAL_ACTIONS = {
     path: '/v1/access/decisions',
     mcpTool: null,
     mutates: false,
+  }),
+  /**
+   * Reviews from the console (`review-actions.ts`, spec SA/RV §4.1, §5.2): what a review card shows
+   * and what each button would do. Bound always, app `read`; the `console` door only, no MCP tool.
+   * `reviewApp: null` (none configured): the console keeps the "Open PR" link.
+   */
+  reviewCard: action({
+    name: 'reviewCard',
+    summary: "A run's pull request as the review card shows it: head, checks, reviews, what each button would do",
+    input: ReviewCardInputSchema,
+    output: ReviewCardOutputSchema,
+    doors: ['console'],
+    path: '/v1/review/card',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * Spec SA/RV §5.3: approve the run's pull request as a real GitHub review by the signed-in person,
+   * with the review App's one-use token. Bound only while `reviewApp` is set. The `console` door only,
+   * never an MCP tool, never `MCP_PUBLIC_TOOLS`, never the CLI or chat: an agent or MCP caller can
+   * never approve. App `write`, read live by the handler, which also checks the proof in the body
+   * (nonce, identity token, review token) and refuses a run token. It merges nothing: the poller
+   * counts the review as any made on github.com (sign-in item 11).
+   */
+  approve: action({
+    name: 'approve',
+    summary: 'Approve the pull request as yourself (a GitHub review; the factory merges by its rules)',
+    input: ApproveInputSchema,
+    output: ReviewSubmitOutputSchema,
+    doors: ['console'],
+    path: '/v1/review/approve',
+    mcpTool: null,
+    mutates: true,
+  }),
+  /**
+   * Spec SA/RV §5.3: request changes as a real GitHub review by the signed-in person, with the note.
+   * As `approve`: bound only while `reviewApp` is set, `console` only, no MCP tool, app `write`. The
+   * poller then starts one fix round with the note as `reviewText`.
+   */
+  requestChanges: action({
+    name: 'requestChanges',
+    summary: 'Request changes as yourself (a GitHub review with your note; the factory starts a fix round)',
+    input: RequestChangesInputSchema,
+    output: ReviewSubmitOutputSchema,
+    doors: ['console'],
+    path: '/v1/review/request-changes',
+    mcpTool: null,
+    mutates: true,
   }),
 } as const;
 export type OptionalActions = typeof OPTIONAL_ACTIONS;

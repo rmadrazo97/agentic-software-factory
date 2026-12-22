@@ -197,6 +197,10 @@ describe('ASK', () => {
       'accessPeople',
       'accessChecks',
       'accessDecisions',
+      // Reviews from the console
+      'reviewCard',
+      'approve',
+      'requestChanges',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');

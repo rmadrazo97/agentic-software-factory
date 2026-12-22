@@ -144,6 +144,14 @@ export interface OptionalActionHandlers {
   accessPeople?: OptionalActionHandler<'accessPeople'>;
   accessChecks?: OptionalActionHandler<'accessChecks'>;
   accessDecisions?: OptionalActionHandler<'accessDecisions'>;
+  /**
+   * Reviews from the console (`console` only): the review card, bound always; `approve` and
+   * `requestChanges`, bound only while `reviewApp` is set. Their handler verifies the person, the
+   * nonce, the live role and the review token from the body.
+   */
+  reviewCard?: OptionalActionHandler<'reviewCard'>;
+  approve?: OptionalActionHandler<'approve'>;
+  requestChanges?: OptionalActionHandler<'requestChanges'>;
   /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
   undo?: (input: UndoInput, caller: Caller) => Promise<UndoOutput>;
 }
@@ -888,6 +896,12 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     accessPeople: 'status',
     accessChecks: 'status',
     accessDecisions: 'status',
+    // Reviews from the console: the card is a read, as `status`. The two reviews level as the
+    // console decisions do: no door level (`adjust` on the console returns its caller as is); their
+    // handler verifies the person from the body and reads the role live.
+    reviewCard: 'status',
+    approve: 'adjust',
+    requestChanges: 'adjust',
     undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
