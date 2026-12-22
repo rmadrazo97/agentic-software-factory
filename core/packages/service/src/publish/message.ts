@@ -134,7 +134,8 @@ export function prBody(i: {
     parts.push(fenced(i.brief.acceptance.map((a, n) => `${n + 1}. ${oneLine(m(a), 300)}`).join('\n')), '');
   }
   const learned = i.learned && i.learned.lines.length > 0 ? i.learned : null;
-  if ((i.remembers && i.remembers.length > 0) || learned) parts.push('### It will remember', '');
+  const held = i.held && i.held.notes.length > 0 ? i.held : null;
+  if ((i.remembers && i.remembers.length > 0) || learned || held) parts.push('### It will remember', '');
   if (i.remembers && i.remembers.length > 0) {
     const lines = i.remembers.map((r) => `${r.path}: ${oneLine(m(r.says), STEP_LIMITS.question + STEP_LIMITS.answer)}`);
     parts.push(
@@ -152,11 +153,11 @@ export function prBody(i: {
     );
     parts.push(fenced(learned.lines.map((l) => `- ${oneLine(m(l), STEP_LIMITS.learned)}`).join('\n')), '');
   }
-  if (i.held && i.held.notes.length > 0 && ((i.remembers && i.remembers.length > 0) || learned)) {
-    const shown = i.held.notes.slice(0, HELD_NOTES_SHOWN);
-    const more = i.held.notes.length - shown.length;
+  if (held) {
+    const shown = held.notes.slice(0, HELD_NOTES_SHOWN);
+    const more = held.notes.length - shown.length;
     parts.push(
-      `These notes wait on \`${oneLine(m(i.held.branch), 200)}\` and open as their own pull request after this one merges. Their full text:`,
+      `These notes wait on \`${oneLine(m(held.branch), 200)}\` and open as their own pull request after this one merges. Their full text:`,
       '',
     );
     for (const n of shown) {

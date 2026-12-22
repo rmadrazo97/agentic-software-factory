@@ -56,6 +56,8 @@ interface Start {
   reviews?: 'optional' | 'required';
   private?: boolean;
   body?: Partial<BriefBody>;
+  answers?: StoredAnswers;
+  route?: 'brief' | 'spec';
 }
 
 function configOf(c: EffectiveConfig, on: boolean, reviews: 'optional' | 'required'): EffectiveConfig {
@@ -70,12 +72,13 @@ function configOf(c: EffectiveConfig, on: boolean, reviews: 'optional' | 'requir
 }
 
 async function start(o: Start = {}): Promise<Env> {
-  const e = await setup({ files: { ...FILES, ...o.files }, route: 'brief' });
+  const e = await setup({ files: { ...FILES, ...o.files }, route: o.route ?? 'brief' });
+  const answers = o.answers ?? ANSWERS;
   env = e;
   e.config.current = configOf(e.config.current as EffectiveConfig, o.on ?? true, o.reviews ?? 'optional');
   e.forge.setBranchRules(REPO, 'main', RELAXED);
   const id = randomUUID();
-  e.store.texts.set(id, JSON.stringify(ANSWERS));
+  e.store.texts.set(id, JSON.stringify(answers));
   await e.store.updateRun(e.runId, { answerTextId: id } as never);
   const brief = e.store.briefs.get(e.run().briefId);
   if (!brief) throw new Error('no brief');
@@ -84,7 +87,7 @@ async function start(o: Start = {}): Promise<Env> {
     acceptedAt: new Date(`${DAY}T23:30:00Z`),
     body: {
       ...brief.body,
-      questions: ANSWERS.map((a) => a.question),
+      questions: answers.map((a) => a.question),
       assumptions: ['The page stays public.'],
       ...o.body,
     },
@@ -302,6 +305,40 @@ describe('the split at publish (setting on, review-optional app, rules held)', (
     expect(await e.headFile(ONE)).not.toBeNull();
   });
 
+  it('6: a run that keeps only its recent note shows it in full', async () => {
+    const e = await start({ answers: [{ n: 1, question: 'Which page?', answer: 'Home.' }] });
+    await e.step(edit('b\n'));
+    expect(await changedOn(e, e.appCommit, (await headOf(e, branchOf(e))) as string)).toEqual([RECENT]);
+    const text = body(e);
+    expect(text).toContain('### It will remember');
+    expect(text).toContain(branchOf(e));
+    expect(text).toContain('- Asked: Which page?');
+    expect(text).not.toContain('You asked to keep this');
+    expect(rows(e, 'publish.done')).toEqual([expect.not.objectContaining({ remember: expect.anything() })]);
+  });
+
+  it('a spec route: the decision is made at the spec step, the first publish, and the build follows it', async () => {
+    const e = await start({ route: 'spec' });
+    const spec = await e.step((f) => {
+      f.set('specs/ASF-7/SPEC.md', file('specs/ASF-7/SPEC.md', '# Spec\n\nThe change.\n'));
+    }, 'spec');
+    expect(changed(spec)).toEqual(['specs/ASF-7/SPEC.md']);
+    expect(contextRows(e)).toEqual(['context.split_decided']);
+    expect(await headOf(e, branchOf(e))).toBeNull();
+    const build = await e.step(edit('b\n'));
+    expect(changed(build)).toEqual(['src/a.ts']);
+    expect(rows(e, 'context.split_decided')).toEqual([{ split: true, reason: 'split' }]);
+    expect(await changedOn(e, e.appCommit, (await headOf(e, branchOf(e))) as string)).toEqual(NOTES);
+  });
+
+  it('an undo is decided once, never split, and publishes as today', async () => {
+    const e = await start();
+    const r = await e.step(edit('b\n'), 'undo');
+    expect(r).toMatchObject({ kind: 'published' });
+    expect(rows(e, 'context.split_decided')).toEqual([{ split: false, reason: 'take-back' }]);
+    expect(contextRows(e)).toEqual(['context.split_decided']);
+  });
+
   it('a step that changed nothing decides nothing', async () => {
     const e = await start();
     expect(await e.step(() => undefined)).toEqual({ kind: 'unchanged' });
@@ -372,6 +409,27 @@ describe('23: the push order, and a redo', () => {
     expect(rows(e, 'context.split_decided')).toHaveLength(1);
   });
 
+  it('two crashes in a row before the context push: the redo still pushes from the start', async () => {
+    const e = await start();
+    const { appendLog } = e.store;
+    for (let n = 0; n < 2; n += 1) {
+      const stop = new AbortController();
+      e.store.appendLog = async (l) => {
+        const id = await appendLog.call(e.store, l);
+        if (l.event === 'context.held') stop.abort();
+        return id;
+      };
+      await expect(e.step(edit('b\n'), 'build', { signal: stop.signal })).rejects.toMatchObject({
+        code: 'run-ended',
+      });
+    }
+    e.store.appendLog = appendLog;
+    expect(rows(e, 'context.held')).toHaveLength(2);
+    await e.step(edit('b\n'));
+    expect(await changedOn(e, e.appCommit, (await headOf(e, branchOf(e))) as string)).toEqual(NOTES);
+    expect(rows(e, 'context.held_lost')).toEqual([]);
+  });
+
   it('a crash between the two pushes: the redo adopts the held head and the code goes out', async () => {
     const e = await start();
     const { push } = e.forge;
@@ -404,6 +462,10 @@ describe('23: the push order, and a redo', () => {
     const r = await e.step(edit('c\n'), 'fix');
     expect(changed(r)).toEqual(['src/a.ts']);
     expect(rows(e, 'context.held_lost')).toEqual([{ reason: 'head-moved' }]);
+    expect(rows(e, 'publish.done')).toMatchObject([
+      { remember: { kept: 2, lost: 0 } },
+      { remember: { kept: 0, lost: 2 } },
+    ]);
     expect(await headOf(e, branch)).toBe(e.appCommit);
     expect(body(e)).not.toContain('### It will remember');
     // Lost for the whole run: a later publish holds nothing and writes no row.

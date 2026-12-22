@@ -12,9 +12,9 @@
 //     marked `reviews: optional`, or whose rules ask for a review, is not; rules that do not hold
 //     decision 75 (or an App bypass) are not; a rules read that fails is not. One row either way;
 //   - the context branch's base (3.2, recovery): the branch head in the mirror the publish just
-//     fetched, against the run's `context.held` rows. Absent with no row, or at the held head before
-//     the latest row (a crash between the row and the push): built and pushed from there. At the
-//     latest held head: built on it, so a redo that has nothing new adopts it. Anything else fails
+//     fetched, against the run's `context.held` rows. At the latest held head: built on it, so a
+//     redo that has nothing new adopts it. Absent, or at a head an earlier row held (a crash between
+//     a row and its push, once or more): built and pushed again from there. Anything else fails
 //     closed with one `context.held_lost head-moved` row, and the factory never opens that branch;
 //   - the context tree's entries: the parent's own checkout, read as a step's worktree is, so the
 //     context tree passes every publish check against its own parent;
@@ -27,6 +27,7 @@ import {
   contextRunBranch,
   type EffectiveConfig,
   type Repo,
+  type StoreQueries,
   TRAILER_REFS,
   TRAILER_RUN,
 } from '@asf/api';
@@ -36,7 +37,6 @@ import { reviewsOptional } from '../gates/auto-merge.js';
 import { relaxedRulesHold, reviewsRequiredBy } from '../gates/ci-check.js';
 import { checkoutTar } from './checkout.js';
 import type { PathExclusion } from './parent.js';
-import type { PublisherStore } from './publisher.js';
 import { readWorktreeTar, type TarLimits, type WorktreeEntry } from './tar-reader.js';
 
 /** The IDs every row of a publish carries. */
@@ -46,8 +46,11 @@ export interface SplitIds {
   workItemId: string;
 }
 
+/** The store calls the split makes (the publisher's store holds them; not imported from it: no cycle). */
+export type SplitStore = Pick<StoreQueries, 'appendLog'> & Partial<Pick<StoreQueries, 'listLog' | 'latestRunLog'>>;
+
 export interface SplitDeps {
-  store: PublisherStore;
+  store: SplitStore;
   forge: Pick<Forge, 'defaultBranch' | 'branchRules' | 'push'>;
   log?: ServiceLogger;
 }
@@ -109,17 +112,15 @@ async function headIn(gitDir: string, branch: string): Promise<string | null> {
   return r.code === 0 ? r.stdout.trim() || null : null;
 }
 
-/** The newest held head of the run that differs from `latest` (the head before it); null when none. */
-async function headBefore(store: PublisherStore, runId: string, latest: string): Promise<string | null> {
-  if (typeof store.listLog !== 'function') return null;
-  let before: string | null = null;
+/** Every head the run's `context.held` rows name (none when the log cannot be listed). */
+async function heldHeads(store: SplitStore, runId: string): Promise<Set<string>> {
+  const heads = new Set<string>();
+  if (typeof store.listLog !== 'function') return heads;
   let afterId: number | undefined;
   for (;;) {
     const rows = await store.listLog({ runId, limit: 1000, ...(afterId === undefined ? {} : { afterId }) });
-    for (const r of rows) {
-      if (r.event === 'context.held' && r.data.headSha !== latest) before = r.data.headSha;
-    }
-    if (rows.length < 1000) return before;
+    for (const r of rows) if (r.event === 'context.held') heads.add(r.data.headSha);
+    if (rows.length < 1000) return heads;
     afterId = rows[rows.length - 1]?.id;
   }
 }
@@ -141,8 +142,13 @@ export async function contextBase(
   const held = latest?.event === 'context.held' ? latest.data.headSha : null;
   const head = await headIn(i.mirror, branch);
   if (held !== null && head === held) return { ok: true, branch, parent: held, expect: held };
-  const before = held === null ? null : await headBefore(store, ids.runId, held);
-  if (head === before) return { ok: true, branch, parent: before ?? i.start, expect: before };
+  // A crash between a held row and its push (once or more): the branch is absent, or at a head an
+  // earlier row held. The branch only ever moves to a head a row of this run names (the row comes
+  // first, and every push expects the head before it), so from there it is pushed again.
+  if (head === null) return { ok: true, branch, parent: i.start, expect: null };
+  if (held !== null && (await heldHeads(store, ids.runId)).has(head)) {
+    return { ok: true, branch, parent: head, expect: head };
+  }
   await lose(deps, ids, 'head-moved');
   return { ok: false };
 }

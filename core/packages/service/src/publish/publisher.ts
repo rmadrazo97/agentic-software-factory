@@ -578,16 +578,19 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           item.route !== 'program' &&
           item.route !== 'onboard';
         const changes = exp.changes.length > 0 || merge !== null;
-        // WP5 (3.1): the split, decided once per run at its first publish. Read only for a publish that pushes,
-        // or that opens the pull request of a pushed head; an undo is decided (never split) and goes on as today.
+        // WP5 (3.1): the split, decided once per run at its first publish (whatever its step: a spec step's
+        // too), on a route whose builds keep notes. Read only for a publish that pushes, or that opens the pull
+        // request of a pushed head. An undo is decided (never split) and goes on as today.
         const split =
-          (writes || (undoes && !scope)) && (changes || (run.headSha !== null && run.prNumber === null))
+          item.route !== 'program' &&
+          item.route !== 'onboard' &&
+          (changes || (run.headSha !== null && run.prNumber === null))
             ? await splitFor(ids, { run, config, repo, undo: undoes })
             : null;
         const splitDeps = { store: deps.store, forge: deps.forge, ...(deps.log ? { log: deps.log } : {}) };
         const learnedNow = extras.report?.learned ?? [];
         const notes =
-          writes && accepted && !split
+          writes && accepted
             ? await notesFor(
                 run,
                 accepted,
@@ -639,7 +642,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
             for (const p of named) without.add(p);
           }
         };
-        if (notes && exp.changes.length > 0) {
+        if (notes && !split && exp.changes.length > 0) {
           try {
             exp = (await placeNotes(notes, entries, parent)) ?? exp;
           } catch (err) {
@@ -750,7 +753,8 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           (p) => isAppNotePath(p, roots) && !isReservedNotePath(p, roots),
         );
         const leftOut = learnedLeftOut(learnedNow);
-        const asked = noteSet?.decisions.length ?? 0;
+        // A split run whose notes could not be held (lost, or every one refused) counts its asked decisions as lost.
+        const asked = (noteSet ?? notes)?.decisions.length ?? 0;
         const rememberOf = () => (asked > 0 ? { kept: facts.kept, lost: asked - facts.kept } : null);
         const cooldown = await cooldownNote(
           {
