@@ -792,7 +792,8 @@ As merged today, some rows are not wired yet:
    it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
    Among them: the console still reads without a person; the CLI and the console cannot see the
    switch or the roles;
-   merge and the console's 8-hour sign-in are not done; nobody has checked that the factory App's
+   merge is not done, and every console decision is `bad-nonce` until the console sends the
+   person's token on `status` (plan item 16); nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
    Before you merge it, check each repo's collaborators: everyone with write on an app's repo can
    then decide on that app's items you asked for, and every writer on the control repo can request,

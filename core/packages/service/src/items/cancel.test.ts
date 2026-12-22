@@ -140,6 +140,8 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: cancel', () => {
       runId,
       data: { via: 'run' },
     });
+    // GitHub sign-in plan item 15: the sign-in time is no longer written.
+    expect((await lastRow(w.db.store, item.id))?.data).not.toHaveProperty('signedInAt');
   });
 
   it('a triaged person item closes with its reason and no key block', async () => {
@@ -220,7 +222,7 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: cancel', () => {
     expect(await lastRow(w.db.store, item.id)).toMatchObject({
       event: 'item.cancelled',
       actor: ownerActor(OWNER.id, 'console'),
-      data: { via: 'run', signedInAt: proof.signedInAt },
+      data: { via: 'run' },
     });
   });
 
@@ -362,7 +364,7 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: cancel', () => {
     expect(await lastRow(w.db.store, item.id)).toMatchObject({
       event: 'item.cancelled',
       actor: ownerActor(OWNER.id, 'console'),
-      data: { via: 'close', reason: 'not-worth-it', signedInAt: proof.signedInAt },
+      data: { via: 'close', reason: 'not-worth-it' },
     });
   });
 

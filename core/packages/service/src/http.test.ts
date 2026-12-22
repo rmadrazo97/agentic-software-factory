@@ -944,6 +944,24 @@ describe('the console door: reads, run control and onboard (2026-12-16)', () => 
     ['/v1/onboard', 'onboard', { repo: 'https://github.com/octo/web', name: 'web' }],
   ] as const;
 
+  it('GitHub sign-in plan item 15: status { key } with the person’s token reaches its handler with that verified person (the nonce’s binding)', async () => {
+    // The item view is large; reaching the handler with the caller is what is checked here.
+    next.status = async () => {
+      throw new ApiError('not-found', 'stub');
+    };
+    const c = console_();
+    await expect(c.status({ key: 'ASF-1' }, 'ghu_bea')).rejects.toMatchObject({ code: 'not-found' });
+    expect(calls.at(-1)).toMatchObject({ name: 'status', caller: { door: 'console', user: BEA } });
+    // The console's token alone: nobody is named, so the nonce is bound to nobody.
+    await expect(c.status({ key: 'ASF-1' })).rejects.toMatchObject({ code: 'not-found' });
+    expect(calls.at(-1)?.name).toBe('status');
+    expect(calls.at(-1)?.caller).not.toHaveProperty('user');
+    // A token GitHub refuses never reaches the handler.
+    const before = calls.length;
+    await expect(c.status({ key: 'ASF-1' }, 'ghu_nobody')).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(calls).toHaveLength(before);
+  });
+
   it('each run control action and onboard runs as the signed-in person, at their level, as door console', async () => {
     for (const [path, name, body] of MUTATIONS) {
       const r = await post(path, body, 'ghu_bea');

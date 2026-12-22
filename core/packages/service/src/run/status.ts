@@ -74,7 +74,7 @@ export async function status(
   ctx: ServiceContext,
   input: ActionInput<'status'>,
   health: HealthProvider,
-  caller?: Pick<Caller, 'door'>,
+  caller?: Pick<Caller, 'door' | 'user'>,
 ) {
   const showQuestions = caller !== undefined && caller.door !== 'slack';
   // v0.5 review F4: a triage-written brief of an agent item is a model's rewrite of raised text.
@@ -89,10 +89,13 @@ export async function status(
   // GH-115 part 2: only the console door gets a decision nonce, bound to the brief it was shown.
   // Part 3: bound to the latest draft when the item has one; else (a running or parked item, for
   // `cancel` and `answer`) to `(key, null, null, door)`.
+  // GitHub sign-in plan item 15: and to the person whose GitHub token asked (`caller.user`, verified
+  // by the HTTP API just now), or to nobody when the console asked with its own token alone.
   const draft = view.brief?.status === 'draft' ? view.brief : null;
   const decisionNonce = decisionNoncesOf(ctx).issue(
     { key: view.item.key, version: draft?.version ?? null, sha256: draft?.sha256 ?? null, door: 'console' },
     ctx.clock.now(),
+    caller.user?.id ?? null,
   );
   return { ...view, decisionNonce };
 }

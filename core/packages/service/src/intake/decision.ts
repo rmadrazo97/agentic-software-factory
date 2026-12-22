@@ -5,8 +5,9 @@
 // - Owner only. CLI: the owner, by their verified GitHub sign-in (signin 0.2: the HTTP API refuses a
 //   CLI decision that carries no user token, rule `sign-in-again`; another person's own user token
 //   through the CLI door is refused `not-owner`). Console: change 2's order after the action's own pre-checks:
-//   the decision nonce, the proof age (`signedInAt`), the user token (one `GET /user` through the
-//   identity-only client), and the verified forge ID is the configured owner's.
+//   the decision nonce, the user token (one `GET /user` through the identity-only client), the nonce
+//   names that person (GitHub sign-in plan item 15), and the verified forge ID is the configured owner's.
+//   Plan item 15 retired the proof age: `signedInAt` is still accepted and no longer read.
 // - Every refusal writes `decision.refused { action, check }`. A console refusal before the token
 //   check is the `service`'s, with `unverified: true` and `door: 'console'`, never the owner's; a
 //   `not-owner` after it names the verified identity at `@console`.
@@ -14,7 +15,6 @@ import {
   type Actor,
   ApiError,
   type ApiErrorCode,
-  CONSOLE_PROOF_MAX_AGE_MS,
   type DecisionRefusalCheck,
   decisionDoorOn,
   type LogEventData,
@@ -23,7 +23,7 @@ import {
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
 import type { Caller, ServiceContext } from '../context.js';
-import { decisionNoncesOf, type NonceBinding } from './decision-nonce.js';
+import { decisionNoncesOf, type NonceBinding, nonceFitsPerson } from './decision-nonce.js';
 import { decisionRole, refusedActor, roleActor, rolesOn } from './decision-role.js';
 
 /** One refusal: its check (the log row's), the error code, rule and fixed text. */
@@ -48,12 +48,6 @@ export const DECISION_REFUSALS = {
     code: 'refused',
     rule: 'bad-nonce',
     message: 'the decision nonce is missing, expired, used or for another item; show the item again',
-  },
-  staleProof: {
-    check: 'stale-proof',
-    code: 'refused',
-    rule: 'stale-proof',
-    message: 'the GitHub sign-in is missing or over 8 hours old; sign in again',
   },
   badToken: {
     check: 'bad-token',
@@ -184,18 +178,22 @@ async function cliRoleGate(
   return { ...rest, actor: await roleActor(ctx, forgeId, caller.door) };
 }
 
-/** The console fields of a decision's input. */
+/**
+ * The console fields of a decision's input. `signedInAt` (retired in GitHub sign-in plan item 15) may
+ * still come from an older console and is not read.
+ */
 export interface ConsoleProofInput {
   nonce?: string | undefined;
   userToken?: string | undefined;
-  signedInAt?: string | undefined;
 }
 
 /**
- * Console: the nonce, the proof age, the user token and the owner, in change 2's order (the door
- * and the action's own pre-checks come first, in the caller). The nonce is consumed whatever
- * follows. `fits` says whether the nonce's binding is for this decision. Returns the caller as the
- * verified owner at `@console`, and the sign-in time for the row.
+ * Console: the nonce, the user token, the nonce's person and the owner, in change 2's order (the
+ * door and the action's own pre-checks come first, in the caller). The nonce is consumed whatever
+ * follows. `fits` says whether the nonce's binding is for this decision. GitHub sign-in plan item 15:
+ * the nonce must name the verified person (`nonceFitsPerson`; one bound to nobody passes only while
+ * `access.fromGitHub` is off), else `bad-nonce`; the sign-in age is no longer checked. Returns the
+ * caller as the verified owner at `@console` (or, the switch on, the verified person whose role passed).
  */
 export async function consoleOwnerProof(
   ctx: ServiceContext,
@@ -204,19 +202,14 @@ export async function consoleOwnerProof(
   item: DecisionItem & { key: string },
   input: ConsoleProofInput,
   fits: (b: Readonly<NonceBinding>) => boolean,
-): Promise<{ caller: Caller; signedInAt: Date }> {
+): Promise<{ caller: Caller }> {
   const now = ctx.clock.now();
   // The nonce: live, unused and bound to this item on the console door.
-  const nonceOk =
-    input.nonce !== undefined &&
-    decisionNoncesOf(ctx).consumeIf(input.nonce, now, (b) => b.key === item.key && b.door === 'console' && fits(b));
-  if (!nonceOk) throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.badNonce);
-  // The proof age: the console's GitHub sign-in at most 8 hours ago, never in the future.
-  const signedInAt = input.signedInAt === undefined ? null : new Date(input.signedInAt);
-  const age = signedInAt === null ? Number.NaN : now.getTime() - signedInAt.getTime();
-  if (signedInAt === null || !(age >= 0 && age <= CONSOLE_PROOF_MAX_AGE_MS)) {
-    throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.staleProof);
-  }
+  const taken =
+    input.nonce === undefined
+      ? null
+      : decisionNoncesOf(ctx).take(input.nonce, now, (b) => b.key === item.key && b.door === 'console' && fits(b));
+  if (taken === null) throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.badNonce);
   // The user token: one `GET /user` through the identity-only client. The token goes nowhere else.
   if (input.userToken === undefined) throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.badToken);
   let user: { login: string; id: number };
@@ -227,10 +220,14 @@ export async function consoleOwnerProof(
       ctx.log.warn('intake.decision.forge-error', { code: e.code });
     throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.badToken);
   }
+  const on = rolesOn(ctx);
+  // Plan item 15: the nonce names this verified person (with the switch off, a nonce bound to nobody
+  // passes as before). The nonce is gone already, so a mismatch means showing the item again.
+  if (!nonceFitsPerson(taken.person, user.id, on)) throw await refuseNonceTaker(ctx, action, item.id, user.id);
   const owner = ctx.config.owner;
   // Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
   // item's repository decides (the table's `write`), read live, in place of the owner check.
-  if (rolesOn(ctx)) {
+  if (on) {
     const r = await decisionRole(ctx, action, user.id, item);
     if (!r.ok) {
       const actor = refusedActor(ctx, user.id, 'console');
@@ -239,9 +236,9 @@ export async function consoleOwnerProof(
         ...(actor === 'service' ? { door: 'console' as const } : {}),
       });
     }
-    if (user.id === owner.id) return { caller, signedInAt };
+    if (user.id === owner.id) return { caller };
     const { person: _levelPerson, ...rest } = caller;
-    return { caller: { ...rest, actor: await roleActor(ctx, user.id, 'console') }, signedInAt };
+    return { caller: { ...rest, actor: await roleActor(ctx, user.id, 'console') } };
   }
   // The verified forge ID is the configured owner's (owner only on the console).
   if (user.id !== owner.id) {
@@ -259,7 +256,29 @@ export async function consoleOwnerProof(
     // R-L (owner rename): the forge ID is authoritative; the login is only checked for a warning.
     ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
   }
-  return { caller, signedInAt };
+  return { caller };
+}
+
+/**
+ * GitHub sign-in plan item 15: a verified person presented a nonce issued to someone else (or, the
+ * switch on, to nobody). `bad-nonce`, as the owner's row when it is the owner, else the service's at
+ * `@console` (no opaque ID is made for it).
+ */
+export function refuseNonceTaker(
+  ctx: ServiceContext,
+  action: OwnerDecisionAction,
+  workItemId: string,
+  forgeId: number,
+): Promise<ApiError> {
+  const actor = refusedActor(ctx, forgeId, 'console');
+  return refuseDecision(
+    ctx,
+    action,
+    actor,
+    workItemId,
+    DECISION_REFUSALS.badNonce,
+    actor === 'service' ? { door: 'console' } : {},
+  );
 }
 
 /**

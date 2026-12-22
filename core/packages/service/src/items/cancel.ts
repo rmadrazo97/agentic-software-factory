@@ -70,7 +70,6 @@ export async function handleCancel(
   // 2. The owner: by the CLI API token, or on the console by the nonce and the GitHub proof. The
   // nonce is for this item; it holds a version and hash only when the item had a draft, and then
   // they must still be the latest draft's.
-  let signedInAt: Date | undefined;
   if (caller.door === 'console') {
     const latest = await ctx.store.getLatestBrief(item.id);
     const draft = latest?.status === 'draft' ? latest : null;
@@ -85,18 +84,17 @@ export async function handleCancel(
         (draft !== null && b.version === draft.version && b.sha256 === draft.sha256),
     );
     caller = p.caller;
-    signedInAt = p.signedInAt;
   } else if (!chat) {
     caller = await cliOwnerOnly(ctx, 'cancel', caller, item);
   }
   // GH-115 part 5: a chat owner was checked by the chat decision route (link book → owner's person).
-  const proof = signedInAt ? { signedInAt: signedInAt.toISOString() } : {};
+  // GitHub sign-in plan item 15: `signedInAt` is no longer written (stored rows keep theirs).
 
   // 3. An active run: cancelled as `kill { key }` does it.
   const active = await ctx.store.getActiveRun(item.id);
   if (active) {
     await ctx.control.kill(active.id, 'killed', caller.actor);
-    await logCancelled(ctx, caller, item.id, active.id, { via: 'run', ...proof });
+    await logCancelled(ctx, caller, item.id, active.id, { via: 'run' });
     ctx.log.info('items.cancel.run', { key: item.key, door: caller.door });
     return { key: item.key, state: 'cancelled', runId: active.id };
   }
@@ -121,7 +119,7 @@ export async function handleCancel(
       }
       await q.appendLog({
         event: 'item.cancelled',
-        data: { via: 'close', reason, ...proof },
+        data: { via: 'close', reason },
         workItemId: item.id,
         runId: null,
         stepId: null,

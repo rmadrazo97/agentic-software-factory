@@ -4,6 +4,8 @@
 // its check, as `service` with `unverified: true` before the token check and as the verified
 // identity at `@console` after it. `status { key }` on the console returns the whole brief and a
 // single-use nonce; on the CLI it returns none.
+// GitHub sign-in plan item 15: the sign-in age is no longer read nor written, and the nonce is bound
+// to the person whose token asked `status` (another verified person presenting it: `bad-nonce`).
 import {
   type ActionOutput,
   ApiError,
@@ -79,8 +81,13 @@ async function drafted(w: World) {
 type ItemView = Extract<ActionOutput<'status'>, { kind: 'item' }>;
 
 /** `status { key }` through `door`, as the console server calls it. */
-async function shown(w: World, key: string, door: 'console' | 'cli' = 'console'): Promise<ItemView> {
-  const out = await status(w.t.ctx, { key }, async () => ({}) as never, { door });
+async function shown(
+  w: World,
+  key: string,
+  door: 'console' | 'cli' = 'console',
+  user?: { login: string; id: number },
+): Promise<ItemView> {
+  const out = await status(w.t.ctx, { key }, async () => ({}) as never, { door, ...(user ? { user } : {}) });
   if (out.kind !== 'item') throw new Error('not an item');
   return out;
 }
@@ -152,6 +159,17 @@ describe.skipIf(!hasDatabase)('GH-115 part 2: accept on the console door', () =>
     return e;
   }
 
+  /** `bad-token`: one token check, still the service's unverified row. */
+  async function refusedUnverifiedAfterToken(p: Promise<unknown>, itemId: string, check: string) {
+    const e = await refusal(p);
+    expect(e.rule).toBe(check);
+    await unchanged(itemId);
+    expect(await lastRow(w.db.store, itemId)).toMatchObject({
+      actor: 'service',
+      data: { check, unverified: true, door: 'console' },
+    });
+  }
+
   it('status { key } on the console returns the whole brief, its hash and a nonce; on the CLI no nonce', async () => {
     const { key, brief } = await drafted(w);
     const onConsole = await shown(w, key);
@@ -174,7 +192,7 @@ describe.skipIf(!hasDatabase)('GH-115 part 2: accept on the console door', () =>
     expect(onCli).not.toHaveProperty('decisionNonce');
   });
 
-  it('success: the owner with a fresh nonce and a sign-in under 8 hours; the row names @console', async () => {
+  it('success: the owner with a fresh nonce; the row names @console and carries no sign-in time', async () => {
     const { key, item, brief, input } = await ready();
     const out = await accept(input);
     expect(out).toEqual({ key, runId: expect.any(String), state: 'queued' });
@@ -182,19 +200,66 @@ describe.skipIf(!hasDatabase)('GH-115 part 2: accept on the console door', () =>
     const rows = await w.db.store.listLog({ workItemId: item.id, limit: 1000 });
     const accepted = rows.find((r) => r.event === 'brief.accepted');
     expect(accepted?.actor).toBe(`owner:${OWNER.id}@console`);
-    expect(accepted?.data).toMatchObject({
-      version: brief.version,
-      sha256: brief.sha256,
-      signedInAt: input.signedInAt,
-    });
+    expect(accepted?.data).toMatchObject({ version: brief.version, sha256: brief.sha256 });
+    // Plan item 15: `signedInAt` is no longer written.
+    expect(accepted?.data).not.toHaveProperty('signedInAt');
     expect(JSON.stringify(rows)).not.toContain(USER_TOKEN);
     expect(JSON.stringify(rows)).not.toContain(input.nonce);
   });
 
-  it('exactly 8 hours old is still accepted', async () => {
+  it.each([
+    ['over 8 hours old', () => new Date(w.t.clock.now().getTime() - CONSOLE_PROOF_MAX_AGE_MS - 1000).toISOString()],
+    ['in the future', () => new Date(w.t.clock.now().getTime() + 60_000).toISOString()],
+    ['missing', () => undefined],
+  ])('plan item 15: a sign-in time %s is not read; the owner accepts', async (_n, at) => {
     const { input } = await ready();
-    const at = new Date(w.t.clock.now().getTime() - CONSOLE_PROOF_MAX_AGE_MS).toISOString();
-    await expect(accept({ ...input, signedInAt: at })).resolves.toMatchObject({ state: 'queued' });
+    const { signedInAt: _, ...rest } = input;
+    const t = at();
+    await expect(accept({ ...rest, ...(t === undefined ? {} : { signedInAt: t }) })).resolves.toMatchObject({
+      state: 'queued',
+    });
+  });
+
+  it('plan item 15: a nonce shown to the owner (their token on status) is accepted by the owner only', async () => {
+    // Shown to the owner: the owner accepts with it.
+    {
+      const d = await drafted(w);
+      const nonce = (await shown(w, d.key, 'console', OWNER)).decisionNonce;
+      const out = await accept({
+        key: d.key,
+        confirmKey: d.key,
+        version: d.brief.version,
+        sha256: d.brief.sha256,
+        userToken: USER_TOKEN,
+        nonce,
+      });
+      expect(out.state).toBe('queued');
+    }
+    // Shown to someone else: the owner presenting it is refused bad-nonce after the token check,
+    // nothing is accepted, and the nonce is gone.
+    {
+      const d = await drafted(w);
+      const nonce = (await shown(w, d.key, 'console', HOLDER)).decisionNonce;
+      const input = {
+        key: d.key,
+        confirmKey: d.key,
+        version: d.brief.version,
+        sha256: d.brief.sha256,
+        userToken: USER_TOKEN,
+        nonce,
+      };
+      const calls = w.forge.verifyCalls;
+      const e = await refusal(accept(input));
+      expect(e.rule).toBe('bad-nonce');
+      expect(w.forge.verifyCalls).toBe(calls + 1);
+      await unchanged(d.item.id);
+      expect(await lastRow(w.db.store, d.item.id)).toMatchObject({
+        event: 'brief.refused',
+        actor: `owner:${OWNER.id}@console`,
+        data: { check: 'bad-nonce' },
+      });
+      await refusedUnverified(accept({ ...input, userToken: HOLDER_TOKEN }), d.item.id, 'bad-nonce');
+    }
   });
 
   it('wrong confirmKey: key-mismatch', async () => {
@@ -246,24 +311,6 @@ describe.skipIf(!hasDatabase)('GH-115 part 2: accept on the console door', () =>
     const { item, input } = await ready();
     await refusedUnverified(accept({ ...input, nonce: other.input.nonce }), item.id, 'bad-nonce');
     await unchanged(other.item.id);
-  });
-
-  it('signedInAt 8 h + 1 s old: stale-proof', async () => {
-    const { item, input } = await ready();
-    const at = new Date(w.t.clock.now().getTime() - CONSOLE_PROOF_MAX_AGE_MS - 1000).toISOString();
-    await refusedUnverified(accept({ ...input, signedInAt: at }), item.id, 'stale-proof');
-  });
-
-  it('signedInAt in the future: stale-proof', async () => {
-    const { item, input } = await ready();
-    const at = new Date(w.t.clock.now().getTime() + 60_000).toISOString();
-    await refusedUnverified(accept({ ...input, signedInAt: at }), item.id, 'stale-proof');
-  });
-
-  it('missing signedInAt: stale-proof', async () => {
-    const { item, input } = await ready();
-    const { signedInAt: _, ...noProof } = input;
-    await refusedUnverified(accept(noProof), item.id, 'stale-proof');
   });
 
   it('a bad token: bad-token, as service, unverified', async () => {
@@ -353,13 +400,13 @@ describe.skipIf(!hasDatabase)('GH-115 part 2: accept on the console door', () =>
       const { nonce: _, ...noNonce } = input;
       await refusedUnverified(accept({ ...noNonce, signedInAt: stale }), item.id, 'bad-nonce');
     }
-    // stale proof + bad token
+    // a stale sign-in time is no longer a check (plan item 15): the bad token is named
     {
       const { item, input } = await ready();
-      await refusedUnverified(
+      await refusedUnverifiedAfterToken(
         accept({ ...input, signedInAt: stale, userToken: 'ghu_NotAKnownToken' }),
         item.id,
-        'stale-proof',
+        'bad-token',
       );
     }
     // bad token + not the owner (a level-holder's token that the forge refuses): bad-token
