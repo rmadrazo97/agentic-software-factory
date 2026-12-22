@@ -14,6 +14,7 @@ import {
   type DecisionWorld,
   decisionWorld,
   drafted,
+  HOLDER,
   HOLDER_TOKEN,
   lastRow,
   onConsole,
@@ -76,10 +77,9 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: answer on the decision doors', () 
     });
   });
 
-  it('console: no nonce, a stale proof or a bad token refuse as the service, unverified', async () => {
+  it('console: no nonce or a bad token refuse as the service, unverified', async () => {
     for (const [change, check] of [
       [{ nonce: undefined }, 'bad-nonce'],
-      [{ signedInAt: '2020-01-01T00:00:00.000Z' }, 'stale-proof'],
       [{ userToken: 'ghu_NotAKnownToken' }, 'bad-token'],
     ] as const) {
       const p = await parkedOnAnswer(w);
@@ -92,6 +92,48 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: answer on the decision doors', () 
         data: { action: 'answer', check, unverified: true, door: 'console' },
       });
     }
+  });
+
+  it('plan item 15: an old, future or missing sign-in time is not read; the owner answers', async () => {
+    for (const signedInAt of ['2020-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', undefined]) {
+      const p = await parkedOnAnswer(w);
+      const { signedInAt: _s, ...proof } = await consoleProof(w, p.key);
+      const out = await answer(
+        { key: p.key, answers: ANSWERS, ...proof, ...(signedInAt ? { signedInAt } : {}) },
+        onConsole(),
+      );
+      expect(out).toMatchObject({ state: 'queued' });
+    }
+  });
+
+  it('plan item 15, off: a nonce shown to another person is refused bad-nonce, as the owner; the run stays parked', async () => {
+    const p = await parkedOnAnswer(w);
+    const proof = await consoleProof(w, p.key, HOLDER);
+    expect((await refusal(answer({ key: p.key, answers: ANSWERS, ...proof }, onConsole()))).rule).toBe('bad-nonce');
+    await stillParked(p.runId);
+    const row = await lastRow(w.db.store, p.item.id);
+    expect(row).toMatchObject({
+      event: 'decision.refused',
+      actor: ownerActor(OWNER.id, 'console'),
+      data: { action: 'answer', check: 'bad-nonce' },
+    });
+    expect(row?.data).not.toHaveProperty('unverified');
+    // The owner's own nonce (their token on status) answers.
+    const own = await consoleProof(w, p.key, OWNER);
+    expect(await answer({ key: p.key, answers: ANSWERS, ...own }, onConsole())).toMatchObject({ state: 'queued' });
+  });
+
+  it('plan item 15, off: the owner’s nonce presented with another person’s token is bad-nonce, the service’s row', async () => {
+    const p = await parkedOnAnswer(w);
+    const proof = await consoleProof(w, p.key, OWNER);
+    const e = await refusal(answer({ key: p.key, answers: ANSWERS, ...proof, userToken: HOLDER_TOKEN }, onConsole()));
+    expect(e.rule).toBe('bad-nonce');
+    await stillParked(p.runId);
+    expect(await lastRow(w.db.store, p.item.id)).toMatchObject({
+      event: 'decision.refused',
+      actor: 'service',
+      data: { action: 'answer', check: 'bad-nonce', door: 'console' },
+    });
   });
 
   it('CLI: a person’s own token through the CLI door is not the owner: not-owner, the run stays parked', async () => {

@@ -148,8 +148,7 @@ async function adjustTriage(
   if (item.state !== 'triaged' || brief?.status !== 'draft' || brief.version !== input.version || brief.redactedAt) {
     throw await refuse(DECISION_REFUSALS.stale);
   }
-  // 4. Console: the nonce (its version is this draft's), the proof age, the token, the owner.
-  let signedInAt: Date | undefined;
+  // 4. Console: the nonce (its version is this draft's), the token, the nonce's person, the owner.
   if (onConsole) {
     const p = await consoleOwnerProof(
       ctx,
@@ -160,9 +159,8 @@ async function adjustTriage(
       (b) => b.version === input.version && b.sha256 === brief.sha256,
     );
     caller = p.caller;
-    signedInAt = p.signedInAt;
   }
-  return queueTriage(ctx, caller, item, brief, input.note, signedInAt);
+  return queueTriage(ctx, caller, item, brief, input.note);
 }
 
 /**
@@ -190,19 +188,14 @@ async function queueTriage(
   item: WorkItem,
   brief: { version: number; sha256: string; body: { questions: string[] } },
   rawNote: string,
-  signedInAt?: Date,
 ): Promise<ActionOutput<'adjust'>> {
   // 5. The note, redacted and masked before it is used. It is never stored.
   const note = await cleanNote(ctx, rawNote);
   if (note === null) throw await refuseDecision(ctx, 'adjust', caller.actor, item.id, NOTE_UNREDACTED);
   await ctx.store.appendLog({
     event: 'brief.adjusted',
-    data: {
-      mode: 'triage',
-      version: brief.version,
-      sha256: brief.sha256,
-      ...(signedInAt ? { signedInAt: signedInAt.toISOString() } : {}),
-    },
+    // GitHub sign-in plan item 15: `signedInAt` is no longer written (stored rows keep theirs).
+    data: { mode: 'triage', version: brief.version, sha256: brief.sha256 },
     workItemId: item.id,
     runId: null,
     stepId: null,

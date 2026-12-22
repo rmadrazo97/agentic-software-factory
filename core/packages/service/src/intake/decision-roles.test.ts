@@ -5,6 +5,8 @@
 //   decides, on the CLI (their user token) and the console (the nonce, proof and token first). Their
 //   rows name their opaque ID. `read`, `triage`, no role and an unreadable role are refused, the row
 //   carries `access`, and nothing changes. The owner is judged the same way (fail closed).
+// - Plan item 15, on: a console decision's nonce must name its person (the token that asked
+//   `status`); one bound to nobody or to someone else is `bad-nonce`, before any role is read.
 import { ownerActor } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Caller } from '../context.js';
@@ -160,7 +162,7 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
       const e = await refusal(
         w.http.call(
           'answer',
-          { key: p.key, answers: [...ANSWERS], ...(await consoleProof(w, p.key)), userToken: HOLDER_TOKEN },
+          { key: p.key, answers: [...ANSWERS], ...(await consoleProof(w, p.key, HOLDER)), userToken: HOLDER_TOKEN },
           onConsole(),
         ),
       );
@@ -175,7 +177,7 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
       holderRole('maintain');
       const out = await w.http.call(
         'answer',
-        { key: p.key, answers: [...ANSWERS], ...(await consoleProof(w, p.key)), userToken: HOLDER_TOKEN },
+        { key: p.key, answers: [...ANSWERS], ...(await consoleProof(w, p.key, HOLDER)), userToken: HOLDER_TOKEN },
         onConsole(),
       );
       expect(out).toMatchObject({ state: 'queued' });
@@ -183,6 +185,73 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
       expect(rows.find((r) => r.event === 'run.answered')).toMatchObject({
         actor: `person:${await opaque(HOLDER.id)}@console`,
       });
+    });
+  });
+
+  it('plan item 15, on, console: a nonce bound to nobody or to another person is bad-nonce, the owner too; no role is read', async () => {
+    holderRole('write');
+    await withRoles(async () => {
+      const spy = vi.spyOn(w.forge, 'permission');
+      try {
+        for (const [nonceFor, token, actor] of [
+          [undefined, USER_TOKEN, ownerActor(OWNER.id, 'console')],
+          [undefined, HOLDER_TOKEN, 'service'],
+          [HOLDER, USER_TOKEN, ownerActor(OWNER.id, 'console')],
+          [OWNER, HOLDER_TOKEN, 'service'],
+        ] as const) {
+          const p = await parkedOnAnswer(w);
+          const proof = await consoleProof(w, p.key, nonceFor);
+          spy.mockClear();
+          const e = await refusal(
+            w.http.call('answer', { key: p.key, answers: [...ANSWERS], ...proof, userToken: token }, onConsole()),
+          );
+          expect(e.rule).toBe('bad-nonce');
+          expect(spy).not.toHaveBeenCalled();
+          expect(await w.db.store.getRun(p.runId)).toMatchObject({ state: 'waiting', waitKind: 'answer' });
+          expect(await lastRow(w.db.store, p.item.id)).toMatchObject({
+            event: 'decision.refused',
+            actor,
+            data: { action: 'answer', check: 'bad-nonce' },
+          });
+        }
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  it('plan item 15, on, console: the owner decides with a nonce shown to them; a collaborator accepts with theirs', async () => {
+    holderRole('write');
+    await withRoles(async () => {
+      const p = await parkedOnAnswer(w);
+      const out = await w.http.call(
+        'answer',
+        { key: p.key, answers: [...ANSWERS], ...(await consoleProof(w, p.key, OWNER)) },
+        onConsole(),
+      );
+      expect(out).toMatchObject({ state: 'queued' });
+
+      const d = await drafted(w);
+      const { nonce } = await consoleProof(w, d.key, HOLDER);
+      const accepted = await w.http.call(
+        'accept',
+        {
+          key: d.key,
+          confirmKey: d.key,
+          version: d.brief.version,
+          sha256: d.brief.sha256,
+          userToken: HOLDER_TOKEN,
+          nonce,
+        },
+        onConsole(),
+      );
+      expect(accepted).toMatchObject({ state: 'queued' });
+      expect(await w.db.store.getAcceptedBrief(d.item.id)).toMatchObject({ acceptedBy: HOLDER.id });
+      const row = (await w.db.store.listLog({ workItemId: d.item.id, limit: 1000 })).find(
+        (r) => r.event === 'brief.accepted',
+      );
+      expect(row).toMatchObject({ actor: `person:${await opaque(HOLDER.id)}@console` });
+      expect(row?.data).not.toHaveProperty('signedInAt');
     });
   });
 

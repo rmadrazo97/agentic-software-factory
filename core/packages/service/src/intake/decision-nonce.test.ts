@@ -1,7 +1,7 @@
 // GH-115 part 2: the console door's decision nonces (single use, bound, 10 minutes).
 import { DECISION_NONCE_TTL_MS, DecisionNonceSchema } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { createDecisionNonces, decisionNoncesOf } from './decision-nonce.js';
+import { createDecisionNonces, decisionNoncesOf, nonceFitsPerson } from './decision-nonce.js';
 
 const B = { key: 'GH-7', version: 2, sha256: 'a'.repeat(64), door: 'console' as const };
 const T0 = new Date('2026-12-12T09:00:00Z');
@@ -84,5 +84,37 @@ describe('decision nonces', () => {
     expect(n.consumeIf(c, later(DECISION_NONCE_TTL_MS), () => true)).toBe(false);
     const d = n.issue(B, T0);
     expect(n.consumeIf(d, T0, (b) => b.key === B.key && b.door === B.door)).toBe(true);
+  });
+
+  it('GitHub sign-in plan item 15: take hands back the person a live, fitting nonce was issued to, once', () => {
+    const n = createDecisionNonces();
+    const a = n.issue(B, T0, 5005);
+    expect(n.take(a, T0, () => true)).toEqual({ person: 5005 });
+    expect(n.take(a, T0, () => true)).toBeNull();
+    // Issued without a person: bound to nobody.
+    expect(n.take(n.issue(B, T0), T0, () => true)).toEqual({ person: null });
+    // Not fitting or expired: null, and gone.
+    const b = n.issue(B, T0, 5005);
+    expect(n.take(b, T0, () => false)).toBeNull();
+    expect(n.take(b, T0, () => true)).toBeNull();
+    expect(n.take(n.issue(B, T0, 5005), later(DECISION_NONCE_TTL_MS), () => true)).toBeNull();
+    // The person is not part of the plan binding a caller's predicate sees.
+    const seen: unknown[] = [];
+    n.take(n.issue(B, T0, 5005), T0, (x) => {
+      seen.push(x);
+      return true;
+    });
+    expect(seen).toEqual([B]);
+  });
+
+  it('GitHub sign-in plan item 15: nonceFitsPerson', () => {
+    // Bound to a person: that person only, whatever the switch.
+    for (const on of [false, true]) {
+      expect(nonceFitsPerson(1001, 1001, on)).toBe(true);
+      expect(nonceFitsPerson(1001, 5005, on)).toBe(false);
+    }
+    // Bound to nobody: only while access.fromGitHub is off.
+    expect(nonceFitsPerson(null, 1001, false)).toBe(true);
+    expect(nonceFitsPerson(null, 1001, true)).toBe(false);
   });
 });

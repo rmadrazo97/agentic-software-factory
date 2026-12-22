@@ -19,7 +19,6 @@ import {
   ApiError,
   acceptCommand,
   type Brief,
-  CONSOLE_PROOF_MAX_AGE_MS,
   type DecisionRefusalCheck,
   type DoorKind,
   decisionDoorOn,
@@ -43,7 +42,7 @@ import { startClassOf } from '../budget/start-class.js';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { newRunRoute } from '../run/key-route.js';
 import { type BriefRefusalCheck, DAY_MS, displayLine, REQUEST_TEXT_DAYS, refuseAccept, requestApp } from './common.js';
-import { decisionNoncesOf } from './decision-nonce.js';
+import { decisionNoncesOf, nonceFitsPerson } from './decision-nonce.js';
 import { decisionRole, type RoleRefusal, refusedActor, roleActor, rolesOn } from './decision-role.js';
 import { suggestedAnswers } from './parked.js';
 import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
@@ -239,12 +238,6 @@ const R = {
     rule: 'bad-nonce',
     message: 'the decision nonce is missing, expired, used or for another brief; show the brief again',
   },
-  staleProof: {
-    check: 'stale-proof',
-    code: 'refused',
-    rule: 'stale-proof',
-    message: 'the GitHub sign-in is over 8 hours old; sign in again',
-  },
   // v1.x MAP (wave 2 wiring): cross-app items (linked legs, decision 21) are not wired; a brief that
   // carries a cross-app plan is refused, never accepted as a single-app item (fail closed).
   crossApp: {
@@ -352,8 +345,10 @@ export async function handleAccept(
 /**
  * GH-115 part 2 (specs/GH-115/2-console-accept-door.md): `accept` on the console door. The checks
  * run in this order: the door is on (`decisionDoors`), the typed key, the version, sha256 and
- * expiry, the decision nonce, the proof age (`signedInAt`), the user token, and the verified forge
- * ID is the configured owner's (owner only: a v0.8 level-holder is refused). Each refusal creates
+ * expiry, the decision nonce, the user token, the nonce names that person (GitHub sign-in plan item
+ * 15: `bad-nonce` otherwise; one bound to nobody passes only while `access.fromGitHub` is off), and
+ * the verified forge ID is the configured owner's (owner only: a v0.8 level-holder is refused). Plan
+ * item 15 retired the proof age: `signedInAt` is accepted and not read. Each refusal creates
  * nothing. Refusals before the token check are written as `service` with `unverified: true` and
  * `door: 'console'`, never as the owner; `not-owner` names the verified identity at `@console`.
  */
@@ -399,20 +394,16 @@ async function handleConsoleAccept(
   // Before the nonce is used, so the person can go on from the same view.
   if (unshownField('console', brief.body)) throw await unverified(item.id, R.door(item.key));
   // 4. The decision nonce: consumed here, whatever follows.
-  const nonceOk =
-    input.nonce !== undefined &&
-    decisionNoncesOf(ctx).consume(
-      input.nonce,
-      { key: item.key, version: input.version, sha256: input.sha256, door: 'console' },
-      now,
-    );
-  if (!nonceOk) throw await unverified(item.id, R.badNonce);
-  // 5. The proof age: the console's GitHub sign-in at most 8 hours ago, never in the future.
-  const signedInAt = input.signedInAt === undefined ? null : new Date(input.signedInAt);
-  const age = signedInAt === null ? Number.NaN : now.getTime() - signedInAt.getTime();
-  if (!(age >= 0 && age <= CONSOLE_PROOF_MAX_AGE_MS) || signedInAt === null) {
-    throw await unverified(item.id, R.staleProof);
-  }
+  const taken =
+    input.nonce === undefined
+      ? null
+      : decisionNoncesOf(ctx).take(
+          input.nonce,
+          now,
+          (b) => b.key === item.key && b.version === input.version && b.sha256 === input.sha256 && b.door === 'console',
+        );
+  if (taken === null) throw await unverified(item.id, R.badNonce);
+  // 5. The proof age: retired in GitHub sign-in plan item 15 (`signedInAt` is accepted, not read).
   // 6. The user token: one `GET /user` through the identity-only client. The token goes nowhere else.
   let user: { login: string; id: number };
   try {
@@ -421,8 +412,24 @@ async function handleConsoleAccept(
     if (e instanceof ForgeError && e.code !== 'bad-token') ctx.log.warn('intake.accept.forge-error', { code: e.code });
     throw await unverified(item.id, R.badToken);
   }
+  const on = rolesOn(ctx);
+  // 6b. GitHub sign-in plan item 15: the nonce names this verified person (with the switch off, a nonce
+  // bound to nobody passes as before). The nonce is gone already: the person shows the brief again.
+  if (!nonceFitsPerson(taken.person, user.id, on)) {
+    const actor = refusedActor(ctx, user.id, 'console');
+    throw caller.as
+      ? await caller.as.refuse(actor, item.id, R.badNonce, actor === 'service' ? { door: 'console' } : {})
+      : await refuseAccept(
+          ctx,
+          actor,
+          item.id,
+          R.badNonce.check,
+          { code: R.badNonce.code, rule: R.badNonce.rule, message: R.badNonce.message },
+          actor === 'service' ? { door: 'console' } : {},
+        );
+  }
   const owner = ctx.config.owner;
-  if (rolesOn(ctx)) {
+  if (on) {
     // 7. Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
     // item's repository decides (the table's `write`), read live, in place of the owner check. The
     // item must still be one the owner may accept (`mayAccept`: a requester-coupled rule kept).
@@ -473,14 +480,7 @@ async function handleConsoleAccept(
   const target = onboarding
     ? await onboardTarget(ctx, caller, item, config)
     : await appTarget(ctx, caller, item, config);
-  return completeAccept(
-    ctx,
-    caller,
-    { place: 'console', item, brief, mode, target, onboarding, now },
-    input,
-    user.id,
-    signedInAt,
-  );
+  return completeAccept(ctx, caller, { place: 'console', item, brief, mode, target, onboarding, now }, input, user.id);
 }
 
 /**
@@ -566,7 +566,7 @@ interface CheckedAccept {
 /**
  * The accept's last check and its writes, the same on every door: the repo must still be in the
  * linked account; then the run is queued (a first accept) or resumed (a changed version).
- * `signedInAt`: a console accept's GitHub sign-in time, recorded on `brief.accepted`.
+ * GitHub sign-in plan item 15: `brief.accepted.signedInAt` is no longer written (stored rows keep it).
  */
 async function completeAccept(
   ctx: ServiceContext,
@@ -574,7 +574,6 @@ async function completeAccept(
   c: CheckedAccept,
   input: Pick<ActionInput<'accept'>, 'version' | 'sha256'>,
   acceptedBy: number,
-  signedInAt?: Date,
 ): Promise<ActionOutput<'accept'>> {
   const { item, brief, mode, target, onboarding, now } = c;
   const owner = ctx.config.owner;
@@ -609,7 +608,6 @@ async function completeAccept(
     sha256: input.sha256,
     acceptedBy,
     at: now,
-    ...(signedInAt ? { signedInAt } : {}),
   };
   const withAnswers = answers
     ? { answers: { ...answers, textExpiresAt: new Date(now.getTime() + REQUEST_TEXT_DAYS * DAY_MS) } }

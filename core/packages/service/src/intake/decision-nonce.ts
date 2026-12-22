@@ -4,6 +4,10 @@
 // it; the first accept that presents a nonce consumes it, whatever the outcome. A forged or replayed
 // browser request has no fresh nonce for that exact brief, so it cannot accept.
 //
+// GitHub sign-in §5.1 (plan item 15): a nonce also names the person. `status { key }` asked with the
+// signed-in person's GitHub token binds it to that person's verified forge ID; asked without one, to
+// nobody. A decision presenting it must come from the same verified person (`nonceFitsPerson`).
+//
 // Kept in memory, one store per service (keyed by its `Store`): a restart loses every nonce, which
 // only makes the owner show the brief again. Nothing here is logged.
 import { randomBytes } from 'node:crypto';
@@ -21,7 +25,14 @@ export interface NonceBinding {
   door: DoorKind;
 }
 
+/**
+ * Plan item 15: the verified forge ID of the person whose GitHub token asked `status { key }` for
+ * the nonce, or null when the console asked with its own token alone.
+ */
+export type NoncePerson = number | null;
+
 interface Entry extends NonceBinding {
+  person: NoncePerson;
   expiresAt: number;
 }
 
@@ -29,8 +40,11 @@ interface Entry extends NonceBinding {
 export const MAX_LIVE_NONCES = 1024;
 
 export interface DecisionNonces {
-  /** A new nonce for `b`, valid for `DECISION_NONCE_TTL_MS` from `now`. */
-  issue(b: NonceBinding, now: Date): string;
+  /**
+   * A new nonce for `b`, valid for `DECISION_NONCE_TTL_MS` from `now`. Plan item 15: bound to
+   * `person` too (the verified forge ID that asked for it; absent: nobody).
+   */
+  issue(b: NonceBinding, now: Date, person?: NoncePerson): string;
   /**
    * Consumes `nonce` and says whether it was live and bound to exactly `b`. A nonce is gone after
    * this call, whatever the answer: it can never be presented twice.
@@ -41,6 +55,21 @@ export interface DecisionNonces {
    * binding (for `cancel` and `answer`, which check the version and hash only when it holds them).
    */
   consumeIf(nonce: string, now: Date, fits: (b: Readonly<NonceBinding>) => boolean): boolean;
+  /**
+   * Plan item 15: consumes `nonce` like `consumeIf`, and when it was live and `fits` its binding,
+   * returns the person it was issued to (`person: null`: nobody). Null otherwise.
+   */
+  take(nonce: string, now: Date, fits: (b: Readonly<NonceBinding>) => boolean): { person: NoncePerson } | null;
+}
+
+/**
+ * Plan item 15: whether a nonce issued to `bound` may be presented by the verified forge ID
+ * `presenter`. A nonce bound to a person: that person only. A nonce bound to nobody: only while
+ * `access.fromGitHub` is off (`rolesOn` false), as before; with it on, a decision needs a nonce that
+ * names its person, so another person's view can never be decided on.
+ */
+export function nonceFitsPerson(bound: NoncePerson, presenter: number, rolesOn: boolean): boolean {
+  return bound === null ? !rolesOn : bound === presenter;
 }
 
 export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNonces {
@@ -53,14 +82,22 @@ export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNon
       live.delete(oldest.value);
     }
   }
-  function consumeIf(nonce: string, now: Date, fits: (b: Readonly<NonceBinding>) => boolean): boolean {
+  function take(
+    nonce: string,
+    now: Date,
+    fits: (b: Readonly<NonceBinding>) => boolean,
+  ): { person: NoncePerson } | null {
     const e = live.get(nonce);
-    if (e === undefined) return false;
+    if (e === undefined) return null;
     live.delete(nonce);
-    return e.expiresAt > now.getTime() && fits({ key: e.key, version: e.version, sha256: e.sha256, door: e.door });
+    const ok = e.expiresAt > now.getTime() && fits({ key: e.key, version: e.version, sha256: e.sha256, door: e.door });
+    return ok ? { person: e.person } : null;
+  }
+  function consumeIf(nonce: string, now: Date, fits: (b: Readonly<NonceBinding>) => boolean): boolean {
+    return take(nonce, now, fits) !== null;
   }
   return {
-    issue(b, now) {
+    issue(b, now, person = null) {
       prune(now.getTime());
       const nonce = randomBytes(32).toString('base64url');
       live.set(nonce, {
@@ -68,6 +105,7 @@ export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNon
         version: b.version,
         sha256: b.sha256,
         door: b.door,
+        person,
         expiresAt: now.getTime() + DECISION_NONCE_TTL_MS,
       });
       return nonce;
@@ -80,6 +118,7 @@ export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNon
       );
     },
     consumeIf,
+    take,
   };
 }
 

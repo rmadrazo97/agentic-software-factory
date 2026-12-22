@@ -158,17 +158,27 @@ export async function parkedOnAnswer(w: DecisionWorld) {
   return r;
 }
 
-/** `status { key }` on the console: the nonce it returns. */
-export async function consoleNonce(w: DecisionWorld, key: string): Promise<string> {
-  const out = await status(w.t.ctx, { key }, async () => ({}) as never, { door: 'console' });
+/**
+ * `status { key }` on the console: the nonce it returns. `user`: the verified person whose token
+ * asked (GitHub sign-in plan item 15: the nonce is bound to them); absent, the console's token alone.
+ */
+export async function consoleNonce(
+  w: DecisionWorld,
+  key: string,
+  user?: { login: string; id: number },
+): Promise<string> {
+  const out = await status(w.t.ctx, { key }, async () => ({}) as never, { door: 'console', ...(user ? { user } : {}) });
   if (out.kind !== 'item' || !out.decisionNonce) throw new Error('no nonce');
   return out.decisionNonce;
 }
 
-/** The console proof of a decision: a fresh nonce, the owner's token, a sign-in an hour ago. */
-export async function consoleProof(w: DecisionWorld, key: string) {
+/**
+ * The console proof of a decision: a fresh nonce (bound to `user` when given), the owner's token, a
+ * sign-in an hour ago (no longer read since plan item 15; an older console still sends it).
+ */
+export async function consoleProof(w: DecisionWorld, key: string, user?: { login: string; id: number }) {
   return {
-    nonce: await consoleNonce(w, key),
+    nonce: await consoleNonce(w, key, user),
     userToken: USER_TOKEN,
     signedInAt: new Date(w.t.clock.now().getTime() - 60 * 60 * 1000).toISOString(),
   };

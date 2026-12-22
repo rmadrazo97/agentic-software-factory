@@ -9,10 +9,11 @@
 //   So false on MCP and Slack. Not covered: `answer` under the requester rule (every door), and
 //   Slack's chat decisions (`intake/chat-decision.ts`), which have their own route.
 // - Run control: Build or above, and on the console a signed-in person (`CONSOLE_SIGNED_IN_ACTIONS`).
+// - GitHub sign-in plan item 15: the console's 8-hour sign-in window is retired, so `signInFreshUntil`
+//   is no longer served; a console's `signedInAt` is still accepted and not read.
 import {
   type ActionInput,
   type ActionOutput,
-  CONSOLE_PROOF_MAX_AGE_MS,
   type DecisionDoorsConfig,
   decisionDoorOn,
   decisionDoorsOf,
@@ -23,9 +24,9 @@ import { atLeast, requiredLevel } from './levels.js';
 
 export function whoami(
   config: DecisionDoorsConfig | null,
-  input: ActionInput<'whoami'>,
+  _input: ActionInput<'whoami'>,
   caller: Caller,
-  now: Date,
+  _now: Date,
 ): ActionOutput<'whoami'> {
   const onConsole = caller.door === 'console';
   const user = caller.user ?? null;
@@ -42,17 +43,6 @@ export function whoami(
     owner,
     canDecide: decides,
     canAct: acts,
-    ...freshUntil(input, onConsole, now),
     decisionDoors: decisionDoorsOf(config),
   };
-}
-
-/** The end of the console's 8-hour sign-in proof, when it sent a sign-in that is not in the future. */
-function freshUntil(input: ActionInput<'whoami'>, onConsole: boolean, now: Date): { signInFreshUntil?: string } {
-  // The console's own field (`consoleInput`); no other door's input can carry it.
-  const at = onConsole ? (input as { signedInAt?: string }).signedInAt : undefined;
-  if (at === undefined) return {};
-  const t = Date.parse(at);
-  if (!Number.isFinite(t) || t > now.getTime()) return {};
-  return { signInFreshUntil: new Date(t + CONSOLE_PROOF_MAX_AGE_MS).toISOString() };
 }

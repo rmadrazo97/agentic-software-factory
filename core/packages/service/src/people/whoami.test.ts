@@ -3,7 +3,6 @@
 // three Inbox reads (`whoami`, `needsYou`, `history`).
 import {
   type ActionOutput,
-  CONSOLE_PROOF_MAX_AGE_MS,
   createApiClient,
   createConsoleApiClient,
   type DecisionDoor,
@@ -209,14 +208,13 @@ describe('whoami on the console', () => {
     await expect(c.whoami({}, 'ghu_eve')).rejects.toMatchObject({ rule: 'not-a-member' });
   });
 
-  it('with the sign-in time it says when the 8-hour proof ends; a time ahead of now says nothing', async () => {
+  it('GitHub sign-in plan item 15: a sign-in time is still accepted, and no 8-hour window is served', async () => {
     const c = consoleClient();
-    const at = new Date(NOW.getTime() - 60 * 60 * 1000);
-    expect(await c.whoami({ signedInAt: at.toISOString() }, 'ghu_owner')).toMatchObject({
-      signInFreshUntil: new Date(at.getTime() + CONSOLE_PROOF_MAX_AGE_MS).toISOString(),
-    });
-    const ahead = await c.whoami({ signedInAt: new Date(NOW.getTime() + 60_000).toISOString() }, 'ghu_owner');
-    expect(ahead).not.toHaveProperty('signInFreshUntil');
+    for (const at of [new Date(NOW.getTime() - 60 * 60 * 1000), new Date(NOW.getTime() + 60_000)]) {
+      const out = await c.whoami({ signedInAt: at.toISOString() }, 'ghu_owner');
+      expect(out).toMatchObject({ owner: true, canDecide: true });
+      expect(out).not.toHaveProperty('signInFreshUntil');
+    }
   });
 
   it('decisions turned off on the console (decisionDoors: [cli]): the owner does not decide there', async () => {

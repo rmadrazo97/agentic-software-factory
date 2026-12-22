@@ -219,22 +219,18 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: adjust { mode: accept }', () => {
     });
   });
 
-  it('console: success with a fresh nonce and the owner’s proof; the row carries signedInAt and @console', async () => {
+  it('console: success with a fresh nonce and the owner’s proof; the row names @console, no signedInAt (plan item 15)', async () => {
     const { key, item, brief, input } = await ready();
     const proof = await consoleProof(w, key);
     const out = await adjust({ ...input, nonce: proof.nonce, signedInAt: proof.signedInAt }, onConsole());
     expect(out).toMatchObject({ key, state: 'queued' });
     const accepted = (await logOf(w.db.store, item.id)).find((r) => r.event === 'brief.accepted');
     expect(accepted?.actor).toBe(ownerActor(OWNER.id, 'console'));
-    expect(accepted?.data).toMatchObject({
-      version: brief.version,
-      sha256: brief.sha256,
-      answers: 2,
-      signedInAt: proof.signedInAt,
-    });
+    expect(accepted?.data).toMatchObject({ version: brief.version, sha256: brief.sha256, answers: 2 });
+    expect(accepted?.data).not.toHaveProperty('signedInAt');
   });
 
-  it('console: a missing nonce or a stale proof refuses as the service, unverified; no run', async () => {
+  it('console: a missing nonce refuses as the service, unverified; a stale sign-in time is no longer read (plan item 15)', async () => {
     {
       const { key, item, input } = await ready();
       const proof = await consoleProof(w, key);
@@ -245,9 +241,9 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: adjust { mode: accept }', () => {
       const { key, item, input } = await ready();
       const proof = await consoleProof(w, key);
       const stale = new Date(w.t.clock.now().getTime() - CONSOLE_PROOF_MAX_AGE_MS - 1000).toISOString();
-      const e = await refusal(adjust({ ...input, nonce: proof.nonce, signedInAt: stale }, onConsole()));
-      expect(e.rule).toBe('stale-proof');
-      await refusedAs(item.id, 'stale-proof', 'service', { unverified: true, door: 'console' });
+      const out = await adjust({ ...input, nonce: proof.nonce, signedInAt: stale }, onConsole());
+      expect(out).toMatchObject({ state: 'queued' });
+      expect((await logOf(w.db.store, item.id)).find((r) => r.event === 'brief.accepted')).toBeDefined();
     }
     {
       const { key, item, input } = await ready();
@@ -326,7 +322,7 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: adjust { mode: triage }', () => {
     expect(await runAdjustRetriages(w.t.ctx)).toBe(0);
   });
 
-  it('console: needs a nonce for this draft version; with it the row carries signedInAt and @console', async () => {
+  it('console: needs a nonce for this draft version; with it the row names @console, no signedInAt (plan item 15)', async () => {
     const { key, item, brief } = await drafted(w);
     const proof = await consoleProof(w, key);
     const { nonce: _n, ...noNonce } = proof;
@@ -344,8 +340,9 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: adjust { mode: triage }', () => {
     expect(await lastRow(w.db.store, item.id)).toMatchObject({
       event: 'brief.adjusted',
       actor: ownerActor(OWNER.id, 'console'),
-      data: { mode: 'triage', version: brief.version, sha256: brief.sha256, signedInAt: ok.signedInAt },
+      data: { mode: 'triage', version: brief.version, sha256: brief.sha256 },
     });
+    expect((await lastRow(w.db.store, item.id))?.data).not.toHaveProperty('signedInAt');
     // The queued re-triage is dropped once the draft moves on; nothing else is left.
     w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: V2 } });
     expect(await runAdjustRetriages(w.t.ctx)).toBe(1);
