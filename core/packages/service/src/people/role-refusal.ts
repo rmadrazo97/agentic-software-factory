@@ -24,7 +24,7 @@
 //   on the screen with a label about the control repository.
 // - Gap 3 changes nothing while the switch is off (`refusedActor` asks `rolesOn` first).
 // - Writing the row never changes the answer: a failed write is a service-log error and the caller
-//   still gets the same refusal.
+//   still gets the same refusal. It gives the throttle's slot back, so the next refusal may try.
 import {
   type AccessData,
   type Actor,
@@ -76,6 +76,8 @@ export const REFUSAL_THROTTLE_MAX = 10_000;
 export interface RefusalThrottle {
   /** True, and the slot is taken, when this person may have a row now. Synchronous: no race. */
   take(forgeId: number): boolean;
+  /** Gives back a slot `take` gave, when its row could not be written: the next refusal may try. */
+  release(forgeId: number): void;
 }
 
 export function createRefusalThrottle(
@@ -96,6 +98,9 @@ export function createRefusalThrottle(
       }
       last.set(forgeId, t);
       return true;
+    },
+    release(forgeId) {
+      last.delete(forgeId);
     },
   };
 }
@@ -123,6 +128,7 @@ export async function recordRoleRefusal(
   if (!isRoleRefusalLogged(action)) return;
   const check = ROLE_GATE_CHECKS[r.refusal.rule];
   if (check === null) return;
+  let taken = false;
   try {
     const judged: RoleGateJudged = r.judged ?? {
       scope: roleNeedFor(action, r.input).scope === 'factory' ? 'control' : 'app',
@@ -147,6 +153,7 @@ export async function recordRoleRefusal(
       if (apps === undefined || !Object.hasOwn(apps, item.app)) return;
     }
     if (!throttle.take(r.forgeId)) return;
+    taken = true;
     const actor = await refusalActor(ctx, r.forgeId, r.door);
     await ctx.store.appendLog({
       event: 'decision.refused',
@@ -164,6 +171,8 @@ export async function recordRoleRefusal(
       actor,
     });
   } catch (e) {
+    // A row that was not written does not use up the person's minute.
+    if (taken) throttle.release(r.forgeId);
     ctx.log.error('people.role_refusal_log_failed', {
       action: r.action,
       rule: r.refusal.rule,

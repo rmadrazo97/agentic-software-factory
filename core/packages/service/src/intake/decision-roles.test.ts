@@ -129,6 +129,57 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
     });
   });
 
+  it('on: a refused account with no opaque ID stays service (with door) on adjust, cancel, answer and accept; none is created (inv-78)', async () => {
+    // SA-7 (gap 3): only a person the factory already knows is named; a stranger gets no ID.
+    const stranger = { login: 'stranger', id: 5099 };
+    const strangerToken = 'ghu_DecisionStrangerToken0123456789abcdA';
+    w.forge.addUser(strangerToken, { ...stranger });
+    w.forge.setAccess(w.repo, stranger.id, { permission: 'none', roleName: null });
+    expect(await w.db.store.knownPersonId(stranger.id)).toBeNull();
+    await withRoles(async () => {
+      const refusedAs = async (workItemId: string, event: string, action?: string) => {
+        const row = await lastRow(w.db.store, workItemId);
+        expect(row).toMatchObject({
+          event,
+          actor: 'service',
+          data: { ...(action ? { action } : {}), door: 'cli', check: 'not-owner', access: { role: 'none' } },
+        });
+      };
+
+      const a = await drafted(w);
+      const ea = await refusal(
+        w.http.call('adjust', { key: a.key, mode: 'triage', version: a.brief.version, note: 'n' }, cliAs(stranger)),
+      );
+      expect(ea.rule).toBe('role-none');
+      await refusedAs(a.item.id, 'decision.refused', 'adjust');
+
+      const c = await drafted(w);
+      expect((await refusal(w.http.call('cancel', { key: c.key }, cliAs(stranger)))).rule).toBe('role-none');
+      expect(await w.db.store.getWorkItem(c.item.id)).toMatchObject({ state: 'triaged' });
+      await refusedAs(c.item.id, 'decision.refused', 'cancel');
+
+      const p = await parkedOnAnswer(w);
+      expect((await refusal(w.http.call('answer', { key: p.key, answers: [...ANSWERS] }, cliAs(stranger)))).rule).toBe(
+        'role-none',
+      );
+      expect(await w.db.store.getRun(p.runId)).toMatchObject({ state: 'waiting', waitKind: 'answer' });
+      await refusedAs(p.item.id, 'decision.refused', 'answer');
+
+      const d = await drafted(w);
+      const input = {
+        key: d.key,
+        confirmKey: d.key,
+        version: d.brief.version,
+        sha256: d.brief.sha256,
+        userToken: strangerToken,
+      };
+      expect((await refusal(w.http.call('accept', input, caller()))).rule).toBe('role-none');
+      expect(await w.db.store.getActiveRun(d.item.id)).toBeNull();
+      await refusedAs(d.item.id, 'brief.refused');
+    });
+    expect(await w.db.store.knownPersonId(stranger.id)).toBeNull();
+  });
+
   it('on, CLI: an unreadable role refuses everyone, the owner too (fail closed)', async () => {
     await withRoles(async () => {
       const d = await drafted(w);

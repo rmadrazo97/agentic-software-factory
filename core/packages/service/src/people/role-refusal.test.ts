@@ -235,6 +235,24 @@ describe('recordRoleRefusal', () => {
 });
 
 describe('the throttle: at most one row per person per minute (a refused account cannot flood the list)', () => {
+  it('a failed write gives the slot back: the next refusal within the window writes its row', async () => {
+    let fail = true;
+    const w = world({
+      throttle: createRefusalThrottle({ now: () => 0 }),
+      append: async () => {
+        if (fail) throw new Error('db down');
+      },
+    });
+    await w.record(pauseTooLow(KNOWN));
+    expect(w.rows).toEqual([]);
+    expect(w.errors).toHaveLength(1);
+    fail = false;
+    await w.record(pauseTooLow(KNOWN));
+    expect(w.rows).toHaveLength(1);
+    await w.record(pauseTooLow(KNOWN));
+    expect(w.rows).toHaveLength(1);
+  });
+
   it('a second refusal within the window writes nothing; another person, or after the window, does', async () => {
     let t = 1_000_000;
     const w = world({ throttle: createRefusalThrottle({ now: () => t }) });
