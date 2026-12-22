@@ -46,7 +46,7 @@ Linux: Lima from its release tarball, plus `qemu-system-x86_64` (or `-aarch64`) 
 **Why.** `main` holds the code, the docs, these guides and the agent commands. It runs locally in local mode (step 6).
 
 ```sh
-git clone <your private URL of this repository> ~/asf
+git clone https://github.com/rmadrazo97/agentic-software-factory.git ~/asf   # or your fork's URL
 ```
 
 **Success:** `ls ~/asf/core/scripts/poc-setup.sh` exists. From here on, every `core/` command runs in `~/asf/core`.
@@ -95,7 +95,7 @@ On an OFS install (one whose control repo holds an OFS tree, step 5), setup also
 | 8 Slack (optional) | Create the Slack app (below) | `test message sent to your DM` |
 | 9 Telemetry (optional) | Paste the Langfuse host and two keys into setup's prompts | `the endpoint accepted an empty request` |
 | 10 Service config | Nothing; written once nothing is missing. On an OFS install, `host.yaml` too | `the service accepts it` |
-| 11 User service (optional) | Answer `y` to start the factory at login | `installed` |
+| 11 User service (optional) | Nothing on a first run: it waits for the deploy block (step 6) | `not yet: ...`; after step 6, `./scripts/poc.sh install-service` |
 | 12 `factory status` | Read it | See step 6 below |
 
 ### The factory App (setup step 4)

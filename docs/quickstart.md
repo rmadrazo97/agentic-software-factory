@@ -40,7 +40,7 @@ On macOS: `brew install lima postgresql@16 gh node@24`. Homebrew keeps `node@24`
 
 ## 1. Build
 
-Fork the repo on GitHub (you need read access to it: today it is private, so ask the owner to share it), then clone your fork's default branch. The service reads the core [pack](architecture.md#packs) from your fork, through the factory App you create in step 2. Setup pins the core pack to the commit you run, so that commit must be on your fork.
+Fork the repo on GitHub, then clone your fork's default branch. The service reads the core [pack](architecture.md#packs) from your fork, through the factory App you create in step 2. Setup pins the core pack to the commit you run, so that commit must be on your fork.
 
 ```sh
 git clone https://github.com/<you>/agentic-software-factory.git
