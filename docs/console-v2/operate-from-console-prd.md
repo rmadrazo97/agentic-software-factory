@@ -224,6 +224,23 @@ Existing actions keep their shapes. The GET item routes (visuals, explain, shots
 
 ### 5.3 What a review does **[default]**
 
+> **Superseded (2026-12-22)** by sign-in plan item 11 (#282, `core/packages/service/src/review/approvals.ts`) and
+> [decisions 96 to 102](../decisions/README.md#round-13-reviews-from-the-console-and-security--access-2026-12-21-and-2026-12-22). The text below is kept as
+> the record of what was planned; do not build from it. What holds instead:
+>
+> - **No `item_reviews` table, no levels, no "recorded, does not merge" class.** A review made from the console is the
+>   person's own GitHub review; the poller counts it exactly as one made on github.com. That also replaces §5.1's
+>   "Record" bullet: the audit is the `review.submitted` log row (decision 97).
+> - **Off** (`access.fromGitHub`, the default): only the configured owner's approval merges and only their request for
+>   changes starts a fix, as before.
+> - **On:** an approval counts only if GitHub's ruleset would count it (never fewer than one) and its author holds `write` or
+>   more on the app's repo, read live. On a repo whose ruleset asks for no code-owner review, one collaborator's approval
+>   merges (decision 102).
+> - **Self-review** (switch on): the person who asked for the item approves only as an admin of the repo. A non-admin's fix round ends
+>   auto-merge for that item. A standing request for changes holds every merge until its author approves.
+> - **The note** of a request for changes is refused if one of the masker's secret rules matches it (`note-secret`), not masked and sent
+>   (decision 98, a departure from §5.1).
+
 Ruleset 1 requires a code-owner review, and CODEOWNERS names only the owner. On the owner's approval path the merge does not read the tier.
 
 | Reviewer | Approve | Request changes |
