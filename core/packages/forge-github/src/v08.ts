@@ -3,6 +3,7 @@
 // closed: never a partial roster, never a silently dropped event). Free text (names, titles,
 // bodies, summaries) is carried as the seam's raw fields only: the service never copies it (inv-81).
 import type {
+  Collaborator,
   ForgeAdvisory,
   ForgeCheckEvent,
   ForgePullEvent,
@@ -14,7 +15,7 @@ import type {
   RepoPermission,
 } from '@asf/seams';
 import { ForgeError, PULL_FILES_MAX, REPO_PERMISSIONS } from '@asf/seams';
-import { isSha } from './names.js';
+import { isLogin, isSha } from './names.js';
 
 /** GitHub lists at most this many files of a pull request (`@asf/seams`); a list this long may be cut. */
 export { PULL_FILES_MAX };
@@ -103,6 +104,28 @@ export function memberIds(rows: readonly unknown[], what: string): number[] {
 
 export function roster(org: string, members: readonly number[], teams: readonly ForgeTeam[]): OrgRoster {
   return { org, members: [...members], teams: teams.map((t) => ({ slug: t.slug, memberIds: [...t.memberIds] })) };
+}
+
+/**
+ * Spec SA §4.2: one page of `GET /repos/{o}/{r}/collaborators` as the people it names. The role is
+ * the base role from the `permissions` booleans (`roleOfBooleans`: a custom role counts as its base
+ * role), never `role_name` or the folded legacy field. Only the ID, login and role are kept. A row
+ * whose `type` is not `User` is no person and is left out; any other row off its shape, or a
+ * person whose booleans name no role, fails the whole read (never a partial list).
+ */
+export function collaboratorsOf(data: unknown): Collaborator[] {
+  if (!Array.isArray(data)) throw malformed('collaborators');
+  const out: Collaborator[] = [];
+  for (const row of data) {
+    const r = obj(row);
+    if (!r || typeof r.type !== 'string') throw malformed('collaborators');
+    if (r.type !== 'User') continue;
+    const id = posInt(r.id);
+    const roleName = roleOfBooleans(r.permissions);
+    if (id === null || !isLogin(r.login) || roleName === null) throw malformed('collaborators');
+    out.push({ id, login: r.login, roleName });
+  }
+  return out;
 }
 
 /**

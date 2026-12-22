@@ -243,6 +243,8 @@ export class GitHubEmulator {
   readonly calls: {
     method: string;
     path: string;
+    /** The query string, without its `?` (empty when none). */
+    query: string;
     auth: 'jwt' | 'installation' | 'user' | 'none' | 'bad';
     /** Review M3: the answer's status; 304 (not modified) costs no rate limit on GitHub. */
     status?: number;
@@ -466,6 +468,15 @@ export class GitHubEmulator {
 
   setReadAccessDown(down: boolean): void {
     this.readAccessDown = down;
+  }
+
+  // ---- spec SA §4.2 scripting: the collaborator list (`Forge.collaborators`) ----
+
+  /** True: `GET /repos/{o}/{r}/collaborators` answers 502. */
+  private collaboratorsDown = false;
+
+  setCollaboratorsDown(down: boolean): void {
+    this.collaboratorsDown = down;
   }
 
   // ---- v0.8 scripting: organisations, review comments, alerts, pull times ----
@@ -747,7 +758,12 @@ export class GitHubEmulator {
     else if (rawBody && typeof rawBody === 'object') body = rawBody as Record<string, unknown>;
     const ctx: Ctx = { method, path: url.pathname, query: url.searchParams, body, headers };
     const auth = this.auth(ctx);
-    this.calls.push({ method, path: ctx.path, auth: auth ? auth.kind : headers.authorization ? 'bad' : 'none' });
+    this.calls.push({
+      method,
+      path: ctx.path,
+      query: ctx.query.toString(),
+      auth: auth ? auth.kind : headers.authorization ? 'bad' : 'none',
+    });
     const fault = this.faults.find((f) => f.method === method && f.path.test(ctx.path) && f.times > 0);
     if (fault) {
       fault.times -= 1;
@@ -978,6 +994,25 @@ export class GitHubEmulator {
           user: { id: u.id, login: u.login, type: 'User', permissions: rolePermissions(p) },
         },
       ];
+    }
+    // Spec SA §4.2: the people with a role on the repo (the owner and every user with a role set),
+    // in ID order, as GitHub's list rows: `permissions` booleans and `role_name` beside the login.
+    // Real collaborators only: a public repository lists no one who merely reads it.
+    if (rest === '/collaborators' && method === 'GET') {
+      if (this.collaboratorsDown) return [502, { message: 'Bad Gateway' }];
+      const rows = [...this.usersById.values()]
+        .map((u) => ({ u, role: this.roleOn(e, u.id) }))
+        .filter((x): x is { u: EUser; role: string } => x.role !== null)
+        .sort((a, b) => a.u.id - b.u.id)
+        .map(({ u, role }) => ({
+          login: u.login,
+          id: u.id,
+          type: 'User',
+          site_admin: false,
+          permissions: rolePermissions(role),
+          role_name: role,
+        }));
+      return this.page(ctx, rows);
     }
     // GitHub sign-in, plan item 5: is a collaborator (204) or not (404), public or private.
     const collab = /^\/collaborators\/([^/]+)$/.exec(rest);

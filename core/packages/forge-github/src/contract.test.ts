@@ -60,6 +60,13 @@ forgeContract('GitHubForge on nock fixtures', async () => {
       revoke: async (u) => env.emu.setReadAccess(env.repo, u.id, null),
       outage: async (down) => env.emu.setReadAccessDown(down),
     },
+    arrangeCollaborators: {
+      add: async (u, roleName) => {
+        env.emu.addUser(`ghu_collaborator_${u.id}`, u);
+        env.emu.setPermission(env.repo, u.id, roleName);
+      },
+      outage: async (down) => env.emu.setCollaboratorsDown(down),
+    },
     arrangeCheckRuns: async (sha, runs) => {
       for (const c of runs) {
         const annotations = c.annotations.map((a) => ({ ...a, title: a.title ?? '' }));

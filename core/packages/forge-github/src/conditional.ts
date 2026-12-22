@@ -124,4 +124,39 @@ export class ConditionalCache {
     }
     return out;
   }
+
+  /**
+   * Spec SA §4.2: the first `max` distinct items of a listing (`key` names an item; a later
+   * duplicate, as when a list shifts between pages, is dropped), each page conditional. Stops at
+   * `max` items, never reading on without end; `more` is true when the forge holds more than it
+   * gave (a `next` page remains, or a page went past `max`). With 100 a page and `max` 300, that
+   * is at most three requests.
+   */
+  async listUpTo<T>(
+    kit: Kit,
+    what: string,
+    route: string,
+    params: Record<string, unknown>,
+    o: { max: number; key: (item: T) => unknown; items?: (data: unknown) => T[] },
+  ): Promise<{ items: T[]; more: boolean }> {
+    const items = o.items ?? ((d: unknown) => (Array.isArray(d) ? (d as T[]) : []));
+    let url: string | null = kit.request.endpoint(route, params).url;
+    const seen = new Set<unknown>();
+    const out: T[] = [];
+    let n = 0;
+    while (url !== null) {
+      if (n >= MAX_PAGES) throw toForgeError({ status: 500 }, `${what}: more than ${MAX_PAGES} pages`);
+      const page = await this.get(kit, what, url);
+      for (const item of items(page.data)) {
+        const k = o.key(item);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(item);
+      }
+      url = page.next;
+      n += 1;
+      if (out.length >= o.max) break;
+    }
+    return { items: out.slice(0, o.max), more: out.length > o.max || (out.length === o.max && url !== null) };
+  }
 }

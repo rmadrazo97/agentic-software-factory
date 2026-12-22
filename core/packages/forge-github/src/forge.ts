@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import type {
   BranchRules,
   ClosedPr,
+  Collaborators,
   FailureAnnotation,
   Forge,
   ForgeAdvisory,
@@ -23,7 +24,7 @@ import type {
   Review,
   UserSessionClient,
 } from '@asf/seams';
-import { FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from '@asf/seams';
+import { COLLABORATORS_LIMIT, FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
 import { ConditionalCache, type ConditionalStats, nextLink } from './conditional.js';
 import { lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
@@ -53,6 +54,7 @@ import {
   CODEOWNERS_MAX_BYTES,
   CODEOWNERS_PATHS,
   checkEventOf,
+  collaboratorsOf,
   EVENT_COMMITS,
   EVENT_PULL_PAGES,
   isoTime,
@@ -1311,6 +1313,25 @@ export class GitHubForge implements Forge {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Spec SA §4.2: `GET /repos/{o}/{r}/collaborators?affiliation=all&per_page=100` with the App's
+   * installation token (metadata read). Every page is conditional, so an unchanged list costs no
+   * rate limit; reading stops at `COLLABORATORS_LIMIT` people (three pages of 100) and `more` says
+   * GitHub holds more. GitHub lists real collaborators only, so on a public repository an account
+   * that merely reads it is not here. Any failure or a row off its shape throws (`collaboratorsOf`).
+   */
+  async collaborators(r: Repo): Promise<Collaborators> {
+    checkRepo(r);
+    const { items, more } = await this.conditional.listUpTo(
+      this.kit(r),
+      'GET collaborators',
+      'GET /repos/{owner}/{repo}/collaborators',
+      { owner: r.owner, repo: r.name, affiliation: 'all', per_page: 100 },
+      { max: COLLABORATORS_LIMIT, key: (c) => c.id, items: collaboratorsOf },
+    );
+    return { people: items, more };
   }
 
   /**
