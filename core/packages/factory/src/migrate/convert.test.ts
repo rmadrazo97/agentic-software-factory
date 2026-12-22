@@ -1,5 +1,6 @@
 // plan-ofs WP2c: unit tests of the legacy → OFS converter (§5, §7.1, §11.1) and of the parity
 // helpers. The corpus (corpus.test.ts) holds the whole-tree goldens; these pin one rule each.
+import { HostConfigSchema } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import {
   ConvertError,
@@ -384,6 +385,17 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     });
     expect(r.host.workerId).toBe('w-1');
     expect(r.host).not.toHaveProperty('dailyRunCap');
+  });
+
+  it('carries reviewApp and identityApp.slug to host.yaml as they are (SA/RV H-2)', () => {
+    const identityApp = { clientId: 'Iv23liSIGNIN', slug: 'octo-signin' };
+    const reviewApp = { clientId: 'Iv23liREVIEW', slug: 'octo-review' };
+    const r = convert(tree(), { service: service({ identityApp, reviewApp }) });
+    expect(r.host.reviewApp).toEqual(reviewApp);
+    expect(r.host.identityApp).toEqual(identityApp);
+    const parsed = HostConfigSchema.safeParse(r.host);
+    expect(parsed.success ? [] : parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)).toEqual([]);
+    expect(convert(tree()).host).not.toHaveProperty('reviewApp');
   });
 
   it('keeps absent keys absent (no default is baked in)', () => {
