@@ -46,7 +46,7 @@ Linux: Lima from its release tarball, plus `qemu-system-x86_64` (or `-aarch64`) 
 **Why.** `main` holds the code, the docs, these guides and the agent commands. It runs locally in local mode (step 6).
 
 ```sh
-git clone <your private URL of this repository> ~/asf
+git clone https://github.com/rmadrazo97/agentic-software-factory.git ~/asf   # or your fork's URL
 ```
 
 **Success:** `ls ~/asf/core/scripts/poc-setup.sh` exists. From here on, every `core/` command runs in `~/asf/core`.
@@ -95,7 +95,7 @@ On an OFS install (one whose control repo holds an OFS tree, step 5), setup also
 | 8 Slack (optional) | Create the Slack app (below) | `test message sent to your DM` |
 | 9 Telemetry (optional) | Paste the Langfuse host and two keys into setup's prompts | `the endpoint accepted an empty request` |
 | 10 Service config | Nothing; written once nothing is missing. On an OFS install, `host.yaml` too | `the service accepts it` |
-| 11 User service (optional) | Answer `y` to start the factory at login | `installed` |
+| 11 User service (optional) | Nothing on a first run: it waits for the deploy block (step 6) | `not yet: ...`; after step 6, `./scripts/poc.sh install-service` |
 | 12 `factory status` | Read it | See step 6 below |
 
 ### The factory App (setup step 4)
@@ -109,12 +109,13 @@ Setup opens GitHub's "new App" page with the permissions filled in. Check them:
 | Contents | Read and write |
 | Pull requests | Read and write |
 | Commit statuses | Read and write |
+| Issues | Read and write (the tracker repo, [step 6](#6-turn-on-local-mode)) |
 | Checks | Read |
 | Metadata | Read |
 | Administration, Workflows, Secrets, Actions | **No access** |
 | Webhook | Inactive |
 
-The page leaves out **Issues: Read and write**. Local mode needs it for the tracker repo: you add it in [step 6](#6-turn-on-local-mode).
+An App made with an older setup lacks **Issues: Read and write**, which local mode needs for the tracker repo. Add it in the App's Permissions & events, then accept it on the installation ([step 6](#6-turn-on-local-mode)).
 
 On the page:
 1. Type a name (App names are global, for example `asf-<your login>`).
@@ -230,7 +231,7 @@ Fill the `AGENTS.md` stub in an ordinary pull request: install, build and test c
 
 **Where it lives in R1.** Until the control repo's OFS tree has applied once, the service starts from `service.yaml` in full, so it needs the `deploy` block there. Once the OFS tree has applied, start reads `host.yaml` and the applied code instead, and the same values must be in `x-asf.deployment` in `.factory/factory.yaml`. Write both.
 
-1. Create the tracker repo (private, in your own account) and install the factory App on it, with **Issues: Read and write** in the App's permissions (GitHub → Settings → Developer settings → your App → Permissions; then accept the new permission on the installation):
+1. Create the tracker repo (private, in your own account) and install the factory App on it. The App needs **Issues: Read and write**: setup's App page asks for it; an App made with an older setup gets it under GitHub → Settings → Developer settings → your App → Permissions & events (then accept the new permission on the installation):
 
    ```sh
    gh repo create <you>/factory-tracker --private
