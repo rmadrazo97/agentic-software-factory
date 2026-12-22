@@ -955,9 +955,9 @@ revoke `factory-mcp-<account>` (every token dies within 60 s). Or remove the tun
      `curl -sI -H "authorization: token <it>" https://api.github.com/user` and read
      `x-oauth-client-id` and `x-oauth-scopes`. Never paste the token anywhere else. A scope there
      needs a code change (the remote door client may carry exactly that one), not a config change.
-   - `unavailable`: GitHub failed or rate-limited the check, or the door's 6 checks a minute were
-     used up. A token that passed before keeps its place. Check githubstatus.com and call again in
-     a minute.
+   - `unavailable`: GitHub failed or rate-limited the check, the door's 6 checks a minute were
+     used up, or a request cap was hit (429). A token that passed before keeps its place. Check
+     githubstatus.com and call again in a minute.
    - GitHub shows an error page: a callback URL is missing on the App.
    - "Authorization with the MCP server failed" and no `/mcp` call after sign-in: the secret is
      wrong, or claude.ai could not use GitHub's token endpoint.

@@ -553,11 +553,11 @@ describe('verifyUserSession asked for the remote door client (remote MCP door, s
     const down = await e.forge.verifyUserSession(RD_TOKEN, { client: 'remote-door' }).catch((x: unknown) => x);
     expect(down).toBeInstanceOf(ForgeError);
     expect((down as ForgeError).code).toBe('unavailable');
-    expect(String((down as ForgeError).message)).not.toContain(RD_TOKEN);
+    expect(`${(down as ForgeError).message} ${(down as ForgeError).stack ?? ''}`).not.toContain(RD_TOKEN);
     expect(e.emu.calls).toHaveLength(0);
   });
 
-  it('a timeout is unavailable', async () => {
+  it('a non-HTTP rejection (a timeout error) is unavailable', async () => {
     const t = await withRemoteDoor();
     const kit = (t.forge as unknown as { userKit: { rest: { users: { getAuthenticated: () => Promise<unknown> } } } })
       .userKit;
