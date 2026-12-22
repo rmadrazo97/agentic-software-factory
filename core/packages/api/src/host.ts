@@ -14,6 +14,7 @@ import { RepoSchema } from './ids.js';
 import { DEFAULT_PORTS, LOOPBACK_HOST } from './local.js';
 import { MCP_AUTH_MODES } from './mcp.js';
 import { PresidioRedactorConfigSchema } from './redactor.js';
+import { checkPublicHostname, MCP_PUBLIC_DEFAULT_PORT, MCP_PUBLIC_ISSUER } from './remote-mcp.js';
 
 /** The file name of the host half, beside `service.yaml` (`~/.config/asf`, per instance, `/etc/asf`). */
 export const HOST_CONFIG_FILE = 'host.yaml';
@@ -128,10 +129,7 @@ export interface ReviewAppPeers {
   readonly githubApp: { readonly clientId: string };
   readonly identityApp?: { readonly clientId: string } | undefined;
   readonly oauth?: { readonly clientId: string } | undefined;
-  /**
-   * The remote MCP door's own App (`mcp.public`, spec 3.1). Not in this schema yet: the check is
-   * here so it switches on the day that key lands, with no one having to remember it.
-   */
+  /** The remote MCP door's own App (`mcp.public`, spec 3.1). */
   readonly mcp?: { readonly public?: { readonly clientId: string } | undefined } | undefined;
 }
 
@@ -281,6 +279,78 @@ export const TrustSchema = z
   .strict();
 export type HostTrust = z.infer<typeof TrustSchema>;
 
+// ---- Remote MCP door (spec 3.1): the public listener's binding ----
+
+/** The public origin: https, a host and nothing else (no credentials, port, path, query or fragment). */
+function checkPublicOrigin(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return 'not a URL';
+  }
+  if (u.protocol !== 'https:') return 'must be https';
+  if (u.username !== '' || u.password !== '') return 'holds credentials';
+  if (u.port !== '') return 'has a port';
+  if ((u.pathname !== '/' && u.pathname !== '') || u.search !== '' || u.hash !== '') {
+    return 'an origin only: no path, query or fragment';
+  }
+  return checkPublicHostname(u.hostname);
+}
+
+/**
+ * An `Origin` header value the public listener accepts: exactly an https origin, as browsers send it,
+ * of a public host name (`checkPublicHostname`: no wildcard, IP literal or loopback name). The
+ * listener compares each with `===` only, never as a pattern.
+ */
+const ExactHttpsOriginSchema = z
+  .string()
+  .max(2048)
+  .refine((v) => {
+    try {
+      const u = new URL(v);
+      return u.protocol === 'https:' && u.origin === v && checkPublicHostname(u.hostname) === null;
+    } catch {
+      return false;
+    }
+  }, 'an exact https origin of a public host name: scheme and host (and port), nothing else');
+
+/**
+ * `mcp.public` (spec 3.1), strict: where the public MCP listener binds and what it accepts. There is
+ * no secret here: the remote door App's client secret stays in the owner's connector. The rules that
+ * need other keys (`oauth`, the other Apps, the ports) are in `HostConfigSchema`'s refinement.
+ */
+export const McpPublicHostSchema = z
+  .object({
+    /** The public origin; the door serves `<url>/mcp`. Normalised to the origin (no trailing slash). */
+    url: z
+      .string()
+      .max(2048)
+      .superRefine((u, c) => {
+        const why = checkPublicOrigin(u);
+        if (why) c.addIssue({ code: 'custom', message: why });
+      })
+      .transform((u) => {
+        try {
+          return new URL(u).origin;
+        } catch {
+          return u;
+        }
+      }),
+    /** The remote door App's client ID: not the factory App, not the sign-in App. */
+    clientId: z.string().regex(clientIdRe),
+    /** Loopback port of the public listener. */
+    port: port.default(MCP_PUBLIC_DEFAULT_PORT),
+    /** Exact `Origin` values to accept; default none (every `Origin` is refused). */
+    origins: z
+      .array(ExactHttpsOriginSchema)
+      .max(16)
+      .refine((o) => new Set(o).size === o.length, 'each origin once')
+      .default([]),
+  })
+  .strict();
+export type McpPublicHost = z.infer<typeof McpPublicHostSchema>;
+
 // ---- §7.2: the host file ----
 
 const proxyShape = DeploySchema.shape.proxy.unwrap();
@@ -374,6 +444,8 @@ export const HostConfigSchema = z
       })
       .strict()
       .optional(),
+    /** Remote MCP door (spec 3.1): the public listener. Absent: no second listener, nothing changes. */
+    mcp: z.object({ public: McpPublicHostSchema.optional() }).strict().optional(),
     // ---- §7.3 ----
     secrets: SecretBindingsSchema.default({}),
   })
@@ -403,6 +475,61 @@ export const HostConfigSchema = z
     if (c.reviewApp) {
       for (const message of reviewAppClashes(c.reviewApp, c)) {
         ctx.addIssue({ code: 'custom', path: ['reviewApp', 'clientId'], message });
+      }
+    }
+    const pub = c.mcp?.public;
+    if (pub) {
+      // Spec 3.1: the public listener rides on GitHub's own sign-in, direct, with its own App.
+      if (!c.oauth) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['oauth'],
+          message: 'required with mcp.public (a GitHub issuer, mode: direct)',
+        });
+      } else {
+        if (c.oauth.issuer !== MCP_PUBLIC_ISSUER) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['oauth', 'issuer'],
+            message: `must be ${MCP_PUBLIC_ISSUER} with mcp.public`,
+          });
+        }
+        if (c.oauth.mode === 'proxy') {
+          ctx.addIssue({ code: 'custom', path: ['oauth', 'mode'], message: 'must be direct with mcp.public' });
+        }
+      }
+      const clientIdIssue = (message: string): void => {
+        ctx.addIssue({ code: 'custom', path: ['mcp', 'public', 'clientId'], message });
+      };
+      // The factory App's user tokens can write; the sign-in App's secret must not go to a chat app.
+      if (pub.clientId === c.githubApp.clientId) clientIdIssue('must not be the factory App');
+      if (pub.clientId === c.identityApp?.clientId) clientIdIssue('must not be identityApp.clientId');
+      if (pub.clientId === c.oauth?.clientId) clientIdIssue('must not be oauth.clientId');
+      if (pub.port !== 0 && (pub.port === c.ports.api || pub.port === c.ports.mcp)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['mcp', 'public', 'port'],
+          message: 'must differ from ports.api and ports.mcp',
+        });
+      }
+      if (pub.port !== 0 && c.hooks && pub.port === c.hooks.listen.port) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['mcp', 'public', 'port'],
+          message: 'must differ from hooks.listen.port',
+        });
+      }
+      // The accept page's default port: a tunnel sent there would skip its access policy. P4 also
+      // refuses, at start, a port equal to the accept listener's configured one.
+      if (pub.port === DEFAULT_PORTS.accept) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['mcp', 'public', 'port'],
+          message: `must not be ${DEFAULT_PORTS.accept}, the accept page's port`,
+        });
+      }
+      if (pub.port !== 0 && c.proxy && pub.port === c.proxy.seatPort) {
+        ctx.addIssue({ code: 'custom', path: ['mcp', 'public', 'port'], message: 'must differ from proxy.seatPort' });
       }
     }
     if (c.seatBox && c.seatBox.sshKeyPath === c.vm.sshKeyPath) {

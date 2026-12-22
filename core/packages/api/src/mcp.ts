@@ -96,6 +96,15 @@ export interface InvokeCaller {
    */
   user?: VerifiedUser;
   /**
+   * Remote MCP door (spec 5.3): set only by the MCP door's public listener (`McpDoorOptions.public`),
+   * always with `user`. The call came from the internet, through the remote door App's token. Both
+   * layers restrict it: the door lists and dispatches only `MCP_PUBLIC_TOOLS` and applies
+   * `remoteView`, and the service refuses any action outside that set when `remote` is set. Absent on
+   * `/mcp` and `/session` of the loopback listener and on every other door. Optional, so it fails
+   * open if a path drops it: P3 tests that every public-listener call carries it.
+   */
+  remote?: true;
+  /**
    * v1.x ACC: set only by the service's own accept page, calling `accept` in-process on the `cli`
    * door in a forge session (ACC-1); recorded as `brief.accepted.via`. Ignored on any other action.
    */
@@ -131,6 +140,45 @@ export interface McpOAuthOptions {
   mode?: McpAuthMode;
 }
 
+/**
+ * Remote MCP door (spec 1, 4, 5): the public listener a normal Claude chat reaches through the
+ * tunnel, from the host file's `mcp.public` block. It is a resource server only: no `/authorize`,
+ * `/token`, `/register` or consent page. Absent: no second listener, and the loopback door behaves
+ * exactly as without it.
+ */
+export interface McpPublicOptions {
+  /**
+   * The public https origin (`HostConfig.mcp.public.url`, no path). The door serves `<url>/mcp`, the
+   * protected-resource metadata names `<url>/mcp` and the console links of `remoteView` start with it.
+   * The Host header must be this host (or this host with `:443`); never built from a request.
+   */
+  url: string;
+  /** Loopback port of the public listener (`MCP_PUBLIC_DEFAULT_PORT`); bound on `McpDoorOptions.host`. */
+  port: number;
+  /**
+   * Exact `Origin` values accepted, compared with `===` only (never a pattern); any other `Origin` is
+   * `bad-origin`. Empty: every `Origin` is refused.
+   */
+  origins: readonly string[];
+  /**
+   * The issuer the metadata names: `MCP_PUBLIC_ISSUER`, the only one the host file accepts with
+   * `mcp.public` (a loopback fake issuer in tests only).
+   */
+  issuer: string;
+  /**
+   * Checks a bearer of the remote door App (`Forge.verifyUserSession` asked for that client by name):
+   * the forge must name that client and report no scope. Throws on any failure. Its own cache,
+   * refused list and budget (`MCP_PUBLIC_VERIFY_PER_MINUTE`), apart from `McpDoorOptions.verifyUser`.
+   * The ID is compared with `McpDoorOptions.ownerId` on every call; `anyPerson` is not asked.
+   */
+  verifyUser: (token: string) => Promise<VerifiedUser>;
+  /**
+   * This listener's `door.auth` hook, as `McpDoorOptions.onAuth` (the same outcomes; a 429 is
+   * reported `unavailable`). Never the token, its hash or a non-owner's identity. Must not throw.
+   */
+  onAuth?: (outcome: DoorAuthOutcome) => void;
+}
+
 export interface McpDoorOptions {
   /** Always `127.0.0.1`. */
   host: string;
@@ -163,6 +211,14 @@ export interface McpDoorOptions {
   invoke?: ActionInvoker;
   /** v0.3: the protected-resource metadata (RFC 9728). Absent with `verifyUser`: refuse every OAuth bearer. */
   oauth?: McpOAuthOptions;
+  /**
+   * Remote MCP door (spec 4, 5): the public listener. Absent: no second port is bound and nothing
+   * changes. Present: it serves `MCP_PUBLIC_TOOLS` only, answered through `remoteView`, to the owner's
+   * remote door token only (never a run token, never `/session`), and calls the invoker with
+   * `InvokeCaller.remote`, on which the service refuses anything else too (both layers restrict).
+   * Needs `ownerId` and `invoke`.
+   */
+  public?: McpPublicOptions;
   /**
    * v0.3 §3.6 (request V3-5): told the outcome of each request's bearer check, for the `door.auth`
    * event (invariant 27): `ok` for an owner session, else the refusal (`no-token`; `bad-token` for
