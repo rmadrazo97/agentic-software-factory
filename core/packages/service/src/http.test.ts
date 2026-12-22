@@ -1238,3 +1238,37 @@ describe('signin 0.2: the CLI token alone is no person for a decision', () => {
     ]);
   });
 });
+
+describe('Remote MCP door (spec 5.3): the service refuses a remote caller everything but the three reads', () => {
+  const remote = { door: 'mcp' as const, user: { login: OWNER.login, id: OWNER.id }, remote: true as const };
+
+  it('whoami, needsYou and status reach their handlers; any other action, optional ones included, is refused first', async () => {
+    // The stub handlers' answers may not parse; what counts here is that each handler was reached.
+    for (const name of ['status', 'needsYou', 'whoami'] as const) {
+      await api.invoker.call(name, {}, remote).catch(() => undefined);
+    }
+    expect(calls.map((c) => c.name)).toEqual(['status', 'needsYou', 'whoami']);
+    for (const name of ['request', 'kill', 'pause', 'retry', 'config', 'accept'] as const) {
+      await expect(api.invoker.call(name, {} as never, remote), name).rejects.toMatchObject({
+        code: 'forbidden',
+        rule: 'remote-door',
+      });
+    }
+    for (const name of ['operations', 'ask', 'slots', 'settingsPropose'] as const) {
+      await expect(api.invokeOptional(name, {} as never, remote), name).rejects.toMatchObject({
+        code: 'forbidden',
+        rule: 'remote-door',
+      });
+    }
+    expect(calls).toHaveLength(3);
+  });
+
+  it('a remote caller needs the MCP door and a verified person', async () => {
+    const { user: _user, ...noUser } = remote;
+    await expect(api.invoker.call('status', {}, noUser)).rejects.toMatchObject({ rule: 'remote-door' });
+    await expect(api.invoker.call('status', {}, { ...remote, door: 'cli' })).rejects.toMatchObject({
+      rule: 'remote-door',
+    });
+    expect(calls).toHaveLength(0);
+  });
+});

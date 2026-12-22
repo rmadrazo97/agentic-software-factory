@@ -855,6 +855,10 @@ mcp:
     origins: []                         # exact Origin values to accept; default none
 ```
 
+On an OFS install put it in `host.yaml`: setup keeps host keys it does not own. A setup rerun
+rewrites `service.yaml` and keeps only your `deploy:` and `run:` blocks, so on a legacy install add
+the block again after each setup run.
+
 The start refuses, naming the field: a URL that is not an https origin, the factory App's,
 sign-in App's or `oauth`'s client ID, `oauth` missing or not GitHub's, `mode: proxy` (in `oauth`
 or `spikeS3`), and a port that is the API's, the door's, the accept page's (7463 or its `listen`),
@@ -887,8 +891,8 @@ rule, and the same for `/session` must fall to the console's.
   first checks include "Everyone"; once step 7 passes, change both to Anthropic's outbound ranges
   `160.79.104.0/21` and `153.61.208.0/20` (platform.claude.com/docs/en/api/ip-addresses). From then
   on your own `curl` gets the Access login, which is right. The console's application stays as is.
-- Security → WAF → Rate limiting: path `/mcp`, about 30 requests a minute per IP (on the free plan,
-  5 per 10 seconds), block. Keep it well below 60: the door's own 60 a minute for requests with no
+- Security → WAF → Rate limiting: path `/mcp`, about 30 requests a minute per IP (or the nearest
+  your plan's periods allow), block. Keep it well below 60: the door's own 60 a minute for requests with no
   bearer or a refused one is shared by every caller, and one noisy address would otherwise use it
   up and turn your client's 401 into a 429. A per-IP rule for requests that carry a bearer cannot
   go below 6 a minute without also limiting your own chat, which calls from the same few addresses.

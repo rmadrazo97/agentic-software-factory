@@ -502,6 +502,13 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     expect(r.notes.join()).toMatch(/owner, rotatesOn and production are not kept/);
   });
 
+  it('Remote MCP door: carries mcp.public to host.yaml as it is (a host binding)', () => {
+    const mcp = { public: { url: 'https://factory.example.com', clientId: 'Iv23liREMOTE', port: 7465, origins: [] } };
+    const r = convert(tree(), { service: service({ mcp }) });
+    expect(r.host.mcp).toEqual(mcp);
+    expect(convert(tree(), { service: service({}) }).host).not.toHaveProperty('mcp');
+  });
+
   it('folds spikeS3.mcpAuthMode into host oauth.mode, unless oauth.mode is set (§7.1 row 34)', () => {
     const oauth = { issuer: 'https://github.com/login/oauth', clientId: 'Iv1.b' };
     const mode = (o: Obj) => (convert(tree(), { service: service(o) }).host.oauth as Obj | undefined)?.mode;

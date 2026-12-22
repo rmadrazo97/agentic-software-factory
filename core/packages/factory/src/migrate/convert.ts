@@ -219,6 +219,7 @@ const SERVICE_KEYS: Readonly<Record<string, string>> = {
   packCacheDir: 'host packCacheDir (B, row 36)',
   vm: 'host vm (B, rows 7–8)',
   oauth: 'host oauth (T, row 34)',
+  mcp: 'host mcp (B; the remote MCP door, mcp.public)',
   apiTokenPath: 'binding ASF_DOOR_CLI_TOKEN (row 36)',
   slackApiTokenPath: 'binding ASF_DOOR_SLACK_TOKEN (row 36)',
   slackTeamApiTokenPath: 'binding ASF_DOOR_SLACK_TEAM_TOKEN (row 36)',
@@ -767,6 +768,8 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
     'mirrorRoot',
     'packCacheDir',
     'vm',
+    // Remote MCP door (spec 3.1): `mcp.public` is a host binding, as the service config has it.
+    'mcp',
   ]) {
     put(hostDoc, k, clone(service[k]));
   }
