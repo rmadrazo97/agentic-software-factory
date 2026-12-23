@@ -7,6 +7,11 @@
 // The cursor moves in the same call as the rows, after them: a crash between the two re-reads a
 // page, and `putItemRef` answers an item already recorded unchanged (gated kept). A page with an
 // item that has no app to run on leaves the cursor where it was, so that item is read again.
+//
+// With `access.fromGitHub` on (SW-3), an author GitHub cannot say anything about now is no verdict:
+// the item is not recorded, and is judged again on every poll until GitHub answers. The stored cursor
+// stays, so a restart finds it again; this process reads on past it, so newer items never wait for it
+// (a tracker returns a limited page from one cursor). See `Waiting`.
 import {
   type AuthorOf,
   type EffectiveConfig,
@@ -42,7 +47,21 @@ export interface PollReport {
   gated: number;
   /** New items with no single app to run on (left unrecorded: nothing starts). */
   unplaced: number;
+  /** `access.fromGitHub` on: new items whose author could not be read (left unrecorded). Absent: none. */
+  unreadable?: number;
 }
+
+/**
+ * Items left unrecorded because their author could not be read. `from`: the stored cursor, not moved
+ * while any waits. `at`: how far this process has read past it. A change to a waiting item comes back
+ * in a later page and replaces the facts kept here.
+ */
+interface Waiting {
+  from: string | null;
+  at: string;
+  items: readonly ItemFacts[];
+}
+const waitingByStore = new WeakMap<object, Waiting>();
 
 /**
  * The app a polled item runs on. One tracker repo serves the install. An item with no
@@ -99,31 +118,47 @@ export async function pollTrackerItems(ctx: PollCtx): Promise<PollReport> {
   // creates before a poll can record it as a new item). The cursor stays: nothing is lost.
   if (ctx.control && (await ctx.control.paused())) return report;
   const cursor = await ctx.store.trackerCursor();
-  const { items, cursor: next } = await ctx.tracker.changedSince(cursor);
-  for (const facts of items) {
+  const kept = waitingByStore.get(ctx.store);
+  const waiting = kept?.from === cursor ? kept : undefined;
+  const { items, cursor: next } = await ctx.tracker.changedSince(waiting ? waiting.at : cursor);
+  const read = new Set(items.map((f) => f.trackerId));
+  const again = (waiting?.items ?? []).filter((f) => !read.has(f.trackerId));
+  const unread: ItemFacts[] = [];
+  for (const facts of [...again, ...items]) {
     report.seen += 1;
-    await serialItems(ctx.tracker, () => recordOne(ctx, facts, report));
+    if ((await serialItems(ctx.tracker, () => recordOne(ctx, facts, report))) === 'unreadable') unread.push(facts);
   }
+  if (unread.length > 0) report.unreadable = unread.length;
   // Correctness review 9: an item with no app to run on is not lost. The cursor stays where it was,
   // so the next poll reads it again (and it is recorded once the config names one app); what this
   // poll recorded is read again and left as it is (`itemRefByTrackerId`).
   if (report.unplaced > 0) return report;
+  if (unread.length > 0) {
+    waitingByStore.set(ctx.store, { from: cursor, at: next, items: unread });
+    return report;
+  }
+  waitingByStore.delete(ctx.store);
   if (next !== cursor) await ctx.store.setTrackerCursor(next);
   return report;
 }
 
-async function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Promise<void> {
-  if (await ctx.store.itemRefByTrackerId(facts.trackerId)) return;
+/** Records one new item. `unreadable`: nothing was recorded, as its author could not be read (switch on). */
+async function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Promise<'unreadable' | 'done'> {
+  if (await ctx.store.itemRefByTrackerId(facts.trackerId)) return 'done';
   // Closed before the service saw it: nobody asked for work.
-  if (facts.status === 'completed' || facts.status === 'cancelled') return;
+  if (facts.status === 'completed' || facts.status === 'cancelled') return 'done';
   const app = pollApp(ctx.factory.current(), facts.appLabels);
   if (!app) {
     report.unplaced += 1;
     ctx.log.warn('items.poll.unplaced', { key: facts.key });
-    return;
+    return 'done';
   }
   const author = await ctx.tracker.authorOf(facts.key);
   const verdict = await judgeAuthor(author, authorsOn(ctx, app));
+  if (rolesOn(ctx) && verdict.gated && verdict.reason === 'unavailable') {
+    ctx.log.warn('items.poll.unreadable', { key: facts.key });
+    return 'unreadable';
+  }
   const { ref, created } = await ctx.store.putItemRef({
     key: facts.key,
     trackerId: facts.trackerId,
@@ -136,7 +171,7 @@ async function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Pr
     ...(ctx.config ? { requestOrigin: pollOrigin(author, verdict, ctx.config.owner.id) } : {}),
     actor: 'service',
   });
-  if (!created) return;
+  if (!created) return 'done';
   report.recorded += 1;
   if (ref.gated) {
     report.gated += 1;
@@ -155,4 +190,5 @@ async function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Pr
   } else {
     ctx.log.info('items.poll.recorded', { key: ref.key });
   }
+  return 'done';
 }

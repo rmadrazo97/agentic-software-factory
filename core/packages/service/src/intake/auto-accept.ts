@@ -199,7 +199,8 @@ export function trackerAcceptFor(i: {
   if (unshown) return { ok: false, refused: unshown };
   if (brief.body.questions.length > 0) return { ok: false, refused: 'questions' };
   if (i.announcedAt === null) return { ok: false, refused: 'not-announced' };
-  const signal = allowedSignal(i);
+  // SW-3: with `access.fromGitHub` on, the accept is recorded as the owner's when they signalled too.
+  const signal = allowedSignal({ ...i, ownerFirst: i.config.policy.access?.fromGitHub === true });
   if (!signal) return { ok: false, refused: 'no-owner-signal' };
   return ownerLoginMismatch(signal, i.owner) ? { ok: true, signal, loginMismatch: true } : { ok: true, signal };
 }
@@ -208,6 +209,7 @@ export function trackerAcceptFor(i: {
  * The first signal on the issue by the owner's forge ID or a forge ID in `accepters`, at or after
  * the draft (and its announcement, when known), in the forge's whole seconds; undefined when none.
  * Pure: `trackerAcceptFor`'s signal rule, also read for a refused draft (issue #42: its reply).
+ * `ownerFirst`: the owner's first such signal, when there is one, before anyone else's earlier one.
  */
 export function allowedSignal(i: {
   brief: Pick<Brief, 'createdAt'>;
@@ -215,6 +217,7 @@ export function allowedSignal(i: {
   signals: readonly TrackerAcceptSignal[];
   accepters?: ReadonlySet<number>;
   announcedAt?: Date | null;
+  ownerFirst?: boolean;
 }): TrackerAcceptSignal | undefined {
   const drafted = i.brief.createdAt ? i.brief.createdAt.getTime() : null;
   // AU fixes S-L3: the later of the draft and its announcement on the issue.
@@ -222,13 +225,14 @@ export function allowedSignal(i: {
   const since = bound !== null ? Math.floor(bound / 1000) * 1000 : null;
   // R-L (owner rename): the forge ID is authoritative; a login that differs from the configured one
   // still accepts (the caller warns `owner.login-mismatch`). A login alone never acts.
-  return i.signals.find(
+  const allowed = i.signals.filter(
     (s) =>
       since !== null &&
       s.at.getTime() >= since &&
       s.actorId !== null &&
       (s.actorId === i.owner.id || i.accepters?.has(s.actorId) === true),
   );
+  return (i.ownerFirst ? allowed.find((s) => s.actorId === i.owner.id) : undefined) ?? allowed[0];
 }
 
 // ---- issue #42: a refused `/accept` gets one reply ----

@@ -26,7 +26,7 @@
 import { type ItemComment, isUnsafeForTerminal, type RunLogEntry, type WorkItem } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
-import { rolesOn, standingOnApp } from '../intake/decision-role.js';
+import { type AppStanding, rolesOn, standingOnApp } from '../intake/decision-role.js';
 import { isTrackerItem } from '../intake/raised.js';
 import { type AnswerRound, pastQuestionBackstop, retriageWithAnswer } from '../intake/triage.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
@@ -44,39 +44,53 @@ export interface AnswerPollReport {
   unreadable: number;
 }
 
+/** The roles read for one item in one poll, by forge ID: each author's is read once. */
+export type AnswerRoles = Map<number, AppStanding>;
+
 /**
  * Whether a comment acts as an answer: written by the owner, or by the item's requester who is a
  * registered member; not empty, not a `/` command. `requesterId` null: the owner only. With
- * `access.fromGitHub` on (SW-3), that person's role on `app`'s repository, read live, must meet the
- * table's need for `answer`; a comment it refuses is not claimed, so the next poll reads it again.
+ * `access.fromGitHub` on (SW-3), that person's role on `app`'s repository, read live once per item and
+ * poll (`roles`), must meet the table's need for `answer`. `unreadable`: GitHub could not say; the
+ * caller leaves the whole item for the next poll, so no answer is taken without another.
  */
 export async function actsAsAnswer(
   d: Pick<ServiceContext, 'config' | 'people' | 'factory' | 'forge' | 'log'>,
   c: ItemComment,
   requesterId: number | null,
   app: string,
-): Promise<boolean> {
+  roles: AnswerRoles = new Map(),
+): Promise<boolean | 'unreadable'> {
   if (c.author.reason !== 'user') return false;
   const by = c.author.forgeId;
   if (by !== d.config.owner.id && (requesterId === null || by !== requesterId)) return false;
+  // The rest: not empty, not a `/` command (R-M3: the follow-up predicate now asks for `/factory`).
+  const plain = plainCommentBy({ ...c, author: { forgeId: by, reason: 'user' } }, by);
   if (rolesOn(d)) {
-    if (!(await standingOnApp(d, 'answer', by, app)).ok) return false;
+    if (!plain) return false;
+    const s = roles.get(by) ?? (await standingOnApp(d, 'answer', by, app));
+    roles.set(by, s);
+    if (!s.ok) return s.why === 'level-unreadable' ? 'unreadable' : false;
   } else if (by !== d.config.owner.id) {
     const level = await d.people.levelOf(by).catch(() => null);
     if (level?.kind !== 'level') return false;
   }
-  // The rest: not empty, not a `/` command (R-M3: the follow-up predicate now asks for `/factory`).
-  return plainCommentBy({ ...c, author: { forgeId: by, reason: 'user' } }, by);
+  return plain;
 }
 
-/** The requester's forge ID: the item's, or (a polled item before accept) the issue's author's. */
-async function requesterOf(ctx: ServiceContext, item: WorkItem, key: string): Promise<number | null> {
+/**
+ * The requester's forge ID: the item's, or (a polled item before accept) the issue's author's. An
+ * author that could not be read is nobody; with `access.fromGitHub` on it is `unreadable`, as a role is.
+ */
+async function requesterOf(ctx: ServiceContext, item: WorkItem, key: string): Promise<number | null | 'unreadable'> {
   if (item.requesterId !== null) return item.requesterId;
+  const unread = rolesOn(ctx) ? 'unreadable' : null;
   try {
     const a = await ctx.tracker.authorOf(key);
+    if (a.reason === 'unavailable') return unread;
     return a.reason === 'user' ? a.forgeId : null;
   } catch {
-    return null;
+    return unread;
   }
 }
 
@@ -128,6 +142,23 @@ async function draftsOf(ctx: ServiceContext, rows: readonly RunLogEntry[]): Prom
   return drafts.sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
+/** The comments that act as answers, or `unreadable` when one author's role could not be read. */
+async function actingOf(
+  ctx: ServiceContext,
+  item: WorkItem,
+  requesterId: number | null,
+  roles: AnswerRoles,
+  comments: readonly ItemComment[],
+): Promise<ItemComment[] | 'unreadable'> {
+  const acting: ItemComment[] = [];
+  for (const c of comments) {
+    const acts = await actsAsAnswer(ctx, c, requesterId, item.app, roles);
+    if (acts === 'unreadable') return 'unreadable';
+    if (acts) acting.push(c);
+  }
+  return acting;
+}
+
 /** One poll (see the header): at most one re-triage. */
 export async function pollTriageAnswers(ctx: ServiceContext): Promise<AnswerPollReport> {
   const report: AnswerPollReport = { watched: 0, retriaged: 0, unreadable: 0 };
@@ -156,10 +187,25 @@ export async function pollTriageAnswers(ctx: ServiceContext): Promise<AnswerPoll
       continue;
     }
     const requesterId = await requesterOf(ctx, item, key);
+    if (requesterId === 'unreadable') {
+      report.unreadable += 1;
+      continue;
+    }
+    // Every comment is judged before any is claimed: with one author unreadable, the item waits whole.
+    const roles: AnswerRoles = new Map();
+    const acting = await actingOf(
+      ctx,
+      item,
+      requesterId,
+      roles,
+      comments.filter((c) => c.createdAt.getTime() >= drafted.at.getTime()),
+    );
+    if (acting === 'unreadable') {
+      report.unreadable += 1;
+      continue;
+    }
     const claimed: ItemComment[] = [];
-    for (const c of comments) {
-      if (c.createdAt.getTime() < drafted.at.getTime() || !(await actsAsAnswer(ctx, c, requesterId, item.app)))
-        continue;
+    for (const c of acting) {
       if (await port.claimUpdate({ workItemId: item.id, kind: 'answer', ref: `c-${c.id}`, at: ctx.clock.now() })) {
         claimed.push(c);
       }
@@ -197,9 +243,14 @@ export async function pollTriageAnswers(ctx: ServiceContext): Promise<AnswerPoll
         continue;
       }
       const now = new Set(claimed.map((c) => c.id));
-      for (const c of all) {
-        if (now.has(c.id) || c.createdAt.getTime() < since.getTime()) continue;
-        if (!(await actsAsAnswer(ctx, c, requesterId, item.app))) continue;
+      const said = all.filter((c) => !now.has(c.id) && c.createdAt.getTime() >= since.getTime());
+      const acted = await actingOf(ctx, item, requesterId, roles, said);
+      if (acted === 'unreadable') {
+        await release();
+        report.unreadable += 1;
+        continue;
+      }
+      for (const c of acted) {
         const text = answerText(ctx, [c.body]);
         if (text !== null) earlier.push({ createdAt: c.createdAt, text });
       }

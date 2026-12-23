@@ -17,9 +17,9 @@ import {
 } from '@asf/api';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Caller } from '../context.js';
+import type { Caller, ServiceContext } from '../context.js';
 import { belowShip } from '../gates/launch-blockers.js';
-import { actsAsAnswer } from '../items/answers.js';
+import { actsAsAnswer, pollTriageAnswers } from '../items/answers.js';
 import { pollTrackerItems } from '../items/poll.js';
 import { isMemberFor } from '../people/chat-link.js';
 import { AcceptorUnreadable, acceptedForAutoMerge, standingAccepts, TRACKER_ACCEPT_POLL_MS } from './auto-accept.js';
@@ -86,6 +86,7 @@ describe.skipIf(!hasDatabase)('SW-3: the tracker readers with access.fromGitHub'
     policy({});
   });
   afterEach(async () => {
+    vi.restoreAllMocks();
     await db?.drop();
     await forge?.cleanup();
   });
@@ -119,13 +120,13 @@ describe.skipIf(!hasDatabase)('SW-3: the tracker readers with access.fromGitHub'
     if (!item) throw new Error(`no item ${key}`);
     return item;
   }
-  async function triaged(key: string) {
+  async function triaged(key: string, body: DraftBrief = BRIEF) {
     t.steps.push({
       result: {
         ok: true,
         turns: 1,
         permissionDenials: 0,
-        structured: { ...BRIEF, kind: 'bugfix', risk: 'low' },
+        structured: { ...body, kind: 'bugfix', risk: 'low' },
       },
       classificationOffered: true,
     });
@@ -164,12 +165,96 @@ describe.skipIf(!hasDatabase)('SW-3: the tracker readers with access.fromGitHub'
       expect(await filed(OWNER.id)).toMatchObject({ gated: false, requestOrigin: 'owner' });
     });
 
-    it('a role below the need, or one that cannot be read, gates', async () => {
+    it('a role below the need gates', async () => {
       appRole('read');
       expect((await filed(APP_PERSON)).gated).toBe(true);
+    });
+
+    /** An issue filed and not polled yet. */
+    const files = (forgeId: number) => {
+      t.tracker.advance();
+      return t.tracker.fileAs({ kind: 'person', forgeId }, { title: 'Fix the export', body: 'It drops a row.' });
+    };
+    const stored = (key: string) => db.store.getWorkItemByKey(key);
+
+    it('an outage of the role read or the author read stores nothing and keeps the cursor; after it, each is a member', async () => {
       appRole('admin');
+      const keys = [files(APP_PERSON), files(OWNER.id)];
+      const before = await db.store.trackerCursor();
+      for (const [fail, heal] of [
+        [down, () => forge.failReads(new Set())],
+        [() => t.tracker.failAuthorOf(true), () => t.tracker.failAuthorOf(false)],
+      ] as const) {
+        fail();
+        expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 0, gated: 0, unreadable: 2 });
+        expect(await db.store.trackerCursor()).toBe(before);
+        for (const k of keys) expect(await stored(k)).toBeNull();
+        heal();
+      }
+      expect(await pollTrackerItems(t.ctx)).toEqual({ seen: 2, recorded: 2, gated: 0, unplaced: 0 });
+      expect(await stored(keys[0] as string)).toMatchObject({ gated: false, requestOrigin: 'level:build' });
+      expect(await stored(keys[1] as string)).toMatchObject({ gated: false, requestOrigin: 'owner' });
+      expect(await db.store.trackerCursor()).not.toBe(before);
+    });
+
+    it('an author who can never be read does not hold up newer issues, past the tracker’s page limit and after a restart', async () => {
+      const NEVER = 6103;
+      const real = forge.permission.bind(forge);
+      vi.spyOn(forge, 'permission').mockImplementation(async (repo, id) => {
+        if (id === NEVER) throw new Error('malformed');
+        return real(repo, id);
+      });
+      // Two issues a call: the cursor's own second is read again, so each call brings one new issue.
+      const all = t.tracker.changedSince.bind(t.tracker);
+      vi.spyOn(t.tracker, 'changedSince').mockImplementation(async (cursor) => {
+        const items = (await all(cursor)).items.slice(0, 2);
+        const last = items.at(-1);
+        return { items, cursor: last ? (cursorOf.get(last.key) as string) : (cursor ?? 'fake:0') };
+      });
+      const cursorOf = new Map<string, string>();
+      const file = (id: number) => {
+        const k = files(id);
+        cursorOf.set(k, `fake:${t.tracker.now().getTime()}`);
+        return k;
+      };
+      appRole('write');
+      const stuck = file(NEVER);
+      const newer = [file(APP_PERSON), file(APP_PERSON), file(APP_PERSON)];
+      const before = await db.store.trackerCursor();
+      for (let i = 0; i < 3; i += 1) expect((await pollTrackerItems(t.ctx)).unreadable).toBe(1);
+      for (const k of newer) expect(await stored(k)).toMatchObject({ gated: false });
+      expect(await stored(stuck)).toBeNull();
+      expect(await db.store.trackerCursor()).toBe(before);
+
+      // A restart keeps nothing of this process: the stored cursor finds the waiting issue again.
+      const restarted = { ...t.ctx, store: { ...db.store } } as ServiceContext;
+      const last = file(APP_PERSON);
+      for (let i = 0; i < 4; i += 1) await pollTrackerItems(restarted);
+      expect(await stored(last)).toMatchObject({ gated: false });
+      // GitHub can say who it is now: recorded, and the cursor moves.
+      vi.mocked(forge.permission).mockRestore();
+      expect(await pollTrackerItems(restarted)).toMatchObject({ recorded: 1, gated: 1 });
+      expect(await stored(stuck)).toMatchObject({ gated: true });
+      expect(await db.store.trackerCursor()).toBe(cursorOf.get(last));
+    });
+
+    it('a waiting issue closed meanwhile is not recorded', async () => {
+      const key = files(OWNER.id);
       down();
-      expect((await filed(APP_PERSON)).gated).toBe(true);
+      expect((await pollTrackerItems(t.ctx)).unreadable).toBe(1);
+      t.tracker.advance();
+      t.tracker.cancel(key);
+      forge.failReads(new Set());
+      expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 0 });
+      expect(await stored(key)).toBeNull();
+    });
+
+    it('switch off: a failed author read gates for good, as before', async () => {
+      policy({}, false);
+      t.tracker.failAuthorOf(true);
+      const key = files(OWNER.id);
+      expect(await pollTrackerItems(t.ctx)).toEqual({ seen: 1, recorded: 1, gated: 1, unplaced: 0 });
+      expect(await stored(key)).toMatchObject({ gated: true });
     });
   });
 
@@ -258,6 +343,20 @@ describe.skipIf(!hasDatabase)('SW-3: the tracker readers with access.fromGitHub'
       }
     });
 
+    it('the owner and someone else in one poll: the accept is the owner’s, whoever was first (off: the first)', async () => {
+      for (const on of [true, false]) {
+        policy({ acceptFromTracker: true }, on);
+        appRole('write');
+        const item = await asked(OWNER.id, 'build');
+        await triaged(item.key);
+        const other = on ? APP_PERSON : CONTROL_WRITER;
+        says(item.key, other);
+        says(item.key, OWNER.id);
+        expect((await tick()).byTracker).toEqual([item.key]);
+        expect((await db.store.getAcceptedBrief(item.id))?.acceptedBy).toBe(on ? OWNER.id : other);
+      }
+    });
+
     it('an item with no requester (every polled issue) is the owner’s, whatever the role', async () => {
       policy({ acceptFromTracker: true });
       appRole('admin');
@@ -339,8 +438,80 @@ describe.skipIf(!hasDatabase)('SW-3: the tracker readers with access.fromGitHub'
       expect(await acts(APP_PERSON, OWNER.id)).toBe(false);
       expect(await acts(OWNER.id, APP_PERSON)).toBe(true);
       down();
-      expect(await acts(APP_PERSON)).toBe(false);
-      expect(await acts(OWNER.id)).toBe(false);
+      expect(await acts(APP_PERSON)).toBe('unreadable');
+      expect(await acts(OWNER.id)).toBe('unreadable');
+      expect(await acts(CONTROL_WRITER, OWNER.id)).toBe(false);
+    });
+
+    /** An issue by APP_PERSON whose draft asks, with status comments on. */
+    async function asks() {
+      const ctx = t.ctx as { -readonly [K in keyof ServiceContext]: ServiceContext[K] };
+      const deploy = { tracker: { repo: control, keyPrefix: 'GH', updates: 'brief' } };
+      ctx.config = { ...t.ctx.config, deploy } as unknown as ServiceContext['config'];
+      appRole('write');
+      const item = await filed(APP_PERSON);
+      await triaged(item.key, { ...BRIEF, questions: ['Which pages?'] });
+      catchUp();
+      return item;
+    }
+    // Rows carry the database's clock: a comment is made after them.
+    const catchUp = () =>
+      t.tracker.advance(Math.max(0, Math.ceil((Date.now() - t.tracker.now().getTime()) / 1000)) + 60);
+    const comment = (key: string, forgeId: number, body: string) =>
+      t.tracker.addComment(key, { kind: 'person', forgeId }, body);
+    const redraft = (body: DraftBrief = BRIEF) =>
+      t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: body } });
+    /** Role reads for one person fail while `fn` runs. */
+    async function unreadableFor(id: number, fn: () => Promise<void>) {
+      const real = forge.permission.bind(forge);
+      const spy = vi.spyOn(forge, 'permission').mockImplementation(async (repo, who) => {
+        if (who === id) throw new Error('down');
+        return real(repo, who);
+      });
+      try {
+        await fn();
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    it('one author unreadable: no answer is taken; after it every answer is, with one role read an author', async () => {
+      const item = await asks();
+      comment(item.key, OWNER.id, 'The pricing page');
+      comment(item.key, APP_PERSON, 'And the checkout');
+      comment(item.key, APP_PERSON, 'In blue');
+      const before = t.steps.requests.length;
+      const waits = async () =>
+        expect(await pollTriageAnswers(t.ctx)).toEqual({ watched: 1, retriaged: 0, unreadable: 1 });
+      await unreadableFor(APP_PERSON, waits);
+      t.tracker.failAuthorOf(true);
+      await waits();
+      t.tracker.failAuthorOf(false);
+      expect(t.steps.requests.length).toBe(before);
+
+      redraft();
+      const spy = vi.spyOn(forge, 'permission');
+      expect(await pollTriageAnswers(t.ctx)).toEqual({ watched: 1, retriaged: 1, unreadable: 0 });
+      expect(spy.mock.calls.map(([, id]) => id).sort()).toEqual([OWNER.id, APP_PERSON].sort());
+      spy.mockRestore();
+      expect(t.steps.requests.at(-1)?.stdinText).toContain('The pricing page\n\nAnd the checkout\n\nIn blue');
+    });
+
+    it('an earlier round’s author unreadable: the new answer is given back, and both rounds are read after it', async () => {
+      const item = await asks();
+      comment(item.key, APP_PERSON, 'The checkout');
+      redraft({ ...BRIEF, questions: ['Which colour?'] });
+      expect((await pollTriageAnswers(t.ctx)).retriaged).toBe(1);
+      catchUp();
+      comment(item.key, OWNER.id, 'Blue');
+      await unreadableFor(APP_PERSON, async () => {
+        expect(await pollTriageAnswers(t.ctx)).toEqual({ watched: 1, retriaged: 0, unreadable: 1 });
+      });
+      redraft();
+      expect(await pollTriageAnswers(t.ctx)).toEqual({ watched: 1, retriaged: 1, unreadable: 0 });
+      const stdin = t.steps.requests.at(-1)?.stdinText;
+      expect(stdin).toContain('The checkout');
+      expect(stdin).toContain('Blue');
     });
   });
 
