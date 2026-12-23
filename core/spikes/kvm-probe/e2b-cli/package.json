@@ -1,0 +1,7 @@
+{
+  "name": "x",
+  "private": true,
+  "dependencies": {
+    "@e2b/cli": "2.26.2"
+  }
+}

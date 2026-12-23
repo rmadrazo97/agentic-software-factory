@@ -1,17 +1,169 @@
-# One-off probe, on its own branch and never merged: does a GitHub-hosted runner offer KVM?
+# One-off probe, on its own branch and never merged: the real conformance suite (plan-v0.6 §10
+# check 2) and spikes RT-1a, RT-1b, RT-2 and ID-1 on a free GitHub-hosted runner. No secret, no
+# account, no model call. Every download is pinned by digest, sha256, integrity or commit.
 name: kvm-probe
 on:
   push:
     branches: [probe/kvm-on-hosted-runner]
 permissions: {}
+env:
+  ENVOY_SHA256: 88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d
+  ENVOY_BIN: /opt/probe/envoy
+  P: core/spikes/kvm-probe
 jobs:
-  probe:
+  envoy:
+    name: proxy suite and ID-1 (real Envoy)
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 12
+    permissions: { contents: read }
     steps:
-      - run: |
-          uname -m; nproc; free -g | sed -n 2p; df -h / | tail -1
-          ls -l /dev/kvm || echo "NO /dev/kvm"
-          grep -c -E 'vmx|svm' /proc/cpuinfo || echo "no vmx/svm flag"
-          sudo python3 -c "import fcntl,os; f=os.open('/dev/kvm',os.O_RDWR); print('KVM_API_VERSION',fcntl.ioctl(f,0xAE00)); print('KVM_CREATE_VM fd',fcntl.ioctl(f,0xAE01,0))" || echo "KVM not usable"
-          docker --version; getconf PAGESIZE
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with: { package_json_file: core/package.json }
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: core/pnpm-lock.yaml }
+      - &build
+        run: cd core && pnpm install --frozen-lockfile >/dev/null && pnpm run build
+      - &envoybin
+        run: |
+          sudo mkdir -p /opt/probe
+          curl -fsSL -o /tmp/envoy https://github.com/envoyproxy/envoy/releases/download/v1.34.1/envoy-1.34.1-linux-x86_64
+          echo "$ENVOY_SHA256  /tmp/envoy" | sha256sum -c -
+          sudo install -m 0755 /tmp/envoy "$ENVOY_BIN"
+          for c in nft unshare setpriv; do command -v $c || sudo which $c; done
+      - name: suite proxy, the exact command of conformance.sh
+        if: ${{ !cancelled() }}
+        run: |
+          cd core && sudo -E env "PATH=$PATH" pnpm exec vitest run --config vitest.workspace.ts --project @asf/proxy \
+            packages/proxy/src/envoy-runner.envoy.test.ts --reporter=verbose
+      - name: ID-1
+        if: ${{ !cancelled() }}
+        run: sudo -E env "PATH=$PATH" node $P/id1.mjs
+  e2b:
+    name: E2B Embed microVMs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions: { contents: read }
+    env:
+      EMBED_DIR: /opt/probe/embed
+      E2B_KEY_FILE: /opt/probe/e2b-key
+      E2B_CLI_DIR: /opt/probe/e2b-cli
+      E2B_API_URL: http://127.0.0.1:3000
+      E2B_SANDBOX_URL: http://127.0.0.1:3002
+      ENVOY_UID: 5990
+      HARNESS: 2.1.352
+      HARNESS_SHA256: 8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *build
+      - *envoybin
+      - name: host facts, addresses, tools
+        run: |
+          uname -r; nproc; free -m | sed -n 2p; df -h / | tail -1; ls -l /dev/kvm; lsmod | grep -E 'nbd|kvm' || true
+          sudo modprobe nbd nbds_max=64 || { sudo apt-get update -q >/dev/null; sudo apt-get install -yq "linux-modules-extra-$(uname -r)" >/dev/null; sudo modprobe nbd nbds_max=64; }
+          sudo chown "$USER" /opt/probe
+          sudo ip link add asf0 type dummy; sudo ip link set asf0 up
+          for a in 10.0.0.1 10.0.0.2 203.0.113.1; do sudo ip addr add $a/32 dev asf0; done
+          echo "PRIMARY_IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')" >>"$GITHUB_ENV"
+          sudo useradd -r -u 5990 -U -s /usr/sbin/nologin asf-envoy; id asf-envoy
+          sudo install -d -m 0711 /var/lib/asf/envoy
+          key=e2b_$(openssl rand -hex 16); echo "::add-mask::$key"
+          (umask 077; printf '%s\n' "$key" >"$E2B_KEY_FILE")
+          echo "TEAM_API_KEY=$key" >>"$GITHUB_ENV"; echo "E2B_API_KEY=$key" >>"$GITHUB_ENV"
+          mkdir -p "$E2B_CLI_DIR"; cp $P/e2b-cli/* "$E2B_CLI_DIR/"; (cd "$E2B_CLI_DIR" && npm ci --ignore-scripts --no-audit --no-fund)
+          curl -fsSL -o /opt/probe/claude "https://downloads.claude.ai/claude-code-releases/$HARNESS/linux-x64/claude"
+          echo "$HARNESS_SHA256  /opt/probe/claude" | sha256sum -c -
+          mkdir -p /opt/probe/bin && ln -s "$PWD/$P/e2b-wrapper.sh" /opt/probe/bin/e2b
+          mkdir -p /opt/probe/conf && node $P/config.mjs /opt/probe/conf
+      - name: E2B Embed up
+        run: |
+          $P/install-embed.sh prepare
+          $P/install-embed.sh up || { $P/install-embed.sh logs; exit 1; }
+          free -m | sed -n 2p
+      - name: step template (unmodified build.sh, then with the CLI call translated, then with FROM resolved)
+        if: ${{ !cancelled() }}
+        run: |
+          export PATH=/opt/probe/bin:$PATH ASF_HARNESS_VERSION=$HARNESS ASF_HARNESS_BINARY=/opt/probe/claude ASF_HARNESS_SHA256=$HARNESS_SHA256
+          export ASF_TEMPLATE_BASE=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+          b=core/packages/sandbox-e2b/template/build.sh
+          echo "== unmodified"; timeout 300 bash $b 2>&1 | tail -15 || true
+          echo "== template create"; PROBE_CLI=translate timeout 300 bash $b 2>&1 | tail -15 || true
+          echo "== template create, FROM resolved"; time PROBE_CLI=translate PROBE_FROM=resolve timeout 600 bash $b 2>&1 | tail -40
+      - name: probe template
+        if: ${{ !cancelled() }}
+        run: cd $P/probe-template && time timeout 420 node "$E2B_CLI_DIR/node_modules/@e2b/cli/dist/index.js" template create asf-net-probe --path . --dockerfile Dockerfile 2>&1 | tail -15
+      - name: RT-1a, E2B as installed
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: |
+          sudo -E env "PATH=$PATH" sh -c "node $P/fixture.mjs 10.0.0.1:18080 10.0.0.1:7470 203.0.113.1:18080 203.0.113.1:7470 u:10.0.0.1:18081 u:203.0.113.1:18081 u:$PRIMARY_IP:18081 $PRIMARY_IP:7461 $PRIMARY_IP:5432 >/tmp/fixture.log 2>&1 & echo \$! >/tmp/fixture.pid"
+          sleep 1; cat /tmp/fixture.log
+          echo "host itself: IPv6 $(curl -6 -s -m 4 -o /dev/null -w '%{http_code}' http://[2606:4700:4700::1111]/ || echo unreachable), metadata $(curl -s -m 4 -o /dev/null -w '%{http_code}' -H Metadata:true 'http://169.254.169.254/metadata/instance?api-version=2021-02-01' || true), wire server $(curl -s -m 4 -o /dev/null -w '%{http_code}' 'http://168.63.129.16/?comp=versions' || true)"
+          sudo -E env "PATH=$PATH" FACTS=1 node $P/rt1a.mjs asf-net-probe 203.0.113.1 'as installed, a non-private address'
+          sudo -E env "PATH=$PATH" node $P/rt1a.mjs asf-net-probe 10.0.0.1 'as installed, README listenHost'
+      - name: RT-1a, with the host settings the deployment needs
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: |
+          $P/install-embed.sh limits
+          $P/install-embed.sh allow 10.0.0.1
+          $P/install-embed.sh up || $P/install-embed.sh logs
+          sudo -E env "PATH=$PATH" FACTS=1 node $P/rt1a.mjs asf-net-probe 10.0.0.1 'ALLOW_SANDBOX_INTERNAL_CIDRS=10.0.0.1/32'
+      - name: RT-2
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: sudo -E env "PATH=$PATH" node $P/rt2.mjs asf-step 10.0.0.1 20
+      - name: the step template from inside
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: sudo -E env "PATH=$PATH" node $P/inner.mjs asf-step 10.0.0.1
+      - name: RT-1b, the service's container
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: |
+          img=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+          cat >/tmp/c.mjs <<'S'
+          import { kvmUsable } from '/w/core/packages/sandbox-e2b/dist/index.js';
+          const r = await fetch('http://127.0.0.1:3000/health').then((x) => x.status, (e) => e.message);
+          console.log(`uid ${process.getuid()}: kvmUsable ${await kvmUsable()}, E2B api over the host network: ${r}`);
+          S
+          run() { docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -v "$PWD:/w:ro" -v /tmp/c.mjs:/tmp/c.mjs:ro "$@" $img node /tmp/c.mjs; }
+          echo "as core/compose.yaml (no device)"; run
+          echo "with --device /dev/kvm"; run --device /dev/kvm
+          echo "as uid 1000 with --device and the kvm group"; run --user 1000 --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)"
+      - name: conformance fixture (README 8.8)
+        if: ${{ !cancelled() }}
+        run: |
+          sudo kill "$(cat /tmp/fixture.pid)" || true
+          printf '127.0.0.12 tunnel.contract.example seat.contract.example unlisted.contract.example\n127.0.0.14 private.contract.example\n' | sudo tee -a /etc/hosts
+          cat >/tmp/fw.mjs <<S
+          import { hostFirewall, renderNft } from '$PWD/core/packages/proxy/dist/index.js';
+          process.stdout.write(renderNft(hostFirewall({ uid: $ENVOY_UID, resolvers: ['127.0.0.53'], allow: [{ address: '127.0.0.12', port: 443 }] })));
+          S
+          node /tmp/fw.mjs | sudo nft -f -
+          sudo -E env "PATH=$PATH" sh -c "node $P/fixture.mjs 127.0.0.12:443 127.0.0.14:443 $PRIMARY_IP:7461 $PRIMARY_IP:5432 10.0.0.1:5432 10.0.0.2:22 10.0.0.2:5432 >/tmp/fixture.log 2>&1 &"
+          sleep 1; cat /tmp/fixture.log
+          sudo install -m 0600 -o root -g root "$E2B_KEY_FILE" /opt/probe/e2b-key-root
+          sudo rm -f /opt/probe/conf/*
+          sudo -E env "PATH=$PATH" sh -c "node $P/config.mjs /opt/probe/conf asf-step && cd /opt/probe/conf && sed -i 's#$E2B_KEY_FILE#/opt/probe/e2b-key-root#' service.yaml && chown root:root service.yaml probes.json && chmod 600 service.yaml && cat probes.json"
+      - name: OFFICIAL, pnpm conformance, unmodified
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          cd core && sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
+            --config /opt/probe/conf/service.yaml --probes /opt/probe/conf/probes.json --out /tmp/conformance.txt
+      - name: DIAGNOSTIC, the same contracts with envdUrl, sandboxAddress and listProcesses
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          cd core && sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/probe/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/probe/conf/probes.json \
+            pnpm exec vitest run --config spikes/kvm-probe/vitest.config.ts --reporter=verbose
+      - name: logs
+        if: failure()
+        run: $P/install-embed.sh logs
