@@ -698,13 +698,21 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     });
 
     it('the owner’s earlier approval of the same head does not count again', async () => {
-      const { run, item, approve, states, passes } = await approved();
+      const { run, item, pr, approve, states, passes } = await approved();
       const first = approve();
       const second = approve();
       await tick();
       expect(await statusOf(item.key)).toEqual(MERGING);
       dismiss(second);
-      for (let i = 0; i < 2; i++) await tick();
+      for (let i = 0; i < 2; i++) {
+        await tick();
+        await postTrackerUpdates(h.ctx);
+      }
+      // Asked again once, not once for each approval.
+      expect(said(item.key, pr.number)).toEqual([
+        [YOU, YOU],
+        [YOU, YOU],
+      ]);
       // Both are recorded, once, as no longer standing.
       expect((await states()).slice(2)).toEqual([`${first}:commented`, `${second}:commented`]);
       expect(await statusOf(item.key)).toEqual(READY);
