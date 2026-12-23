@@ -736,7 +736,7 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 | none | nothing | nothing |
 | read | see the app's items, runs, history and context | see `config`, `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
 | triage | + ask for work (`request`) | as read |
-| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` (today `accept`, `adjust`, `answer` and `retry` only on items the owner asked for, below) | + `settings propose`, `onboard` a repo you admin |
+| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
 | maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots; `replay` also needs maintain on every app it re-runs |
 | admin | + takeover (`factory start` on a run), `undo` | + `kill --all`, and stop, takeover and undo on any app |
 
@@ -762,8 +762,9 @@ As merged today, some rows are not wired yet:
 - `takeover`, `undo`, `replay`, onboarding items, items with no requester (agent, tracker and gated
   items) and the MCP door stay yours alone for these actions. Merging such an item is the **Merge**
   paragraph above.
-- `accept`, `adjust`, `answer` and `retry` still need an item you (the owner) asked for. So a request
-  filed by anyone but you cannot be accepted by anyone, you included.
+- A request filed by someone without write can be accepted, but its run parks (next line). Every door
+  stores your forge ID on the request, so the owner checks in `accept`, `adjust`, `answer` and `retry`
+  pass whoever filed it.
 - A run starts and keeps going only while the person it is for holds write on the app's repo, read
   at each step. Without write it parks as `waiting (level)`. That includes your own runs, so GitHub
   must answer.
