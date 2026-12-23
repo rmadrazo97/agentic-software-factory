@@ -88,6 +88,7 @@ jobs:
           mkdir -m 0700 -p /opt/probe/conf && node $P/config.mjs /opt/probe/conf
       - name: E2B Embed up
         id: up
+        env: { HUGEPAGES: '4096' }
         run: |
           $P/install-embed.sh prepare
           $P/install-embed.sh up || { $P/install-embed.sh logs; exit 1; }
@@ -153,6 +154,10 @@ jobs:
         run: |
           cd core && sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/probe/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/probe/conf/probes.json \
             pnpm exec vitest run --config spikes/kvm-probe/vitest.config.ts --reporter=verbose
+      - name: lockdown cost (one microVM, attribute the ~28 s)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: sudo -E env "PATH=$PATH" node $P/cost.mjs asf-step 10.0.0.1
       - name: RT-1b, the service's container
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 4
