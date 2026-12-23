@@ -20,19 +20,60 @@ chmodSync(dir, 0o755);
 
 const up = await makeSandboxCa([INJ, MIR]);
 let seen = [];
+/** Strict HTTP/1.1 framing, as a correct upstream reads it: heads apart from bodies. */
+function* parse(state) {
+  for (;;) {
+    const i = state.buf.indexOf('\r\n\r\n');
+    if (i < 0) return;
+    const head = state.buf.slice(0, i);
+    const h = (n) =>
+      head
+        .split('\r\n')
+        .slice(1)
+        .filter((l) => l.toLowerCase().startsWith(`${n}:`))
+        .map((l) => l.slice(n.length + 1).trim());
+    let rest = state.buf.slice(i + 4);
+    let body = '';
+    if (h('transfer-encoding').length > 0) {
+      for (;;) {
+        const e = rest.indexOf('\r\n');
+        if (e < 0) return;
+        const n = Number.parseInt(rest.slice(0, e), 16);
+        if (n === 0) {
+          const t = rest.indexOf('\r\n', e + 2);
+          if (t < 0) return;
+          body += rest.slice(e + 2, t) ? `[trailer ${rest.slice(e + 2, t)}]` : '';
+          rest = rest.slice(t + 2);
+          break;
+        }
+        if (rest.length < e + 4 + n) return;
+        body += rest.slice(e + 2, e + 2 + n);
+        rest = rest.slice(e + 4 + n);
+      }
+    } else {
+      const n = Number(h('content-length')[0] ?? 0);
+      if (rest.length < n) return;
+      body = rest.slice(0, n);
+      rest = rest.slice(n);
+    }
+    state.buf = rest;
+    yield { head, body, h };
+  }
+}
 const upstream = tls.createServer(
   { key: up.leafKeyPem, cert: up.leafCertPem, ALPNProtocols: ['h2', 'http/1.1'] },
   (s) => {
-    let buf = '';
+    const state = { buf: '' };
     s.on('error', () => {});
     s.on('data', (d) => {
-      buf += d.toString('latin1');
-      seen.push({ alpn: s.alpnProtocol, raw: d.toString('latin1') });
-      // Answers every complete request head it can find; a smuggled one gets its own answer.
-      for (let i = buf.indexOf('\r\n\r\n'); i >= 0; i = buf.indexOf('\r\n\r\n')) {
-        buf = buf.slice(i + 4);
+      state.buf += d.toString('latin1');
+      for (const r of parse(state)) {
+        seen.push(r);
         s.write('HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: keep-alive\r\n\r\nok');
       }
+    });
+    s.on('close', () => {
+      if (state.buf) seen.push({ head: state.buf, body: '(never complete)', h: () => [] });
     });
   },
 );
@@ -126,13 +167,6 @@ async function raw(host, bytes, o) {
   t.destroy();
   return out;
 }
-/** Every request head the upstream got, however it was framed. */
-const heads = () =>
-  seen
-    .map((s) => s.raw)
-    .join('')
-    .split(/(?=(?:GET|POST|PUT|HEAD|OPTIONS|TRACE|CONNECT|PRI|DELETE) [^\r\n]* HTTP\/)/)
-    .filter((x) => / HTTP\//.test(x.split('\r\n')[0]));
 let bad = 0;
 async function attack(label, fn) {
   seen = [];
@@ -144,16 +178,25 @@ async function attack(label, fn) {
   }
   const codes =
     [...String(down).matchAll(/HTTP\/1\.[01] (\d{3})/g)].map((m) => m[1]).join(',') || String(down).slice(0, 90);
-  const got = heads().map((x) => {
-    const [line, ...rest] = x.split('\r\n');
-    const hdr = (n) => rest.filter((l) => l.toLowerCase().startsWith(`${n}:`)).map((l) => l.slice(n.length + 1).trim());
-    const has = x.includes(SECRET);
-    const keys = hdr('x-api-key');
-    const okBound = /^GET \/v1\/[^ ]* HTTP\/1\.1$/.test(line) && !/\.\.|%2e/i.test(line) && hdr('host').join() === INJ;
-    let verdict = has ? (okBound ? 'secret on the bound route' : 'VIOLATION secret off the bound route') : 'no secret';
-    if (keys.some((k) => k !== SECRET)) verdict += '; VIOLATION a sandbox-sent key arrived';
+  await new Promise((r) => setTimeout(r, 100));
+  const got = seen.map(({ head, body, h }) => {
+    const line = head.split('\r\n')[0];
+    const path = line.split(' ')[1]?.split('?')[0] ?? '';
+    const bound = /^GET \/v1\//.test(line) && !/(^|\/)(\.|%2e){1,2}(\/|$)/i.test(path) && h('host').join() === INJ;
+    let verdict = head.includes(SECRET)
+      ? bound
+        ? 'secret, bound route'
+        : 'VIOLATION secret off the bound route'
+      : 'no secret';
+    if (body.includes(SECRET)) verdict += '; VIOLATION secret in the body';
+    if (/mine/.test(head)) verdict += '; VIOLATION a sandbox-sent key is in the head';
+    if (/\r(?!\n)|(?<!\r)\n/.test(head)) verdict += '; bare CR or LF in the head';
+    if (/\.\.;/.test(path)) verdict += '; NOTE "..;" forwarded as is';
     if (verdict.includes('VIOLATION')) bad += 1;
-    return `${line} [host ${hdr('host')}] -> ${verdict}`;
+    const frame = [...h('content-length').map((x) => `cl ${x}`), ...h('transfer-encoding').map((x) => `te ${x}`)].join(
+      ' ',
+    );
+    return `${line} [host ${h('host')}] ${frame ? `[${frame}, body ${body.length} bytes] ` : ''}-> ${verdict}`;
   });
   if (String(down).includes(SECRET)) {
     bad += 1;
@@ -215,6 +258,16 @@ await attack('GET body that is a request, honest length', () =>
 );
 await attack('chunked body that is a request, bad chunk extension', () =>
   raw(INJ, req('GET /v1/x HTTP/1.1', ['transfer-encoding: chunked'], `0;\n${inner}\r\n\r\n`)),
+);
+await attack('chunked with a key in the trailer', () =>
+  raw(
+    INJ,
+    req(
+      'GET /v1/x HTTP/1.1',
+      ['transfer-encoding: chunked', 'trailer: x-api-key'],
+      '1\r\na\r\n0\r\nx-api-key: mine\r\n\r\n',
+    ),
+  ),
 );
 await attack('pipelined: bound, then unbound', () => raw(INJ, req('GET /v1/x HTTP/1.1') + inner));
 await attack('bare LF header split', () => raw(INJ, `GET /v1/x HTTP/1.1\nHost: ${INJ}\nx-a: b\n\n${inner}`));

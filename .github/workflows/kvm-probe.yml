@@ -35,11 +35,16 @@ jobs:
           echo "$ENVOY_SHA256  /tmp/envoy" | sha256sum -c -
           sudo install -m 0755 /tmp/envoy "$ENVOY_BIN"
           for c in nft unshare setpriv; do command -v $c || sudo which $c; done
+      - name: who holds 443
+        run: sudo ss -ltnp | grep -E ':443\b' || echo 'nothing listens on 443'
       - name: suite proxy, the exact command of conformance.sh
         if: ${{ !cancelled() }}
         run: |
           cd core && sudo -E env "PATH=$PATH" pnpm exec vitest run --config vitest.workspace.ts --project @asf/proxy \
             packages/proxy/src/envoy-runner.envoy.test.ts --reporter=verbose
+      - name: who holds 443, after
+        if: ${{ !cancelled() }}
+        run: sudo ss -ltnp | grep -E ':443\b' || echo 'nothing listens on 443'
       - name: ID-1
         if: ${{ !cancelled() }}
         run: sudo -E env "PATH=$PATH" node $P/id1.mjs
@@ -80,14 +85,15 @@ jobs:
           curl -fsSL -o /opt/probe/claude "https://downloads.claude.ai/claude-code-releases/$HARNESS/linux-x64/claude"
           echo "$HARNESS_SHA256  /opt/probe/claude" | sha256sum -c -
           mkdir -p /opt/probe/bin && ln -s "$PWD/$P/e2b-wrapper.sh" /opt/probe/bin/e2b
-          mkdir -p /opt/probe/conf && node $P/config.mjs /opt/probe/conf
+          mkdir -m 0700 -p /opt/probe/conf && node $P/config.mjs /opt/probe/conf
       - name: E2B Embed up
+        id: up
         run: |
           $P/install-embed.sh prepare
           $P/install-embed.sh up || { $P/install-embed.sh logs; exit 1; }
           free -m | sed -n 2p
       - name: step template (unmodified build.sh, then with the CLI call translated, then with FROM resolved)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: |
           export PATH=/opt/probe/bin:$PATH ASF_HARNESS_VERSION=$HARNESS ASF_HARNESS_BINARY=/opt/probe/claude ASF_HARNESS_SHA256=$HARNESS_SHA256
           export ASF_TEMPLATE_BASE=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
@@ -96,10 +102,10 @@ jobs:
           echo "== template create"; PROBE_CLI=translate timeout 300 bash $b 2>&1 | tail -15 || true
           echo "== template create, FROM resolved"; time PROBE_CLI=translate PROBE_FROM=resolve timeout 600 bash $b 2>&1 | tail -40
       - name: probe template
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: cd $P/probe-template && time timeout 420 node "$E2B_CLI_DIR/node_modules/@e2b/cli/dist/index.js" template create asf-net-probe --path . --dockerfile Dockerfile 2>&1 | tail -15
       - name: RT-1a, E2B as installed
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 6
         run: |
           sudo -E env "PATH=$PATH" sh -c "node $P/fixture.mjs 10.0.0.1:18080 10.0.0.1:7470 203.0.113.1:18080 203.0.113.1:7470 u:10.0.0.1:18081 u:203.0.113.1:18081 u:$PRIMARY_IP:18081 $PRIMARY_IP:7461 $PRIMARY_IP:5432 >/tmp/fixture.log 2>&1 & echo \$! >/tmp/fixture.pid"
@@ -108,7 +114,7 @@ jobs:
           sudo -E env "PATH=$PATH" FACTS=1 node $P/rt1a.mjs asf-net-probe 203.0.113.1 'as installed, a non-private address'
           sudo -E env "PATH=$PATH" node $P/rt1a.mjs asf-net-probe 10.0.0.1 'as installed, README listenHost'
       - name: RT-1a, with the host settings the deployment needs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 6
         run: |
           $P/install-embed.sh limits
@@ -116,15 +122,15 @@ jobs:
           $P/install-embed.sh up || $P/install-embed.sh logs
           sudo -E env "PATH=$PATH" FACTS=1 node $P/rt1a.mjs asf-net-probe 10.0.0.1 'ALLOW_SANDBOX_INTERNAL_CIDRS=10.0.0.1/32'
       - name: RT-2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 5
         run: sudo -E env "PATH=$PATH" node $P/rt2.mjs asf-step 10.0.0.1 20
       - name: the step template from inside
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 4
         run: sudo -E env "PATH=$PATH" node $P/inner.mjs asf-step 10.0.0.1
       - name: RT-1b, the service's container
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 4
         run: |
           img=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
@@ -138,7 +144,7 @@ jobs:
           echo "with --device /dev/kvm"; run --device /dev/kvm
           echo "as uid 1000 with --device and the kvm group"; run --user 1000 --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)"
       - name: conformance fixture (README 8.8)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: |
           sudo kill "$(cat /tmp/fixture.pid)" || true
           printf '127.0.0.12 tunnel.contract.example seat.contract.example unlisted.contract.example\n127.0.0.14 private.contract.example\n' | sudo tee -a /etc/hosts
@@ -150,16 +156,16 @@ jobs:
           sudo -E env "PATH=$PATH" sh -c "node $P/fixture.mjs 127.0.0.12:443 127.0.0.14:443 $PRIMARY_IP:7461 $PRIMARY_IP:5432 10.0.0.1:5432 10.0.0.2:22 10.0.0.2:5432 >/tmp/fixture.log 2>&1 &"
           sleep 1; cat /tmp/fixture.log
           sudo install -m 0600 -o root -g root "$E2B_KEY_FILE" /opt/probe/e2b-key-root
-          sudo rm -f /opt/probe/conf/*
-          sudo -E env "PATH=$PATH" sh -c "node $P/config.mjs /opt/probe/conf asf-step && cd /opt/probe/conf && sed -i 's#$E2B_KEY_FILE#/opt/probe/e2b-key-root#' service.yaml && chown root:root service.yaml probes.json && chmod 600 service.yaml && cat probes.json"
+          sudo rm -f /opt/probe/conf/service.yaml /opt/probe/conf/probes.json
+          sudo -E env "PATH=$PATH" sh -c "chown root:root /opt/probe/conf && node $P/config.mjs /opt/probe/conf asf-step && cd /opt/probe/conf && sed -i 's#$E2B_KEY_FILE#/opt/probe/e2b-key-root#' service.yaml && chown root:root service.yaml probes.json && chmod 600 service.yaml && cat probes.json"
       - name: OFFICIAL, pnpm conformance, unmodified
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           cd core && sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
             --config /opt/probe/conf/service.yaml --probes /opt/probe/conf/probes.json --out /tmp/conformance.txt
       - name: DIAGNOSTIC, the same contracts with envdUrl, sandboxAddress and listProcesses
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           cd core && sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/probe/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/probe/conf/probes.json \
