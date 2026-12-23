@@ -12,29 +12,13 @@ declare -A who=(
   [2-host-other-user]="setpriv --reuid=65534 --regid=65534 --clear-groups"
   [3-container-hostnet-uid1000]="docker exec probe-host"
   [4-container-bridge]="docker exec probe-bridge"
-  [5-lan-machine-default-if]="ip netns exec lan"
-  [6-machine-on-other-if]="ip netns exec lan2"
+  [5-machine-as-default-if]="ip netns exec lan2"
 )
 case $1 in
   setup)
     docker run -d --name probe-host --network host --user 1000:1000 --entrypoint sleep "$img" 3600 >/dev/null
     docker run -d --name probe-bridge --entrypoint sleep "$img" 3600 >/dev/null
-    # A machine on the network of the default interface: its frames are handed to that interface as received.
-    ip netns add lan
-    ip link add lan0 type veth peer name lan1 netns lan
-    ip link set lan0 up
-    ip -n lan link set lo up
-    ip -n lan link set lan1 up
-    ip -n lan addr add 198.18.0.2/24 dev lan1
-    ip -n lan route add default via 198.18.0.1
-    ip -n lan neigh replace 198.18.0.1 lladdr "$(cat /sys/class/net/lan0/address)" dev lan1 nud permanent
-    tc qdisc add dev lan0 clsact
-    tc filter add dev lan0 ingress matchall action mirred ingress redirect dev "$ext"
-    ip route add 198.18.0.2/32 dev "$ext"
-    ip neigh replace 198.18.0.2 lladdr "$(ip -n lan -br link show lan1 | awk '{print $3}')" dev "$ext" nud permanent
-    tc qdisc add dev "$ext" clsact 2>/dev/null
-    tc filter add dev "$ext" egress protocol ip pref 7 flower dst_ip 198.18.0.2/32 action mirred egress redirect dev lan0
-    # A machine behind any other interface, plainly routed.
+    # A machine on a network of this host. E2B accepts forwarding from the default interface; the same rule here.
     ip netns add lan2
     ip link add lanb0 type veth peer name lanb1 netns lan2
     ip link set lanb0 up
@@ -42,6 +26,8 @@ case $1 in
     ip -n lan2 link set lanb1 up
     ip -n lan2 addr add 198.18.1.2/24 dev lanb1
     ip -n lan2 route add default via 198.18.1.1
+    iptables -A FORWARD -i lanb0 -o e2b-+ -j ACCEPT
+    iptables -A FORWARD -i e2b-+ -o lanb0 -j ACCEPT
     echo "default interface $ext; ip_forward $(cat /proc/sys/net/ipv4/ip_forward); docker $(docker version -f '{{.Server.Version}}')"
     iptables -S FORWARD | sed 's/e2b-[0-9]*/e2b-N/g' | sort | uniq -c
     echo "listeners not on loopback:"
@@ -69,7 +55,8 @@ case $1 in
     ;;
   teardown)
     docker rm -f probe-host probe-bridge >/dev/null
-    tc filter del dev "$ext" egress pref 7
-    ip netns del lan; ip netns del lan2
+    ip netns del lan2
+    iptables -D FORWARD -i lanb0 -o e2b-+ -j ACCEPT
+    iptables -D FORWARD -i e2b-+ -o lanb0 -j ACCEPT
     ;;
 esac

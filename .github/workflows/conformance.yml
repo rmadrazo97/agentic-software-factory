@@ -4,8 +4,9 @@
 # Its output is no pass for core/spikes/s6/, which is the owner's run on the deployment's host.
 #
 # No secret, account or model call. Everything downloaded is pinned: actions by commit, images by
-# digest, files by sha256, the E2B CLI by its lockfile. Two things E2B's own build fetches are not
-# ours to pin: its base image (`e2bdev/base:latest`) and the guest's apt packages.
+# digest, files by sha256, the E2B CLI by its lockfile. Three things
+# are not pinned: E2B's build fetches its own base image (`e2bdev/base:latest`) and the guest's apt
+# packages, and a runner without the nbd module gets `linux-modules-extra` for its kernel from apt.
 name: conformance
 
 on:

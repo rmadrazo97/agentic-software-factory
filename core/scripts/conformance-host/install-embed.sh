@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# E2B Embed for a real conformance run on a throwaway host (.github/workflows/conformance.yml):
-# compose files by commit and sha256, every image by digest, E2B's usage report off. Not for a
-# host that keeps anything: the API key is made here and dies with it.
+# Only for a host that is thrown away after the run (.github/workflows/conformance.yml). Never run it
+# on a host that has E2B Embed: E2B's compose project is always named `e2b`, so this would take over
+# the running one, whatever the folder, and replace its API key. To make the two settings of
+# core/README.md §8.2 on a real host, follow that section by hand.
+#
+# Installs E2B Embed with the compose files by commit and sha256, every image by digest and E2B's
+# usage report off, then makes those two settings.
 #
 #   EMBED_DIR=<empty dir> TEAM_API_KEY=e2b_<32 hex> scripts/conformance-host/install-embed.sh up <listenHost>
 #   EMBED_DIR=<that dir> scripts/conformance-host/install-embed.sh logs
 #
-# `up` also makes the two settings of core/README.md §8.2: the one private address microVMs may
-# reach, and a 4 hour lifetime.
+# `up` refuses, before it writes anything, unless GITHUB_ACTIONS=true or ASF_THROWAWAY_HOST=1, on a
+# folder that holds anything, and on a host with a container or a volume of a project named `e2b`.
 set -euo pipefail
 
-usage() { sed -n '6,7p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
+die() { echo "install-embed: refused: $*" >&2; exit 1; }
+usage() { grep '^#   EMBED_DIR=' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
 : "${EMBED_DIR:?}"
 commit=17530141eaf09b873dd3fe0707398891fb44c063 # E2B Embed 0.32.0
 base="https://raw.githubusercontent.com/e2b-dev/runtime/$commit/embed/compose"
@@ -21,6 +26,18 @@ case ${1:-} in
   up)
     listen_host=${2:-}
     [[ $listen_host =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || usage
+    [ "${GITHUB_ACTIONS:-}" = true ] || [ "${ASF_THROWAWAY_HOST:-}" = 1 ] ||
+      die "this is for a throwaway host only (ASF_THROWAWAY_HOST=1 says that this is one)"
+    if [ -e "$EMBED_DIR" ] || [ -L "$EMBED_DIR" ]; then
+      held=$(ls -A "$EMBED_DIR") || die "$EMBED_DIR cannot be read"
+      [ -z "$held" ] || die "$EMBED_DIR is not empty"
+    fi
+    # Volumes too: after a plain `compose down` they still hold E2B's database and its key.
+    label=label=com.docker.compose.project=e2b
+    held=$(docker ps --all --quiet --filter "$label" && docker volume ls --quiet --filter "$label") ||
+      die "docker did not say whether this host has E2B Embed"
+    [ -z "$held" ] || die "this host has a compose project named e2b"
+    : "${TEAM_API_KEY:?}"
     mkdir -p "$EMBED_DIR"
     cd "$EMBED_DIR"
     curl -fsSL -o compose.yaml "$base/compose.yaml"
@@ -37,7 +54,7 @@ S
     pin E2B_TOOLS_IMAGE sha256:93152ab2a4f4945c82e0a88010cf6a5cee4f61762cd79d1d6b1d100fe96b7396
     pin E2B_NODE_E2B_IMAGE sha256:0a8a6c62b33a125d841cccfd04d914aa04d96445751e67d2b1e1ae053487d63b
     pin E2B_SEED_IMAGE sha256:4a5f6141e1c8486d3b150b0b2433e0a81fc08783cc95773ef878deac776f8a3d
-    printf '\nE2B_USAGE_REPORT=off\nTEAM_API_KEY=%s\n' "${TEAM_API_KEY:?}" >>.env
+    printf '\nE2B_USAGE_REPORT=off\nTEAM_API_KEY=%s\n' "$TEAM_API_KEY" >>.env
     chmod 600 .env
     cat >compose.override.yaml <<S
 services:

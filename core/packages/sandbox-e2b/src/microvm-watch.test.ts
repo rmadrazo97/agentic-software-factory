@@ -1,8 +1,11 @@
 // The conformance run's own eyes on its microVMs, over a scripted envd: a list that was not read
 // must fail the run, never pass as an empty one.
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { connectEnvelope } from './http-client.js';
-import { MicroVmWatch, slotAddress } from './microvm-watch.js';
+import { MicroVmWatch, microVmAddress, slotAddress } from './microvm-watch.js';
 
 const HEADERS = { 'e2b-sandbox-id': 'i1', 'x-access-token': 'fake-token' };
 
@@ -53,10 +56,35 @@ describe('MicroVmWatch', () => {
     let looks = 0;
     const w = new MicroVmWatch(envd(null).f, () => {
       looks += 1;
-      return looks > 2 ? null : '10.11.0.5';
+      return looks > 3 ? null : '10.11.0.5'; // the fetch, then twice in the list
     });
     await w.fetch('http://127.0.0.1:3002/x', { headers: HEADERS });
     expect(await w.listProcesses()).toEqual([]);
+  });
+
+  it('one never found on this host throws: "not found" is then no proof that it is gone', async () => {
+    const w = new MicroVmWatch(envd(['/usr/bin/envd']).f, () => null);
+    await w.fetch('http://127.0.0.1:3002/x', { headers: HEADERS });
+    await expect(w.listProcesses()).rejects.toThrow('never found');
+  });
+
+  it('one that runs where its address is not known is asked, and throws when it does not answer', async () => {
+    let known = true;
+    const lost = () => {
+      if (!known) throw new Error('a microVM runs in no network namespace of E2B');
+      return '10.11.0.5';
+    };
+    for (const [lines, ok] of [
+      [['/usr/bin/envd', 'sleep 60'], true],
+      [null, false],
+    ] as const) {
+      known = true;
+      const w = new MicroVmWatch(envd(lines ? [...lines] : null).f, lost);
+      await w.fetch('http://127.0.0.1:3002/x', { headers: HEADERS });
+      known = false;
+      if (ok) expect(await w.listProcesses()).toContain('sleep 60');
+      else await expect(w.listProcesses()).rejects.toThrow();
+    }
   });
 
   it('the ports from outside include envd’s', () => {
@@ -67,5 +95,38 @@ describe('MicroVmWatch', () => {
     expect(new MicroVmWatch(fetch, () => null).sandboxAddress('i1')).toBeNull();
     expect([slotAddress(5), slotAddress(256), slotAddress(300)]).toEqual(['10.11.0.5', '10.11.1.0', '10.11.1.44']);
     expect(() => slotAddress(0)).toThrow();
+  });
+});
+
+describe('microVmAddress', () => {
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+  });
+  /** A host with slot 5's namespace and one process that names microVM `i1`, in namespace `ino`. */
+  function hostWith(ino: (slot5: number) => number): string {
+    const root = mkdtempSync(join(tmpdir(), 'asf-watch-'));
+    roots.push(root);
+    mkdirSync(join(root, 'run/netns'), { recursive: true });
+    writeFileSync(join(root, 'run/netns/ns-5'), '');
+    mkdirSync(join(root, 'proc/77/ns'), { recursive: true });
+    writeFileSync(join(root, 'proc/77/cmdline'), 'firecracker\0--id\0i1\0');
+    symlinkSync(`net:[${ino(statSync(join(root, 'run/netns/ns-5')).ino)}]`, join(root, 'proc/77/ns/net'));
+    return root;
+  }
+
+  it('finds the address through the namespace; null when no process names the microVM', () => {
+    const root = hostWith((slot5) => slot5);
+    expect(microVmAddress('i1', root)).toBe('10.11.0.5');
+    expect(microVmAddress('i2', root)).toBeNull();
+  });
+
+  it('a live one in a namespace it does not know throws, never null', () => {
+    expect(() =>
+      microVmAddress(
+        'i1',
+        hostWith((slot5) => slot5 + 1),
+      ),
+    ).toThrow('no network namespace');
   });
 });

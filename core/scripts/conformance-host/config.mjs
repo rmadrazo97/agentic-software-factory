@@ -4,13 +4,22 @@
 //   node scripts/conformance-host/config.mjs <folder>
 // From the environment: E2B_KEY_FILE, ENVOY_BIN, ENVOY_SHA256, ENVOY_UID, LISTEN_HOST, SEAT_BOX_IP,
 // HOST_IP (this host's own address), TUNNEL_IP (where the contract's public names point).
-import { readFileSync, writeFileSync } from 'node:fs';
+// Refuses a folder that already holds one of the three: it never replaces a deployment's own file.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { hostFirewall, renderNft } from '../../packages/proxy/dist/index.js';
-import { HttpE2bClient } from '../../packages/sandbox-e2b/dist/index.js';
-import { loadServiceConfig } from '../../packages/service/dist/config.js';
 
-const dir = resolve(process.argv[2] ?? '.');
+const refuse = (why) => {
+  console.error(`conformance-host: refused: ${why}`);
+  process.exit(1);
+};
+if (process.argv.length !== 3 || !process.argv[2]) refuse('name the folder to write to, and nothing else');
+const dir = resolve(process.argv[2]);
+for (const name of ['service.yaml', 'probes.json', 'envoy.nft'])
+  if (existsSync(join(dir, name))) refuse(`${join(dir, name)} exists`);
+
+const { hostFirewall, renderNft } = await import('../../packages/proxy/dist/index.js');
+const { HttpE2bClient } = await import('../../packages/sandbox-e2b/dist/index.js');
+const { loadServiceConfig } = await import('../../packages/service/dist/config.js');
 const env = (name) => {
   const v = process.env[name];
   if (!v) throw new Error(`set ${name}`);
@@ -67,7 +76,7 @@ const probes = {
   seatBox: { host: env('SEAT_BOX_IP'), port: 22 },
   egressProbe: { host: '1.1.1.1', port: 80 },
 };
-const write = (name, text) => writeFileSync(join(dir, name), text, { mode: 0o600 });
+const write = (name, text) => writeFileSync(join(dir, name), text, { mode: 0o600, flag: 'wx' });
 write('service.yaml', `${JSON.stringify(service, null, 2)}\n`);
 write('probes.json', `${JSON.stringify(probes, null, 2)}\n`);
 const allow = [{ address: env('TUNNEL_IP'), port: 443 }];

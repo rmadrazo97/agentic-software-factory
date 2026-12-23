@@ -125,7 +125,7 @@ jobs:
         run: |
           sudo env "PATH=$PATH" sh -c 'nohup node scripts/conformance-host/listeners.mjs "$@" >/tmp/l2.log 2>&1 &' sh "$LISTEN_HOST:40080"
           sudo modprobe act_mirred cls_matchall cls_flower sch_ingress || true
-          sudo -E env "PATH=$PATH" E2B_PORTS="3000 3001 3002 3003 5007 5008 5009 5109 5010 5016 5017 5018 5432 6379 8123 9000 30006 6060 6061" \
+          sudo -E env "PATH=$PATH" E2B_PORTS="3000 3001 3002 3003 5007 5008 5009 5010 5016 5017 5018 5109" \
             node spikes/kvm-probe/reach.mjs "$LISTEN_HOST" /opt/conformance/conf/service.yaml
           sudo pkill -f 'listeners.mjs 10.0.0.1:40080' || true
 
@@ -141,7 +141,7 @@ jobs:
           export PATH="/opt/conformance/e2b-cli/node_modules/.bin:$PATH"
           export E2B_API_URL=http://127.0.0.1:3000 E2B_SANDBOX_URL=http://127.0.0.1:3002
           mkdir -p /tmp/tb && printf 'FROM %s\nRUN echo built > /built\n' "$TEMPLATE_BASE" >/tmp/tb/Dockerfile
-          E2B_API_KEY=$(sudo cat "$E2B_KEY_FILE") timeout 400 e2b template create under-rule --path /tmp/tb --dockerfile Dockerfile 2>&1 | tail -5
+          E2B_API_KEY=$(sudo cat "$E2B_KEY_FILE") timeout 400 e2b template create under-rule --path /tmp/tb --dockerfile Dockerfile >/tmp/tb.log 2>&1; echo "template create: exit $?"; grep -iE 'finished|error' /tmp/tb.log | head -5
 
       - name: Conformance, under the rule
         if: ${{ !cancelled() }}

@@ -25,8 +25,8 @@ const B = hostAddressOf(locked.id);
 const GUESTS = `open=${A}=${open.id} locked=${B}=${locked.id}`;
 reach(['setup']);
 const from = async (label) => {
-  const list = [[A, 49983], [A, 8080], [B, 49983], [B, 8080], [process.env.HOST_IP, 3002], [process.env.HOST_IP, 5008], [ip, 3002]];
-  const s = list.map(([h, p]) => `timeout 3 bash -c 'exec 3<>/dev/tcp/${h}/${p}; printf "GET /health HTTP/1.0\\r\\n\\r\\n" >&3; head -c 12 <&3' 2>/dev/null | tr -d '\\r\\n' | sed 's/^$/none/'; echo " <- ${h}:${p}"`).join('; ');
+  const list = [[A, 49983], [A, 8080], [B, 49983], [B, 8080], [process.env.HOST_IP, 3002], [process.env.HOST_IP, 5008], [ip, 3002], [ip, 40080]];
+  const s = list.map(([h, p]) => `r=$(timeout 3 bash -c 'exec 3<>/dev/tcp/${h}/${p}; printf "GET /health HTTP/1.0\\r\\n\\r\\n" >&3; head -c 12 <&3' 2>/dev/null | tr -d '\\r\\n'); echo "${h}:${p} \${r:-no answer}"`).join('; ');
   const third = await create(t.templateID, ip);
   console.log(`== another microVM (own firewall not up), ${label}\n${(await sh(third.conn, s, 'root', 60_000)).out}`);
   await kill(third.id);
@@ -42,14 +42,16 @@ await kill(locked.id);
 console.log('== E2B and the service under the rule');
 const work = `
 import { createE2bSandbox } from '${here}../../packages/sandbox-e2b/dist/index.js';
+import { tarFromFiles } from '${here}../../packages/seams/dist/tar.js';
 import { readFileSync } from 'node:fs';
 const { deploy, proxy } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const sb = await createE2bSandbox(deploy, { owner: 'conformance' });
 for (let i = 0; i < 3; i++) {
   const t0 = Date.now();
   const h = await sb.create('reach', 's' + i, { proxy });
+  await sb.putFiles(h, tarFromFiles({ 'a.txt': 'works' }), 'worktree');
   const t1 = Date.now();
-  const r = await sb.exec(h, { argv: ['/bin/sh', '-c', 'echo works'], env: { PATH: '/usr/bin:/bin' }, cwdRel: '.', timeoutMs: 20000 }).catch((e) => ({ stdout: e.message }));
+  const r = await sb.exec(h, { argv: ['/bin/sh', '-c', 'cat a.txt'], env: { PATH: '/usr/bin:/bin' }, cwdRel: 'worktree', timeoutMs: 20000 }).catch((e) => ({ stdout: e.message }));
   await sb.destroy(h);
   console.log('uid', process.getuid(), 'create', t1 - t0, 'ms; exec:', r.stdout.trim());
 }
@@ -62,13 +64,13 @@ const asUser = (uid) => {
   writeFileSync(`${dir}/c.json`, JSON.stringify(conf));
   host(`chown ${uid} ${dir}/c.json`);
   const kvm = host('stat -c %g /dev/kvm');
-  const pre = uid === 0 ? [] : ['setpriv', `--reuid=${uid}`, '--regid=2001', `--groups=${kvm}`];
+  const pre = uid === 0 ? [] : ['setpriv', `--reuid=${uid}`, `--regid=${host(`id -g ${uid}`)}`, `--groups=${kvm}`];
   const [cmd, ...args] = [...pre, process.execPath, '/tmp/work.mjs', `${dir}/c.json`];
   const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000 });
   console.log(r.stdout + r.stderr.slice(0, 800));
 };
 asUser(0);
-asUser(2001);
+asUser(Number(host('id -u runner')));
 console.log(host('nft list table inet asf_guest_in'));
 console.log(host(`ps -eo uid,comm,args | grep -E 'orchestrator|client-proxy|/api' | grep -v grep | cut -c1-90 | sort -u | head -12`));
 reach(['teardown']);

@@ -5,8 +5,7 @@ import { readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import type { EnvdConn } from './client.js';
 import { ENVD_PORT, HttpE2bClient } from './http-client.js';
 
-/** Where E2B keeps one network namespace per microVM slot, and what it calls them. */
-const NETNS_DIR = '/run/netns';
+/** What E2B calls the network namespace of a microVM slot, under `/run/netns`. */
 const NETNS_RE = /^ns-(\d{1,5})$/;
 
 /** The host side of a slot: E2B gives slot n the n-th address of 10.11.0.0/16 (`HostIP`). */
@@ -15,28 +14,38 @@ export function slotAddress(slot: number): string {
   return `10.11.${slot >> 8}.${slot & 255}`;
 }
 
-/** The address of a live microVM on this host, through its Firecracker's network namespace; null: none runs. */
-export function microVmAddress(sandboxId: string): string | null {
+/**
+ * The address of a live microVM on this host, through its Firecracker's network namespace; null: no
+ * process of it runs. One that runs in no namespace this knows throws: it is there, unseen.
+ * `root`: where `/proc` and `/run` are (a test's own folder).
+ */
+export function microVmAddress(sandboxId: string, root = ''): string | null {
   const slots = new Map<string, number>();
-  for (const name of readdirSync(NETNS_DIR)) {
+  for (const name of readdirSync(`${root}/run/netns`)) {
     const m = NETNS_RE.exec(name);
-    if (m) slots.set(String(statSync(`${NETNS_DIR}/${name}`).ino), Number(m[1]));
+    if (m) slots.set(String(statSync(`${root}/run/netns/${name}`).ino), Number(m[1]));
   }
-  for (const pid of readdirSync('/proc').filter((p) => /^\d+$/.test(p))) {
+  let runs = false;
+  for (const pid of readdirSync(`${root}/proc`).filter((p) => /^\d+$/.test(p))) {
     try {
-      if (!readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(sandboxId)) continue;
-      const slot = slots.get(/\[(\d+)\]/.exec(readlinkSync(`/proc/${pid}/ns/net`))?.[1] ?? '');
+      if (!readFileSync(`${root}/proc/${pid}/cmdline`, 'utf8').includes(sandboxId)) continue;
+      const slot = slots.get(/\[(\d+)\]/.exec(readlinkSync(`${root}/proc/${pid}/ns/net`))?.[1] ?? '');
       if (slot !== undefined) return slotAddress(slot);
-    } catch {
-      // The process ended meanwhile.
+      runs = true;
+    } catch (e) {
+      // The process ended meanwhile; anything else (no right to look) is no answer.
+      if (!['ENOENT', 'ESRCH'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
     }
   }
+  if (runs) throw new Error('a microVM runs in no network namespace of E2B');
   return null;
 }
 
 interface Seen {
   conn: EnvdConn;
   envdUrl: string;
+  /** Found on this host while the adapter talked to it. If never, "not found" does not mean gone. */
+  located: boolean;
 }
 
 /**
@@ -56,7 +65,8 @@ export class MicroVmWatch {
     const id = h.get('e2b-sandbox-id');
     if (id) {
       const conn = { sandboxId: id, accessToken: h.get('x-access-token'), domain: null };
-      this.seen.set(id, { conn, envdUrl: new URL(String(input)).origin });
+      const located = this.seen.get(id)?.located || this.up(id) === 'located';
+      this.seen.set(id, { conn, envdUrl: new URL(String(input)).origin, located });
     }
     return this.real(input, init);
   };
@@ -67,19 +77,29 @@ export class MicroVmWatch {
     return host === null ? null : { host, ports: [22, ENVD_PORT] };
   }
 
+  private up(id: string): 'located' | 'gone' | 'unknown' {
+    try {
+      return this.addressOf(id) === null ? 'gone' : 'located';
+    } catch {
+      return 'unknown';
+    }
+  }
+
   /**
    * The command lines in every microVM of this run that still runs, read as root inside it. A
-   * microVM counts as gone only when its Firecracker is; one that runs and does not answer, or
-   * whose list lacks envd, throws: a list nobody read proves nothing.
+   * microVM counts as gone only when its Firecracker was seen and is no more; one never found on
+   * this host, one that runs and does not answer, or a list without envd throws: a list nobody read
+   * proves nothing.
    */
   async listProcesses(): Promise<string[]> {
     const out: string[] = [];
     for (const [id, s] of this.seen) {
-      if (this.addressOf(id) === null) continue;
+      if (!s.located) throw new Error('a microVM of this run was never found on this host');
+      if (this.up(id) === 'gone') continue;
       const lines = await this.ps(s).catch(async (e: unknown) => {
         // Being taken down just now: its Firecracker goes within a moment, or this is a failure.
         for (let i = 0; i < 20; i += 1) {
-          if (this.addressOf(id) === null) return null;
+          if (this.up(id) === 'gone') return null;
           await new Promise((r) => setTimeout(r, 100));
         }
         throw e;
