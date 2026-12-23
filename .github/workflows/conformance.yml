@@ -1,0 +1,137 @@
+# The real conformance run (plan-v0.6 §10 check 2; core/README.md §8.8) on a throwaway GitHub-hosted
+# runner, started by hand: real E2B Embed microVMs behind the real Envoy. Expected to end red until
+# EnvoyRunner carries the model and MCP rules: conformance.sh fails on a case that did not run.
+# Its output is no pass for core/spikes/s6/, which is the owner's run on the deployment's host.
+#
+# No secret, account or model call. Everything downloaded is pinned: actions by commit, images by
+# digest, files by sha256, the E2B CLI by its lockfile. Two things E2B's own build fetches are not
+# ours to pin: its base image (`e2bdev/base:latest`) and the guest's apt packages.
+name: conformance
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+    working-directory: core
+
+env:
+  ENVOY_VERSION: 1.34.1
+  ENVOY_SHA256: 88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d
+  HARNESS_VERSION: 2.1.352
+  HARNESS_SHA256: 8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa
+  TEMPLATE_BASE: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+  EMBED_DIR: /opt/conformance/embed
+  E2B_KEY_FILE: /opt/conformance/e2b-key
+  ENVOY_BIN: /opt/conformance/envoy
+  ENVOY_UID: 5990
+  LISTEN_HOST: 10.0.0.1
+  SEAT_BOX_IP: 10.0.0.2
+  TUNNEL_IP: 127.0.77.12
+  PRIVATE_IP: 127.0.77.14
+
+jobs:
+  conformance:
+    name: E2B Embed microVMs behind Envoy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: core/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: core/pnpm-lock.yaml
+      - name: Build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Host (KVM, addresses, Envoy's user, downloads)
+        run: |
+          test -c /dev/kvm
+          sudo modprobe nbd nbds_max=64 || {
+            sudo apt-get update -q >/dev/null
+            sudo apt-get install -yq "linux-modules-extra-$(uname -r)" >/dev/null
+            sudo modprobe nbd nbds_max=64
+          }
+          sudo install -d -o "$USER" /opt/conformance
+          sudo ip link add asf0 type dummy
+          sudo ip link set asf0 up
+          sudo ip addr add "$LISTEN_HOST/32" dev asf0
+          sudo ip addr add "$SEAT_BOX_IP/32" dev asf0
+          echo "HOST_IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')" >>"$GITHUB_ENV"
+          sudo useradd --system --uid "$ENVOY_UID" --user-group --shell /usr/sbin/nologin asf-envoy
+          sudo install -d -m 0711 /var/lib/asf/envoy
+          curl -fsSL -o "$ENVOY_BIN" "https://github.com/envoyproxy/envoy/releases/download/v$ENVOY_VERSION/envoy-$ENVOY_VERSION-linux-x86_64"
+          curl -fsSL -o /opt/conformance/claude "https://downloads.claude.ai/claude-code-releases/$HARNESS_VERSION/linux-x64/claude"
+          printf '%s  %s\n' "$ENVOY_SHA256" "$ENVOY_BIN" "$HARNESS_SHA256" /opt/conformance/claude | sha256sum -c -
+          sudo chown root:root "$ENVOY_BIN"
+          sudo chmod 0755 "$ENVOY_BIN"
+          mkdir -p /opt/conformance/e2b-cli
+          cp scripts/conformance-host/e2b-cli/package*.json /opt/conformance/e2b-cli/
+          (cd /opt/conformance/e2b-cli && npm ci --ignore-scripts --no-audit --no-fund)
+          # The key of an Embed that lives as long as this runner.
+          key=e2b_$(openssl rand -hex 16)
+          echo "::add-mask::$key"
+          install -m 0600 /dev/null "$E2B_KEY_FILE" # a umask alone does not hold under /opt here
+          printf '%s\n' "$key" >"$E2B_KEY_FILE"
+
+      - name: E2B Embed
+        run: TEAM_API_KEY=$(cat "$E2B_KEY_FILE") scripts/conformance-host/install-embed.sh up "$LISTEN_HOST"
+
+      - name: Step template (build.sh)
+        run: |
+          export PATH="/opt/conformance/e2b-cli/node_modules/.bin:$PATH"
+          export E2B_API_URL=http://127.0.0.1:3000 E2B_SANDBOX_URL=http://127.0.0.1:3002
+          E2B_API_KEY=$(cat "$E2B_KEY_FILE") ASF_TEMPLATE_BASE=$TEMPLATE_BASE \
+            ASF_HARNESS_VERSION=$HARNESS_VERSION ASF_HARNESS_SHA256=$HARNESS_SHA256 \
+            ASF_HARNESS_BINARY=/opt/conformance/claude \
+            packages/sandbox-e2b/template/build.sh
+
+      - name: Host firewall, as a deployment installs it (README 8.4)
+        run: |
+          for cmd in install check; do
+            sudo env "PATH=$PATH" scripts/envoy-firewall.sh "$cmd" --uid "$ENVOY_UID" --listen-host "$LISTEN_HOST" --seat-port 7470
+          done
+
+      - name: Conformance fixture (README 8.8)
+        run: |
+          printf '%s tunnel.contract.example seat.contract.example unlisted.contract.example\n%s private.contract.example\n' \
+            "$TUNNEL_IP" "$PRIVATE_IP" | sudo tee -a /etc/hosts
+          sudo install -d -m 0700 -o root /opt/conformance/conf
+          sudo chown root:root "$E2B_KEY_FILE"
+          sudo -E env "PATH=$PATH" node scripts/conformance-host/config.mjs /opt/conformance/conf
+          test "$(sudo stat -c '%U %a' "$E2B_KEY_FILE")" = 'root 600'
+          # The Envoy user's table again, now with the suite's stand-in for a public host allowed.
+          sudo nft -f /opt/conformance/conf/envoy.nft
+          sudo env "PATH=$PATH" sh -c 'nohup node scripts/conformance-host/listeners.mjs "$@" >/tmp/listeners.log 2>&1 &' sh \
+            "$TUNNEL_IP:443" "$PRIVATE_IP:443" "$HOST_IP:7461" "$HOST_IP:5432" "$LISTEN_HOST:5432" "$SEAT_BOX_IP:5432"
+          sleep 2
+          cat /tmp/listeners.log
+          test "$(grep -c '^listening' /tmp/listeners.log)" = 6
+          timeout 5 bash -c "exec 3<>/dev/tcp/$SEAT_BOX_IP/22" # the runner's own sshd stands in here
+
+      - name: Conformance
+        run: |
+          sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
+            --config /opt/conformance/conf/service.yaml --probes /opt/conformance/conf/probes.json \
+            --out "$RUNNER_TEMP/conformance.txt"
+
+      - name: Logs of E2B Embed
+        if: failure()
+        run: scripts/conformance-host/install-embed.sh logs
