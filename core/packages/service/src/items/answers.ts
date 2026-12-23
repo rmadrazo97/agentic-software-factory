@@ -6,8 +6,10 @@
 //
 // The lines (plan-autonomy §4.5): a comment acts only when its forge author is the owner, or the
 // item's requester while a registered member of the factory (`people.levelOf`); never a login, a bot
-// or any App (ours included), never a `/` command (AU-1's). Its masked text reaches triage only as
-// data appended to the request, never as an instruction to the service. One re-triage per comment:
+// or any App (ours included), never a `/` command (AU-1's). With `access.fromGitHub` on, either acts
+// only while their GitHub role on the item's app's repository allows `answer` (SW-3). A comment's
+// masked text reaches triage only as data appended to the request, never as an instruction to the
+// service. One re-triage per comment:
 // each acting comment is claimed (`tracker_updates`, kind `answer`) before the step; a step that
 // does not start (paused month, redactor down) gives the claims back. On only while
 // `DeployConfig.tracker.updates` is set (the questions are posted only then); off, nothing is read.
@@ -24,6 +26,7 @@
 import { type ItemComment, isUnsafeForTerminal, type RunLogEntry, type WorkItem } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
+import { rolesOn, standingOnApp } from '../intake/decision-role.js';
 import { isTrackerItem } from '../intake/raised.js';
 import { type AnswerRound, pastQuestionBackstop, retriageWithAnswer } from '../intake/triage.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
@@ -43,17 +46,22 @@ export interface AnswerPollReport {
 
 /**
  * Whether a comment acts as an answer: written by the owner, or by the item's requester who is a
- * registered member; not empty, not a `/` command. `requesterId` null: the owner only.
+ * registered member; not empty, not a `/` command. `requesterId` null: the owner only. With
+ * `access.fromGitHub` on (SW-3), that person's role on `app`'s repository, read live, must meet the
+ * table's need for `answer`; a comment it refuses is not claimed, so the next poll reads it again.
  */
 export async function actsAsAnswer(
-  d: Pick<ServiceContext, 'config' | 'people'>,
+  d: Pick<ServiceContext, 'config' | 'people' | 'factory' | 'forge' | 'log'>,
   c: ItemComment,
   requesterId: number | null,
+  app: string,
 ): Promise<boolean> {
   if (c.author.reason !== 'user') return false;
   const by = c.author.forgeId;
-  if (by !== d.config.owner.id) {
-    if (requesterId === null || by !== requesterId) return false;
+  if (by !== d.config.owner.id && (requesterId === null || by !== requesterId)) return false;
+  if (rolesOn(d)) {
+    if (!(await standingOnApp(d, 'answer', by, app)).ok) return false;
+  } else if (by !== d.config.owner.id) {
     const level = await d.people.levelOf(by).catch(() => null);
     if (level?.kind !== 'level') return false;
   }
@@ -150,7 +158,8 @@ export async function pollTriageAnswers(ctx: ServiceContext): Promise<AnswerPoll
     const requesterId = await requesterOf(ctx, item, key);
     const claimed: ItemComment[] = [];
     for (const c of comments) {
-      if (c.createdAt.getTime() < drafted.at.getTime() || !(await actsAsAnswer(ctx, c, requesterId))) continue;
+      if (c.createdAt.getTime() < drafted.at.getTime() || !(await actsAsAnswer(ctx, c, requesterId, item.app)))
+        continue;
       if (await port.claimUpdate({ workItemId: item.id, kind: 'answer', ref: `c-${c.id}`, at: ctx.clock.now() })) {
         claimed.push(c);
       }
@@ -190,7 +199,7 @@ export async function pollTriageAnswers(ctx: ServiceContext): Promise<AnswerPoll
       const now = new Set(claimed.map((c) => c.id));
       for (const c of all) {
         if (now.has(c.id) || c.createdAt.getTime() < since.getTime()) continue;
-        if (!(await actsAsAnswer(ctx, c, requesterId))) continue;
+        if (!(await actsAsAnswer(ctx, c, requesterId, item.app))) continue;
         const text = answerText(ctx, [c.body]);
         if (text !== null) earlier.push({ createdAt: c.createdAt, text });
       }

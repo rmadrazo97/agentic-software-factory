@@ -18,6 +18,7 @@ import {
 } from '@asf/api';
 import type { People, ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
+import { rolesOn, standingOnApp } from '../intake/decision-role.js';
 import { type GateVerdict, judgeAuthor } from './gate.js';
 import { serialItems } from './lock.js';
 
@@ -28,8 +29,9 @@ export type PollStore = Pick<
 
 export type PollCtx = Pick<ServiceContext, 'tracker' | 'factory' | 'log'> &
   // AU-1: `config.owner`, to record an issue the owner filed as `owner` (absent: origin unknown).
-  Partial<Pick<ServiceContext, 'control' | 'config'>> & {
-    store: PollStore;
+  // `forge` and `personId`: the author's role, with `access.fromGitHub` on (absent then: gated).
+  Partial<Pick<ServiceContext, 'control' | 'config' | 'forge'>> & {
+    store: PollStore & Partial<Pick<Store, 'personId'>>;
     people: Pick<People, 'authorize'>;
   };
 
@@ -72,6 +74,24 @@ export function pollOrigin(author: AuthorOf, verdict: GateVerdict, ownerId: numb
   return verdict.level ? levelOrigin(verdict.level) : 'other';
 }
 
+/**
+ * Who judges an item's author. With `access.fromGitHub` on (SW-3): their GitHub role on the item's
+ * app's repository, read live, against the table's need for the action, so the control repository
+ * opens no app; the opaque ID is made only for a person who passed (inv-78). Off: the levels.
+ */
+function authorsOn(ctx: PollCtx, app: string): Pick<People, 'authorize'> {
+  if (!rolesOn(ctx)) return ctx.people;
+  return {
+    async authorize(forgeId, action) {
+      const { config, factory, forge, log, store } = ctx;
+      if (!config || !forge || !store.personId) return { ok: false, rule: 'level-unreadable' };
+      const s = await standingOnApp({ config, factory, forge, log }, action, forgeId, app);
+      if (!s.ok) return { ok: false, rule: s.why };
+      return { ok: true, person: { opaqueId: (await store.personId(forgeId)).id, level: s.level } };
+    },
+  };
+}
+
 /** One poll of the tracker label. Throws only what the tracker or the store throws. */
 export async function pollTrackerItems(ctx: PollCtx): Promise<PollReport> {
   const report: PollReport = { seen: 0, recorded: 0, gated: 0, unplaced: 0 };
@@ -103,7 +123,7 @@ async function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Pr
     return;
   }
   const author = await ctx.tracker.authorOf(facts.key);
-  const verdict = await judgeAuthor(author, ctx.people);
+  const verdict = await judgeAuthor(author, authorsOn(ctx, app));
   const { ref, created } = await ctx.store.putItemRef({
     key: facts.key,
     trackerId: facts.trackerId,
