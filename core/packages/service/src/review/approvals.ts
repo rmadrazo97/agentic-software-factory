@@ -372,10 +372,12 @@ export type PlanWriters = 'writers' | 'non-writer' | 'unreadable';
 
 /**
  * Decision 103: with `access.fromGitHub` on, a person with only `triage` may accept or adjust a plan,
- * and never cause a merge by it. Whether the accepter of the run's brief (unless the configured owner,
- * whom a standing rule also accepts as) and everyone who adjusted the item hold `write` or more on the
+ * and never cause a merge by it. Whether everyone who accepted a version of the item's plan (unless the
+ * configured owner, whom a standing rule also accepts as) and everyone who adjusted it hold `write` or more on the
  * app's repository, read live. The adjusts count whoever accepted: a rule accepts a reworked plan as
- * the owner's. A person who cannot be named is a non-writer; a read that fails is `unreadable`, which
+ * the owner's. The accepts are read from the log too: a later
+ * version supersedes a brief, and forgetting a person clears its `acceptedBy`. A person who cannot be
+ * named is a non-writer; a read that fails is `unreadable`, which
  * merges nothing either. A brief nobody accepted (an event item's) is judged by its adjusts alone.
  */
 export async function planWriters(
@@ -397,9 +399,15 @@ export async function planWriters(
         limit: 1000,
       });
       for (const e of page) {
-        if (e.event !== 'brief.adjusted' || e.actor.startsWith(`owner:${owner}@`)) continue;
-        const opaque = opaqueIdOfActor(e.actor);
-        const id = opaque === null ? null : await ctx.store.forgeIdOf(opaque);
+        let who: string | number | null;
+        if (e.event === 'brief.accepted') {
+          who = e.data.acceptorId;
+          if (who === null) continue; // An event item's brief: nobody accepts it.
+        } else if (e.event === 'brief.adjusted') {
+          if (e.actor.startsWith(`owner:${owner}@`)) continue;
+          who = opaqueIdOfActor(e.actor);
+        } else continue;
+        const id = typeof who === 'string' ? await ctx.store.forgeIdOf(who) : who;
         if (id === null) return 'non-writer';
         people.add(id);
       }

@@ -753,7 +753,8 @@ actions only, so a write collaborator's approval of such an item on github.com c
 other, and the self-review guard does not apply. Only onboarding items are never merged by the
 service. Check each app repo's ruleset and CODEOWNERS before you turn the switch on. A plan that someone
 without write accepted or adjusted never merges by itself, in any auto-merge mode: a person with write
-merges it (decision 103).
+merges it (decision 103). That holds only while the switch is on: before you turn it off, look at the
+runs that wait for a merge.
 
 As merged today, some rows are not wired yet:
 - `request`, `retry`, `close`, `onboard`, `settings propose` and `whoami` still use the decision-60

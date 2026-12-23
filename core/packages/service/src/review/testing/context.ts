@@ -408,6 +408,8 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
 }
 
 export interface WaitingRunOptions {
+  /** Who accepted the brief (a forge ID). Absent: the configured owner. */
+  acceptedBy?: number;
   /** The brief's route (default `direct`); `program` makes a Program run (v0.3 §3.2). */
   route?: DraftBrief['route'];
   /** The app (default `APP`) and the repo its pull request is on (default `h.repo`). */
@@ -467,7 +469,7 @@ export async function waitingRun(
     briefId: draft.id,
     version: draft.version,
     sha256: draft.sha256,
-    acceptedBy: h.forge.owner.id,
+    acceptedBy: opts.acceptedBy ?? h.forge.owner.id,
     at: new Date(),
     actor: owner,
     run: {

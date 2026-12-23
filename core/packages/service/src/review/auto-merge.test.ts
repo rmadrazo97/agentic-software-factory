@@ -11,7 +11,7 @@
 //   guards (status checks, force-push and deletion blocks) is refused `branch-rules`.
 import { CODE_HEALTH_STATUS, DIFF_COVERAGE_STATUS, type EffectiveAutoMerge, type Store } from '@asf/api';
 import type { BranchRules } from '@asf/seams';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
 import { APP, effectiveConfig, type Harness, makeHarness, reviewBrief, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
@@ -104,9 +104,11 @@ d('decision 68: the auto-merge switch', () => {
       files?: Record<string, string>;
       checks?: Record<string, 'success' | 'neutral'>;
       verdict?: 'pass' | 'concerns';
+      acceptedBy?: number;
     } = {},
   ) {
-    const w = await waitingRun(h, { files: opts.files ?? DOCS_CHANGE });
+    const { acceptedBy } = opts;
+    const w = await waitingRun(h, { files: opts.files ?? DOCS_CHANGE, ...(acceptedBy ? { acceptedBy } : {}) });
     setChecks(w.run.headSha as string, opts.checks ?? ALL_GREEN);
     h.steps.push({ result: { structured: reviewBrief(opts.verdict ?? 'pass') } });
     await tick();
@@ -226,9 +228,6 @@ d('decision 68: the auto-merge switch', () => {
     // Decision 103: `triage` accepts and adjusts a plan, and no plan it shaped merges by itself.
     describe('who shaped the plan (access.fromGitHub on)', () => {
       const PERSON = 4343;
-      afterEach(() => {
-        vi.restoreAllMocks();
-      });
       async function planned(
         roleName: 'triage' | 'write' | null,
         by: 'accept' | 'adjust',
@@ -240,14 +239,8 @@ d('decision 68: the auto-merge switch', () => {
         h.config.current = { ...current, policy: { ...current.policy, access: { fromGitHub: true } } };
         h.forge.setAccess(h.repo, PERSON, { permission: roleName === 'write' ? 'write' : 'read', roleName });
         relax();
-        const w = await reviewed();
-        if (by === 'accept') {
-          const real = db.store.getBrief;
-          vi.spyOn(db.store, 'getBrief').mockImplementation(async (id) => {
-            const b = await real.call(db.store, id);
-            return b && id === w.run.briefId ? { ...b, acceptedBy: PERSON } : b;
-          });
-        } else {
+        const w = await reviewed(by === 'accept' ? { acceptedBy: PERSON } : {});
+        if (by === 'adjust') {
           await db.store.appendLog({
             event: 'brief.adjusted',
             data: { mode: 'triage', version: 1, sha256: 'a'.repeat(64) },
@@ -279,6 +272,32 @@ d('decision 68: the auto-merge switch', () => {
         await planned('write', by);
         await tick();
         expect(h.forge.merges).toHaveLength(1);
+      });
+
+      it('an earlier version accepted by a triage person still counts once the owner accepts a later one', async () => {
+        const run = await planned('triage', 'accept');
+        // As `resumeWithBrief` leaves it: the run's brief is the owner's, the first accept only in the log.
+        const real = db.store.getBrief;
+        db.store.getBrief = async (id) => {
+          const b = await real.call(db.store, id);
+          return b && { ...b, acceptedBy: h.forge.owner.id };
+        };
+        try {
+          await tick();
+        } finally {
+          db.store.getBrief = real;
+        }
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['not-accepted']);
+      });
+
+      it('forgetting the triage person who accepted does not release the plan', async () => {
+        const run = await planned('triage', 'accept');
+        expect(await db.store.forgetPerson((await db.store.personId(PERSON)).id)).toBe(true);
+        expect((await db.store.getBrief(run.briefId))?.acceptedBy).toBeNull();
+        await tick();
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['not-accepted']);
       });
 
       it('an unreadable role merges nothing', async () => {
