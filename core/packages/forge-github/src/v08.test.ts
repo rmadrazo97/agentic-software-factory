@@ -383,13 +383,15 @@ describe('roleName (GitHub sign-in, plan item 5)', () => {
     expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: null });
     for (const [status, code] of [
       [403, 'unavailable'],
-      [429, 'rate-limited'],
       [502, 'unavailable'],
     ] as const) {
       e.emu.fail({ method: 'GET', path, status });
       expect(await codeOf(e.forge.permission(e.repo, 3202))).toBe(code);
     }
     expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: 'read' });
+    // Last: a rate limit stops the role reads that follow until it ends.
+    e.emu.fail({ method: 'GET', path, status: 429 });
+    expect(await codeOf(e.forge.permission(e.repo, 3202))).toBe('rate-limited');
   });
 });
 

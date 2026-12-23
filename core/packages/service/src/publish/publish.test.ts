@@ -458,6 +458,27 @@ describe('a kill during publish stops it (isolation review, finding 5)', () => {
     });
     expect(e.run().prNumber).toBeNull();
   });
+
+  it('a pull request opened but not read back: the redone step takes it, and opens no second one', async () => {
+    const e = await start();
+    const files = await e.checkout();
+    files.set('a.ts', file('a.ts', '1\n'));
+    const tar = () => tarFromEntries([...files.values()]);
+    const open = e.forge.openOrUpdatePR.bind(e.forge);
+    let first = 0;
+    e.forge.openOrUpdatePR = async (r, i) => {
+      first = (await open(r, i)).number;
+      throw new ForgeError('unavailable', 'GitHub: the answer was cut off');
+    };
+    await expect(e.publisher.publishStep(e.runId, e.newStep(), tar())).rejects.toMatchObject({
+      code: 'forge-unavailable',
+    });
+    expect(e.run().prNumber).toBeNull();
+    e.forge.openOrUpdatePR = open;
+    const redone = await e.publisher.publishStep(e.runId, e.newStep(), tar());
+    expect(redone).toMatchObject({ kind: 'published', prNumber: first });
+    expect(e.run().prNumber).toBe(first);
+  });
 });
 
 describe('inv-11: a hostile tar is refused and nothing is pushed', () => {

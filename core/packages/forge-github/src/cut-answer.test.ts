@@ -31,11 +31,19 @@ describe('an answer cut short', () => {
   /** Paths whose next answers are spoiled: connection cut in the body, cut to text that ends well, or off its shape. */
   let spoil: Record<string, 'cut' | 'half' | 'shape'>;
   let statuses: number[];
+  /** Answers left to spoil on a path (absent: every one). */
+  let left: Record<string, number>;
+  /** App tokens left to cut, and the writes received. */
+  let cutTokens: number;
+  let writes: string[];
 
   beforeEach(async () => {
     bodies = {};
     spoil = {};
     statuses = [];
+    left = {};
+    cutTokens = 0;
+    writes = [];
     server = createServer((req, res) => {
       const url = new URL(req.url ?? '', 'http://localhost');
       const json = { 'content-type': 'application/json; charset=utf-8' };
@@ -43,7 +51,19 @@ describe('an answer cut short', () => {
       const permissions = { metadata: 'read', checks: 'read', statuses: 'read', pull_requests: 'read' };
       if (url.pathname.endsWith('/installation')) return send(200, { id: 7, permissions });
       if (url.pathname.endsWith('/access_tokens')) {
-        return send(201, { token: 'ghs_fake', expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+        const token = { token: 'ghs_fake', expires_at: new Date(Date.now() + 3_600_000).toISOString() };
+        if (cutTokens === 0) return send(201, token);
+        cutTokens -= 1;
+        const whole = JSON.stringify(token);
+        res.writeHead(201, { ...json, 'content-length': String(whole.length) });
+        return void res.write(whole.slice(0, 20), () => res.destroy());
+      }
+      expect(req.headers.authorization).toBe('token ghs_fake');
+      if (req.method !== 'GET') {
+        writes.push(`${req.method} ${url.pathname.replace('/repos/owner/app', '')}`);
+        // The branch's pull request is open from here on.
+        bodies['/pulls'] = [{ number: 5, head: { ref: 'factory/GH-1-r1' } }];
+        return send(req.method === 'POST' ? 201 : 200, { number: 5 });
       }
       const page = url.searchParams.get('page');
       const path = url.pathname.replace('/repos/owner/app', '') + (page === '2' ? '?page=2' : '');
@@ -51,7 +71,8 @@ describe('an answer cut short', () => {
         bodies[`${path}?page=2`] === undefined ? {} : { link: `<${url.origin}${url.pathname}?page=2>; rel="next"` };
       const link = next.link?.replace(url.origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
       const headers = { ...json, etag: '"1"', ...(link ? { link } : {}) };
-      const how = spoil[path];
+      const how = left[path] === 0 ? undefined : spoil[path];
+      if (how !== undefined && left[path] !== undefined) left[path] -= 1;
       if (req.headers['if-none-match'] === '"1"') {
         statuses.push(304);
         return void res.writeHead(304, headers).end();
@@ -165,5 +186,57 @@ describe('an answer cut short', () => {
     }
     // The first page was kept from its whole answer; the second was asked for again.
     expect(statuses).toEqual([200, 200, 304, 200, 304, 200, 304, 304]);
+  });
+
+  it('a cut App token fails that call alone: the next one gets a new token, and no error holds any of it', async () => {
+    const f = forge();
+    cutTokens = 1;
+    const e = await f.reviews(REPO, 5).catch((x: unknown) => x);
+    expect(e).toMatchObject({ name: 'ForgeError', code: 'unavailable' });
+    expect(`${(e as Error).stack} ${JSON.stringify(e)}`).not.toContain('ghs');
+    expect(await f.reviews(REPO, 5)).toEqual([]);
+  });
+
+  describe('opening a pull request whose read back is cut', () => {
+    const PR = { branch: 'factory/GH-1-r1', title: 't', body: 'b' };
+    beforeEach(() => {
+      const base = { ref: 'main', sha: 'b'.repeat(40) };
+      bodies[''] = { default_branch: 'main' };
+      bodies['/git/ref/heads%2Fmain'] = { ref: 'refs/heads/main', object: { sha: base.sha, type: 'commit' } };
+      bodies['/pulls/5'] = {
+        number: 5,
+        title: 't',
+        state: 'open',
+        draft: false,
+        merged: false,
+        mergeable: true,
+        user: person(9),
+        head: { ref: PR.branch, sha: SHA, repo: { full_name: 'owner/app' } },
+        base,
+      };
+      bodies['/pulls/5/files'] = [{ filename: 'a.ts', status: 'added', additions: 1, deletions: 0 }];
+      bodies[`/compare/${base.sha}...${SHA}`] = { merge_base_commit: { sha: base.sha } };
+    });
+
+    it.each(['/pulls/5', '/pulls/5/files', `/compare/${'b'.repeat(40)}...${SHA}`])(
+      '%s cut once: asked for once more, and the pull request is returned',
+      async (path) => {
+        spoil[path] = 'cut';
+        left[path] = 1;
+        expect(await forge().openOrUpdatePR(REPO, PR)).toMatchObject({ number: 5, files: ['a.ts'] });
+        expect(left[path]).toBe(0);
+        expect(writes).toEqual(['POST /pulls']);
+      },
+    );
+
+    it('cut twice: it throws, and the next try takes the open pull request, never a second one', async () => {
+      const f = forge();
+      spoil['/pulls/5/files'] = 'cut';
+      left['/pulls/5/files'] = 2;
+      expect(await codeOf(f.openOrUpdatePR(REPO, PR))).toBe('unavailable');
+      left['/pulls/5/files'] = 1;
+      expect(await f.openOrUpdatePR(REPO, PR)).toMatchObject({ number: 5, files: ['a.ts'] });
+      expect(writes).toEqual(['POST /pulls', 'PATCH /pulls/5']);
+    });
   });
 });
