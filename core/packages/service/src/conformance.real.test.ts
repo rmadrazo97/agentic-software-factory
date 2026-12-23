@@ -17,6 +17,7 @@ import type { EgressPlan, ProxyHandle } from '@asf/seams';
 import { type EgressBoundaryProbes, egressContract, sandboxContract } from '@asf/seams/contract';
 import { describe, it } from 'vitest';
 import { loadServiceConfig } from './config.js';
+import { outsideVantages } from './testing/outside.js';
 import { conformanceAdapters } from './wiring.js';
 
 const configPath = process.env.ASF_CONFORMANCE_CONFIG;
@@ -53,6 +54,7 @@ if (!configPath || !probesPath) {
   }));
 
   egressContract('e2b + envoy (real)', async () => ({
+    outside: await outsideVantages(),
     sandbox,
     proxy,
     boundary: 'real',
