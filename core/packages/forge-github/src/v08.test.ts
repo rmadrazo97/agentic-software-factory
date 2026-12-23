@@ -302,6 +302,41 @@ describe('permission (decision 60: repository writers)', () => {
   });
 });
 
+describe('permission: who GitHub can answer for', () => {
+  it('a repository the App cannot see (404) throws: it says nothing about the person; no such user stays none', async () => {
+    const e = await setup();
+    e.emu.addUser('ghu_writer000000000000000001', { login: 'w-writer', id: 3201 });
+    e.emu.addUser('ghu_nobody000000000000000001', { login: 'n-nobody', id: 3203 });
+    e.emu.setPermission(e.repo, 3201, 'write');
+    // GitHub answers 200 with `none` for a stranger on a private repository it can see.
+    expect(await e.forge.permission(e.repo, 3203)).toEqual({ permission: 'none', roleName: null });
+    e.emu.setHidden(e.repo, true);
+    for (const id of [3201, 3203, OWNER.id]) expect(await codeOf(e.forge.permission(e.repo, id))).toBe('not-found');
+    expect(await e.forge.permission(e.repo, 999_999)).toEqual({ permission: 'none', roleName: null });
+    e.emu.setHidden(e.repo, false);
+    expect(await perm(e, 3201)).toBe('write');
+  });
+
+  it('a managed user (`handle_shortcode`) is read; a login of any other shape is refused before the URL', async () => {
+    const e = await setup();
+    e.emu.addUser('ghu_managed00000000000000001', { login: 'jo_acme', id: 3206 });
+    e.emu.addUser('ghu_managed00000000000000002', { login: 'al_acme', id: 3207 });
+    e.emu.setPermission(e.repo, 3206, 'write');
+    e.emu.setPermission(e.repo, 3207, 'read');
+    expect(await e.forge.permission(e.repo, 3206)).toEqual({ permission: 'write', roleName: 'write' });
+    // `read` asks the collaborator check too, by the same login.
+    expect(await e.forge.permission(e.repo, 3207)).toEqual({ permission: 'read', roleName: 'read' });
+    const asked = () => e.emu.calls.filter((c) => c.path.includes('/collaborators/')).map((c) => c.path);
+    expect(asked()[0]).toBe(`/repos/${e.repo.owner}/${e.repo.name}/collaborators/jo_acme/permission`);
+    const before = asked().length;
+    for (const [i, login] of ['../../x', 'a/b', 'a?b', 'a%2fb', '_acme', 'bot[bot]', 'x'.repeat(40)].entries()) {
+      e.emu.addUser(`ghu_odd${i}`, { login, id: 3300 + i });
+      expect(await codeOf(e.forge.permission(e.repo, 3300 + i))).toBe('unavailable');
+    }
+    expect(asked().length).toBe(before);
+  });
+});
+
 describe('roleName (GitHub sign-in, plan item 5)', () => {
   const users = (e: TestEnv) => {
     e.emu.addUser('ghu_reader000000000000000001', { login: 'r-reader', id: 3202 });
@@ -339,12 +374,22 @@ describe('roleName (GitHub sign-in, plan item 5)', () => {
     expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: 'read' });
   });
 
-  it('a failed collaborator check is no role, never a throw: the permission reads as before', async () => {
+  it('only a 404 of the collaborator check is no role; any other failure of it throws', async () => {
     const e = await setup();
     users(e);
     e.emu.setPermission(e.repo, 3202, 'read');
-    e.emu.fail({ method: 'GET', path: /\/collaborators\/[^/]+$/, status: 500 });
+    const path = /\/collaborators\/[^/]+$/;
+    e.emu.fail({ method: 'GET', path, status: 404 });
     expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: null });
+    for (const [status, code] of [
+      [403, 'unavailable'],
+      [429, 'rate-limited'],
+      [502, 'unavailable'],
+    ] as const) {
+      e.emu.fail({ method: 'GET', path, status });
+      expect(await codeOf(e.forge.permission(e.repo, 3202))).toBe(code);
+    }
+    expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: 'read' });
   });
 });
 

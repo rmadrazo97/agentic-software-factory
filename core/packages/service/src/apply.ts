@@ -626,7 +626,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
           controlRepo: deps.controlRepo,
           commit,
           modelMap: v.config.models.tiers,
-          appliedSettings: v.settings as Record<string, unknown>,
+          appliedSettings: storedSettings(v.settings, v.config),
           actor: 'service',
         });
       } catch (e) {
@@ -764,6 +764,15 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   };
 }
 
+/**
+ * What an OFS apply stores: the code half and, only while it is on, `access.fromGitHub`, for a restart
+ * that cannot read the control repository (`main.ts` `consoleNeedsPerson`). Off: the code half alone.
+ */
+function storedSettings(settings: AppliedSettings, config: EffectiveConfig): Record<string, unknown> {
+  const on = config.policy.access?.fromGitHub === true;
+  return { ...settings, ...(on ? { accessFromGitHub: true } : {}) };
+}
+
 /** plan-ofs WP7a: an applied code half's `operations` (`{}` when the tree sets none). */
 function opsOf(settings: AppliedSettings): Readonly<Record<string, unknown>> {
   const ops = (settings as { operations?: unknown }).operations;
@@ -805,6 +814,8 @@ export async function buildConfigView(
   mcpUrl: string,
   /** Whether the service holds the console door's token (GH-120). */
   consoleToken = false,
+  /** What `access` says while nothing is applied: the last applied switch, for the console (`main.ts`). */
+  switchLastOn = false,
 ): Promise<ConfigView> {
   const state = await ctx.store.getFactoryState();
   const cfg = ctx.factory.current();
@@ -865,6 +876,9 @@ export async function buildConfigView(
           },
         }
       : {}),
+    // GitHub sign-in F1: `access.fromGitHub`, served only while it is on. Absent, as before: off.
+    // With nothing applied yet, the console is told the last applied one (`switchLastOn`).
+    ...((cfg ? cfg.policy?.access?.fromGitHub === true : switchLastOn) ? { access: { fromGitHub: true } } : {}),
     // GH-115 part 1: the effective decision doors and where they come from (default or policy).
     decisionDoors: {
       doors: decisionDoorsOf(cfg),
@@ -955,6 +969,7 @@ export async function configAction(
   mcpUrl: string,
   input: { refresh?: boolean | undefined },
   consoleToken = false,
+  switchLastOn = false,
 ): Promise<ConfigView> {
   if (input.refresh) {
     try {
@@ -963,5 +978,5 @@ export async function configAction(
       throw new ApiError('unavailable', 'the control repo could not be read', 'forge-unavailable');
     }
   }
-  return buildConfigView(ctx, mcpUrl, consoleToken);
+  return buildConfigView(ctx, mcpUrl, consoleToken, switchLastOn);
 }

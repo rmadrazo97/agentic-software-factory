@@ -10,10 +10,11 @@ import {
   USER_TOKEN_HEADER,
 } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from './context.js';
+import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceContext, type ServiceLogger } from './context.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import { createRoleGate } from './people/role-gate.js';
 import type { RoleGateRefused } from './people/role-refusal.js';
+import { whoamiAction } from './people/whoami-roles.js';
 
 const TOKEN = 'T'.repeat(48);
 const CONSOLE_TOKEN = 'C'.repeat(48);
@@ -34,6 +35,12 @@ let calls: { name: string; caller: Caller }[];
 /** SA-7: what the gate handed to `onRoleRefused`, and whether the hook fails. */
 let refused: RoleGateRefused[];
 let refusedFails: boolean;
+/** Decision 60's level refuses everyone but the owner (no role on the control repository). */
+let levelRefuses: boolean;
+/** The persons the gate made an opaque ID for. */
+let personsMade: number[];
+/** The service log's warnings. */
+let warned: { event: string; rule?: unknown }[];
 
 const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
   request: { key: 'WEB-2', state: 'created' },
@@ -51,6 +58,28 @@ const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
   },
 };
 
+/** What `whoami`'s real handler reads: the switch, two apps, and GitHub's answers from `roles`. */
+const whoamiCtx = () =>
+  ({
+    factory: {
+      current: () => ({
+        apps: { web: { repo: { owner: 'acme', name: 'web' } }, api: { repo: { owner: 'acme', name: 'api' } } },
+        policy: { decisionDoors: ['cli'], ...(rolesOn ? { access: { fromGitHub: true } } : {}) },
+      }),
+    },
+    config: { controlRepo: { owner: 'acme', name: 'control' }, owner: OWNER },
+    clock: { now: () => new Date(T) },
+    log: quiet,
+    forge: {
+      permission: async (repo: { name: string }) => {
+        roleReads.push(repo.name);
+        const r = roles[repo.name];
+        if (r === 'unreadable') throw new Error('down');
+        return { permission: r ? 'read' : 'none', roleName: r ?? null };
+      },
+    },
+  }) as unknown as ServiceContext;
+
 beforeEach(async () => {
   rolesOn = false;
   roles = {};
@@ -60,6 +89,9 @@ beforeEach(async () => {
   calls = [];
   refused = [];
   refusedFails = false;
+  levelRefuses = false;
+  personsMade = [];
+  warned = [];
   api = createHttpApi({
     apiToken: TOKEN,
     consoleApiToken: CONSOLE_TOKEN,
@@ -68,7 +100,7 @@ beforeEach(async () => {
       if (refusedFails) throw new Error('log down');
     },
     owner: OWNER,
-    log: quiet,
+    log: { ...quiet, warn: (event, fields) => warned.push({ event, ...(fields?.rule ? { rule: fields.rule } : {}) }) },
     verifyUser: async (t) => {
       if (t === 'ghu_hang') return new Promise(() => {});
       if (t === 'ghu_alice') return ALICE;
@@ -77,6 +109,7 @@ beforeEach(async () => {
     },
     authorizeCall: async (who, action) => {
       asked.push({ forgeId: who.forgeId, action });
+      if (levelRefuses && who.forgeId !== OWNER.id) return { ok: false, rule: 'not-a-member' };
       return { ok: true, person: null };
     },
     rolesOn: () => rolesOn,
@@ -97,12 +130,16 @@ beforeEach(async () => {
       ownerId: OWNER.id,
       // `NEW-1`: an onboarding, its app the proposed name (not yet in the configuration).
       itemApp: async (key) => ({ 'WEB-1': 'web', 'API-1': 'api', 'NEW-1': 'newapp' })[key] ?? null,
-      personId: async (id) => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`,
+      personId: async (id) => {
+        personsMade.push(id);
+        return `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`;
+      },
     }),
   });
   for (const name of HTTP_ACTION_NAMES) {
     const handler: ActionHandler<HttpActionName> = async (_input, caller) => {
       calls.push({ name, caller });
+      if (name === 'whoami') return (await whoamiAction(whoamiCtx(), {}, caller)) as never;
       return outputs[name] as never;
     };
     api.forModule(ACTION_OWNERS[name]).handle(name, handler);
@@ -166,6 +203,72 @@ describe('sign-in plan item 8: run control and reads read the role table', () =>
     expect((await send('history', {})).status).toBe(200);
     expect(roleReads).toEqual([]);
     expect(asked).toEqual([{ forgeId: OWNER.id, action: 'history' }]);
+  });
+
+  it('switch on: the CLI token’s stops go through with no role read, whatever GitHub would say of the owner', async () => {
+    rolesOn = true;
+    for (const control of ['write', null, 'unreadable', 'hang'] as const) {
+      roles = { control, web: control };
+      for (const body of [{ key: 'WEB-1' }, { app: 'web' }, { all: true }]) {
+        expect((await send('kill', body)).status).toBe(200);
+      }
+      expect((await send('pause', {})).status).toBe(200);
+    }
+    expect(calls).toHaveLength(16);
+    expect(calls.every((c) => c.caller.actor === `owner:${OWNER.id}@cli` && c.caller.user === undefined)).toBe(true);
+    expect(roleReads).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  describe('switch on: a role too low for a stop, or none, on the control repository', () => {
+    const STOPS = [
+      ['kill', { all: true }],
+      ['kill', { app: 'web' }],
+      ['kill', { key: 'WEB-1' }],
+      ['pause', {}],
+    ] as const;
+
+    it.each(['write', 'read', null] as const)(
+      '%s: the owner’s own signed-in stop goes, as the door token’s',
+      async (r) => {
+        rolesOn = true;
+        roles = { control: r };
+        for (const [name, body] of STOPS) {
+          expect((await send(name, body, 'ghu_owner')).status, JSON.stringify(body)).toBe(200);
+        }
+        expect(calls.map((c) => [c.name, c.caller.actor, c.caller.person])).toEqual(
+          STOPS.map(([name]) => [name, `owner:${OWNER.id}@cli`, undefined]),
+        );
+        expect(warned.map((w) => w.event)).toEqual(Array(4).fill('http.role_refused_stop'));
+        expect(warned[0]?.rule).toBe(r === null ? 'role-none' : 'role-too-low');
+        // It went through: no `decision.refused` row.
+        expect(refused).toEqual([]);
+        // Not a stop: `resume` stays gated for the owner.
+        expect((await send('resume', {}, 'ghu_owner')).status).toBe(422);
+      },
+    );
+
+    it.each(['write', 'read', null] as const)(
+      '%s: anyone else’s stop is refused, and so is the owner’s on the console',
+      async (r) => {
+        rolesOn = true;
+        roles = { control: r };
+        for (const [name, body] of STOPS) {
+          for (const [user, token] of [
+            ['ghu_alice', TOKEN],
+            ['ghu_alice', CONSOLE_TOKEN],
+            ['ghu_owner', CONSOLE_TOKEN],
+          ] as const) {
+            const out = await send(name, body, user, token);
+            expect(out.status, `${user} ${JSON.stringify(body)}`).toBe(422);
+            expect(out.json.error?.rule).toMatch(/^role-(none|too-low)$/);
+          }
+        }
+        expect(calls).toEqual([]);
+        expect(warned).toEqual([]);
+        expect(refused).toHaveLength(12);
+      },
+    );
   });
 
   it('switch on: the in-process invoker (MCP) is gated and cut the same way', async () => {
@@ -415,5 +518,98 @@ describe('SA-7: a gate refusal is handed on for its run-log row (owner decision 
     roles = { control: 'unreadable', web: 'unreadable', api: 'unreadable' };
     expect((await send('pause', {}, 'ghu_owner')).status).toBe(200);
     expect(refused).toEqual([]);
+  });
+});
+
+describe('GitHub sign-in F1: while the switch is on, whoami answers any verified person', () => {
+  beforeEach(() => {
+    levelRefuses = true;
+  });
+
+  it('switch off: the level check decides, as before, and GitHub is never asked for a role', async () => {
+    roles = { web: 'write' };
+    const r = await send('whoami', {}, 'ghu_alice');
+    expect(r.status).toBe(422);
+    expect(r.json.error?.rule).toBe('not-a-member');
+    const owner = await send('whoami', {}, 'ghu_owner');
+    expect(Object.hasOwn(owner.json, 'roles')).toBe(false);
+    expect(asked.map((a) => a.forgeId)).toEqual([ALICE.id, OWNER.id]);
+    expect(roleReads).toEqual([]);
+  });
+
+  it.each([
+    ['CLI', TOKEN],
+    ['console', CONSOLE_TOKEN],
+  ])('switch on, %s: a role on one app’s repository only is answered with that role', async (_door, token) => {
+    rolesOn = true;
+    roles = { web: 'write' };
+    const r = await send('whoami', {}, 'ghu_alice', token);
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ login: 'alice', level: null, owner: false, canDecide: false, canAct: false });
+    expect(r.json.roles).toEqual({ factory: null, apps: [{ app: 'web', role: 'write' }] });
+    // No level read, and no opaque ID made for the person.
+    expect(asked).toEqual([]);
+    expect(personsMade).toEqual([]);
+    expect(calls[0]?.caller.person).toBeUndefined();
+  });
+
+  it('switch on: a signed-in stranger is answered, and told no app’s name', async () => {
+    rolesOn = true;
+    const r = await send('whoami', {}, 'ghu_alice', CONSOLE_TOKEN);
+    expect(r.status).toBe(200);
+    expect(r.json.roles).toEqual({ factory: null, apps: [] });
+    expect(JSON.stringify(r.json)).not.toMatch(/web|api|acme/);
+    // On the CLI only `whoami` opens: what the stranger may read stays the role gate's.
+    expect((await send('config', {}, 'ghu_alice')).json.error?.rule).toBe('role-none');
+  });
+
+  it.each([
+    ['a role on one app only', { web: 'write' }],
+    ['no role anywhere', {}],
+    ['roles GitHub cannot read', { control: 'unreadable' }],
+  ] as const)(
+    'switch on, console: config answers a signed-in person with %s; its refresh stays the role gate’s',
+    async (_who, held) => {
+      rolesOn = true;
+      roles = { ...held };
+      await send('config', {}, 'ghu_alice', CONSOLE_TOKEN);
+      expect(calls.map((c) => c.name)).toEqual(['config']);
+      expect(calls[0]?.caller.person).toBeUndefined();
+      expect([roleReads, asked, personsMade]).toEqual([[], [], []]);
+      const r = await send('config', { refresh: true }, 'ghu_alice', CONSOLE_TOKEN);
+      expect(r.json.error?.rule).toMatch(/^role-(none|unreadable)$/);
+      expect(calls).toHaveLength(1);
+    },
+  );
+
+  it('switch off, console: config for a signed-in person is the level check’s, as before', async () => {
+    expect((await send('config', {}, 'ghu_alice', CONSOLE_TOKEN)).json.error?.rule).toBe('not-a-member');
+    expect(asked).toEqual([{ forgeId: ALICE.id, action: 'config' }]);
+  });
+
+  it('switch on, nobody signed in: both doors’ tokens still reach whoami and config, and no role is read', async () => {
+    rolesOn = true;
+    roles = { control: 'admin', web: 'admin' };
+    for (const [token, login] of [
+      [TOKEN, 'octo'],
+      [CONSOLE_TOKEN, null],
+    ] as const) {
+      const r = await send('whoami', {}, undefined, token);
+      expect(r.status).toBe(200);
+      expect(r.json.login).toBe(login);
+      expect(r.json.roles).toEqual({ factory: null, apps: [] });
+      await send('config', {}, undefined, token);
+    }
+    expect(calls.map((c) => c.name)).toEqual(['whoami', 'config', 'whoami', 'config']);
+    expect(roleReads).toEqual([]);
+  });
+
+  it('switch on: the signed-in owner keeps the level path, and sees their own roles', async () => {
+    rolesOn = true;
+    roles = { control: 'admin', api: 'admin' };
+    const r = await send('whoami', {}, 'ghu_owner');
+    expect(r.json).toMatchObject({ owner: true, canDecide: true, canAct: true });
+    expect(r.json.roles).toEqual({ factory: 'admin', apps: [{ app: 'api', role: 'admin' }] });
+    expect(asked).toEqual([{ forgeId: OWNER.id, action: 'whoami' }]);
   });
 });

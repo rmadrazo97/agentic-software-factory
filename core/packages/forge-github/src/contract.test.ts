@@ -61,6 +61,7 @@ forgeContract('GitHubForge on nock fixtures', async () => {
         r.state === 'approved' ? 'APPROVED' : r.state === 'changes_requested' ? 'CHANGES_REQUESTED' : 'COMMENTED';
       env.emu.addReview(env.repo, n, { authorId: r.authorId, state, commitSha: r.commitSha, body: r.body });
     },
+    arrangeDismissal: async (n, id) => env.emu.dismissReview(env.repo, n, id),
     arrangeForeignComment: async (n, body) => {
       env.emu.addComment(env.repo, n, { authorId: OWNER.id, body });
     },
@@ -68,6 +69,10 @@ forgeContract('GitHubForge on nock fixtures', async () => {
       env.emu.addUser(`ghu_contractUser${userId}`, { login: `user-${userId}`, id: userId });
       env.emu.setPermission(env.repo, userId, p);
     },
+    arrangeStranger: async (userId) => {
+      env.emu.addUser(`ghu_contractUser${userId}`, { login: `user-${userId}`, id: userId });
+    },
+    arrangeHidden: async (hidden) => env.emu.setHidden(env.repo, hidden),
     arrangeReadAccess: {
       grant: async (u) => {
         env.emu.addUser(`ghu_reader_${u.id}`, u);

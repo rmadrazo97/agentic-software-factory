@@ -53,8 +53,8 @@ export type {
  *   among GitHub's five, or `null` for no role. A custom role counts as its base role. GitHub: from
  *   the answer's `user.permissions` booleans, never from `role_name` (a custom role's own name) or
  *   `permission` (it folds two roles away). On a public repository GitHub answers `read` for any
- *   account (spike §1), so `read` is given only when the collaborator check answers 204; any other
- *   answer, or a failed check, is `null` (fail closed). Nothing reads it until `access.fromGitHub`
+ *   account (spike §1), so `read` is given only when the collaborator check answers 204, and a 404
+ *   is `null`; a check that failed throws (fail closed). Nothing reads it until `access.fromGitHub`
  *   is on (plan item 6 onward).
  */
 export interface RepoAccess {
@@ -486,7 +486,12 @@ export interface FailureAnnotation {
   message: string;
 }
 
-export type ReviewState = 'approved' | 'changes_requested' | 'commented';
+/**
+ * `dismissed`: an approval or a request for changes that was withdrawn. The forge keeps the review (its
+ * ID and commit) but not which of the two it was. It is still its author's latest decision, so the
+ * author has none that stands: an earlier review of theirs does not come back (as GitHub counts).
+ */
+export type ReviewState = 'approved' | 'changes_requested' | 'commented' | 'dismissed';
 
 export interface Review {
   id: number;

@@ -13,9 +13,14 @@ the console server enforces that.
 
 ## The rules
 
-- **Reads take the console's token alone.** The service then reads at the owner's level, as
-  `status` and `needsYou` always have. With the person's GitHub user token (`x-asf-user-token`), a
-  read runs at that person's level.
+- **Reads take the console's token alone while `access.fromGitHub` is off** (the default). The
+  service then reads at the owner's level, as `status` and `needsYou` always have. With the person's
+  GitHub user token (`x-asf-user-token`), a read runs at that person's level.
+- **With `access.fromGitHub` on, a read names its signed-in person,** and runs with that person's
+  GitHub roles. Without the user token it is refused (`refused`, rule `sign-in-again`). Two reads stay
+  open to the console's token alone, because the console needs them before anyone signs in: `config`
+  without `refresh`, and `whoami`. They answer any signed-in person too. The "No" rows of the table
+  below are for the switch off.
 - **Every change names the signed-in person.** Run control and onboarding need the person's GitHub
   user token in `x-asf-user-token`. The service verifies it and runs the call at that person's
   level (Propose, Build or Ship, `people/levels.ts`). Without one the call is refused (`refused`,

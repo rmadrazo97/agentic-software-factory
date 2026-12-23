@@ -473,14 +473,18 @@ describe('v0.8: doors act at the acting person’s level', () => {
   let forgeDown: boolean;
   let lvApi: HttpApi;
   let lvUrl: string;
+  let warned: string[];
+  const SLACK = 'S'.repeat(48);
 
   beforeEach(async () => {
     asked = [];
     forgeDown = false;
+    warned = [];
     lvApi = createHttpApi({
       apiToken: TOKEN,
+      slackApiToken: SLACK,
       owner: OWNER,
-      log: quiet,
+      log: { ...quiet, warn: (event) => warned.push(event) },
       verifyUser: async (t) => {
         if (forgeDown) throw Object.assign(new Error('down'), { code: 'unavailable' });
         if (t === 'ghu_person') return PERSON;
@@ -554,6 +558,47 @@ describe('v0.8: doors act at the acting person’s level', () => {
     await as('ghu_person').kill({ key: 'ASF-1' });
     expect(calls.at(-1)?.name).toBe('kill');
     expect(calls.at(-1)?.caller.person).toBeUndefined();
+  });
+
+  it('a stop with a token the forge refuses goes as the door token’s, on the CLI and Slack, with its own warning', async () => {
+    const before = calls.length;
+    const slack = createApiClient({
+      baseUrl: lvUrl,
+      apiToken: SLACK,
+      door: { kind: 'slack', pin: { workspaceId: 'T1', userId: 'U1' } },
+      userToken: 'ghu_wrong',
+    });
+    for (const c of [as('ghu_wrong'), slack]) {
+      await c.kill({ all: true });
+      await c.pause({});
+    }
+    expect(calls.slice(before).map((c) => [c.name, c.caller.actor, c.caller.user, c.caller.person])).toEqual([
+      ['kill', `owner:${OWNER.id}@cli`, undefined, undefined],
+      ['pause', `owner:${OWNER.id}@cli`, undefined, undefined],
+      ['kill', `owner:${OWNER.id}@slack`, undefined, undefined],
+      ['pause', `owner:${OWNER.id}@slack`, undefined, undefined],
+    ]);
+    expect(asked).toEqual([]);
+    expect(warned).toEqual(Array(4).fill('http.user_refused_stop'));
+    // An outage keeps its own warning.
+    forgeDown = true;
+    await as('ghu_wrong').pause({});
+    expect(warned.at(-1)).toBe('http.user_unverified_stop');
+  });
+
+  it('every other action still refuses that token, `resume` included, and calls nothing', async () => {
+    const before = calls.length;
+    const c = as('ghu_wrong');
+    for (const call of [
+      () => c.resume({}),
+      () => c.retry({ key: 'ASF-1' }),
+      () => c.request({ app: 'web', text: 'x' }),
+      () => c.status({}),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ code: 'unauthorized', rule: 'user-token' });
+    }
+    expect(calls.length).toBe(before);
+    expect(warned).toEqual([]);
   });
 
   it('the in-process invoker authorizes the MCP door’s verified user too', async () => {
@@ -1004,8 +1049,13 @@ describe('the console door: reads, run control and onboard (2026-12-16)', () => 
   it('a person below the level is refused; a bad token is refused; the forge down never makes it the owner', async () => {
     const low = await post('/v1/kill', { key: 'ASF-1' }, 'ghu_ana');
     expect(low.json.error).toMatchObject({ code: 'refused', rule: 'level-too-low' });
-    const bad = await post('/v1/pause', {}, 'ghu_wrong');
-    expect(bad.json.error).toMatchObject({ code: 'unauthorized', rule: 'user-token' });
+    for (const [path, body] of [
+      ['/v1/kill', { all: true }],
+      ['/v1/pause', {}],
+    ] as const) {
+      const bad = await post(path, body, 'ghu_wrong');
+      expect(bad.json.error, path).toMatchObject({ code: 'unauthorized', rule: 'user-token' });
+    }
     forgeDown = true;
     // On the CLI a stop action falls back to the owner's token; the console's token is no person.
     for (const [path, body] of [

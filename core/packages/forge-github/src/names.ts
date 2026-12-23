@@ -7,17 +7,13 @@ export const FACTORY_PREFIX = 'factory/';
 
 const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
-/** v0.8: a GitHub user login (the same shape as an account name). */
-export function isLogin(s: unknown): s is string {
-  return typeof s === 'string' && OWNER_RE.test(s);
-}
 /**
- * A login as a repository's people list may name it: an account name, or an Enterprise Managed
- * User's `handle_shortcode` (the underscore is allowed there only). Never a URL segment here.
+ * A person's login: an account name, or an Enterprise Managed User's `handle_shortcode` (the
+ * underscore is allowed there only). Every character it allows stands for itself in a URL segment.
  */
 const PERSON_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
 
-/** Spec SA §4.2: a login in the collaborator list (`isLogin`, plus managed users' `_`). */
+/** A GitHub person's login (`permission`, and spec SA §4.2's collaborator list). */
 export function isPersonLogin(s: unknown): s is string {
   return typeof s === 'string' && PERSON_LOGIN_RE.test(s);
 }

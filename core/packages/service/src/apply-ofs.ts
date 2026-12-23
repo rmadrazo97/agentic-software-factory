@@ -465,9 +465,10 @@ export function restartNeededKeys(started: AppliedSettings | null, applied: Appl
  */
 export const AT_APPLY_OPERATIONS = ['paused', 'pauseReason', 'pausedApps', 'dailyRunCap'] as const;
 
-/** The code half without the at-apply operations (an `operations` left empty is dropped). */
+/** The code half without the at-apply operations (an `operations` left empty is dropped) and the stored switch. */
 function startTimeView(s: AppliedSettings): Record<string, unknown> {
   const out: Record<string, unknown> = { ...(s as Record<string, unknown>) };
+  delete out.accessFromGitHub;
   const ops = out.operations;
   if (typeof ops === 'object' && ops !== null && !Array.isArray(ops)) {
     const rest: Record<string, unknown> = { ...(ops as Record<string, unknown>) };

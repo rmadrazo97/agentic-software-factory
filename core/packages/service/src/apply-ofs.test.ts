@@ -47,6 +47,8 @@ describe('restartNeededKeys (§7.1a)', () => {
     expect(restartNeededKeys(null, {})).toEqual(['host.yaml']);
     expect(restartNeededKeys({ operations: { a: 1, b: 2 } }, { operations: { b: 2, a: 1 } })).toEqual([]);
     expect(restartNeededKeys({ ask: {} }, { schedules: { x: '0 6 * * *' } })).toEqual(['ask', 'schedules']);
+    // The stored `access.fromGitHub` takes effect at apply: turning it on or off needs no restart.
+    expect(restartNeededKeys({ ask: {}, accessFromGitHub: true }, { ask: {} })).toEqual([]);
   });
 });
 
