@@ -131,6 +131,9 @@ function formatRoutedCursor(base: string, apps: ReadonlyMap<string, string>): st
   return out;
 }
 
+/** One `changedSince` answer. `unread`: key prefixes of app trackers that were not read (absent: none). */
+export type RoutedPage = Awaited<ReturnType<Tracker['changedSince']>> & { unread?: readonly string[] };
+
 /** The routing tracker (see the header). `forApp` answers the app's own tracker, or null. */
 export function routedTracker(d: RoutedTrackerDeps): Tracker & {
   forApp(app: string): Tracker | null;
@@ -219,7 +222,7 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & {
         return f ? [f] : [];
       });
     },
-    async changedSince(cursor) {
+    async changedSince(cursor): Promise<RoutedPage> {
       const config = d.config();
       const polled = refs().filter((r) => requestApp(config, r.app).ok);
       const parsed = parseRoutedCursor(cursor);
@@ -233,6 +236,7 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & {
       const next = new Map<string, string>();
       // Cursors of app trackers not polled now (app off for a while) are kept, so nothing is re-read.
       for (const [p, c] of parsed.apps) next.set(p, c);
+      const unread = polled.slice(MAX_APP_TRACKERS).map((r) => r.keyPrefix);
       for (const r of polled.slice(0, MAX_APP_TRACKERS)) {
         await ensureLabel(r);
         try {
@@ -241,10 +245,15 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & {
           for (const f of got.items) items.push({ ...f, appLabels: [r.app] });
           next.set(r.keyPrefix, got.cursor);
         } catch {
+          unread.push(r.keyPrefix);
           d.warn?.('tracker.app-tracker-poll-failed', { app: r.app });
         }
       }
-      return { items, cursor: formatRoutedCursor(base.cursor, next) };
+      return {
+        items,
+        cursor: formatRoutedCursor(base.cursor, next),
+        ...(unread.length > 0 ? { unread } : {}),
+      };
     },
     // A pure forward, as `privateTracker`'s bind (inv-72: only `items/text.ts` asks for raw text).
     rawText: (key) => {

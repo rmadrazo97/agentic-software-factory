@@ -14,6 +14,7 @@ import {
   LABEL_OK_RECHECK_MS,
   LABEL_RECHECK_MS,
   parseRoutedCursor,
+  type RoutedPage,
   routedTracker,
 } from './app-trackers.js';
 import { pollTrackerItems } from './poll.js';
@@ -180,6 +181,46 @@ describe('routedTracker: app trackers', () => {
     expect(second.items.map((i) => i.key)).toEqual(['GH-1']);
     expect(parseRoutedCursor(second.cursor).apps.get('WEB')).toBe(webCursor);
     expect(s.warnings).toEqual(['tracker.app-tracker-poll-failed:web']);
+    // SW-3: the answer names the tracker it did not read; one that read all has no such field.
+    expect((second as RoutedPage).unread).toEqual(['WEB']);
+    expect(first).not.toHaveProperty('unread');
+  });
+
+  it('SW-3: an issue waiting in a repository the App lost is not taken for a deleted one', async () => {
+    const s = setup({ trackers: ['web'] });
+    const web = s.app('web');
+    const key = web.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    const on = config({ trackers: ['web'] });
+    const applied = { ...on, policy: { ...on.policy, access: { fromGitHub: true } } } as EffectiveConfig;
+    let readable = false;
+    const store = new MemoryItems();
+    const ctx = {
+      tracker: s.routed,
+      store: Object.assign(store, { personId: async () => ({ id: 'opaque-7' }) }),
+      people: new TablePeople({}),
+      log: new RecordingLogger(),
+      factory: { current: () => applied },
+      config: { owner: { id: 1, login: 'owner' } },
+      forge: {
+        permission: async () => {
+          if (!readable) throw new Error('down');
+          return { permission: 'write', roleName: 'write' };
+        },
+      },
+    } as unknown as Parameters<typeof pollTrackerItems>[0];
+    expect(await pollTrackerItems(ctx)).toMatchObject({ recorded: 0, unreadable: 1 });
+    // As the adapter reads a lost repository: the listing fails, and each issue is simply not there.
+    const { changedSince, facts } = web;
+    web.changedSince = async () => {
+      throw new Error('not found');
+    };
+    web.facts = async () => [];
+    readable = true;
+    for (let i = 0; i < 2; i += 1)
+      expect(await pollTrackerItems(ctx)).toMatchObject({ recorded: 0, gated: 0, unreadable: 1 });
+    Object.assign(web, { changedSince, facts });
+    expect(await pollTrackerItems(ctx)).toEqual({ seen: 1, recorded: 1, gated: 0, unplaced: 0 });
+    expect(store.refs.map((x) => [x.key, x.app, x.gated])).toEqual([[key, 'web', false]]);
   });
 
   it('is not polled while its app takes no requests (its items could not be placed); its cursor is kept', async () => {

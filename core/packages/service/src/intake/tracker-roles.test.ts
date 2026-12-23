@@ -182,8 +182,8 @@ describe.skipIf(!hasDatabase)('SW-3: the tracker readers with access.fromGitHub'
       const keys = [files(APP_PERSON), files(OWNER.id)];
       const before = await db.store.trackerCursor();
       for (const [fail, heal] of [
-        [down, () => forge.failReads(new Set())],
         [() => t.tracker.failAuthorOf(true), () => t.tracker.failAuthorOf(false)],
+        [down, () => forge.failReads(new Set())],
       ] as const) {
         fail();
         expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 0, gated: 0, unreadable: 2 });
@@ -249,12 +249,119 @@ describe.skipIf(!hasDatabase)('SW-3: the tracker readers with access.fromGitHub'
       expect(await stored(key)).toBeNull();
     });
 
+    /** The role reads of `ids` fail from now on. */
+    function neverReads(...ids: number[]) {
+      const real = forge.permission.bind(forge);
+      return vi.spyOn(forge, 'permission').mockImplementation(async (repo, id) => {
+        if (ids.includes(id)) throw new Error('down');
+        return real(repo, id);
+      });
+    }
+    const warned = (event: string) => t.log.lines.filter((l) => l.includes(event)).length;
+
+    it('many issues by one unreadable author: one role read, one issue read and one warning a poll', async () => {
+      const keys = Array.from({ length: 30 }, () => files(APP_PERSON));
+      const reads = neverReads(APP_PERSON);
+      const facts = vi.spyOn(t.tracker, 'facts');
+      const authors = vi.spyOn(t.tracker, 'authorOf');
+      expect((await pollTrackerItems(t.ctx)).unreadable).toBe(30);
+      expect([reads.mock.calls.length, facts.mock.calls.length, authors.mock.calls.length]).toEqual([1, 0, 30]);
+      // Another issue each poll, so one deleted meanwhile is found out though its author never reads.
+      expect((await pollTrackerItems(t.ctx)).unreadable).toBe(30);
+      expect((await pollTrackerItems(t.ctx)).unreadable).toBe(30);
+      expect([reads.mock.calls.length, facts.mock.calls.length, authors.mock.calls.length]).toEqual([3, 2, 30]);
+      expect(new Set(facts.mock.calls.map(([k]) => k[0])).size).toBe(2);
+      expect(warned('items.poll.unreadable')).toBe(3);
+      reads.mockRestore();
+      appRole('write');
+      expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 30, gated: 0 });
+      for (const k of keys) expect(await stored(k)).toMatchObject({ gated: false });
+    });
+
+    it('three unreadable authors in a row end the app’s reads for the poll, and nobody waits behind them for good', async () => {
+      const never = [6111, 6112, 6113, 6114, 6115];
+      for (const id of never) files(id);
+      const mine = files(APP_PERSON);
+      appRole('write');
+      const reads = neverReads(...never);
+      expect(await pollTrackerItems(t.ctx)).toMatchObject({ seen: 6, recorded: 0, unreadable: 6 });
+      expect(reads.mock.calls.map(([, id]) => id)).toEqual(never.slice(0, 3));
+      expect(warned('items.poll.app-unreadable')).toBe(1);
+      // Those not asked about go first.
+      expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 1, unreadable: 5 });
+      expect(await stored(mine)).toMatchObject({ gated: false });
+      // A new issue goes before every waiting one.
+      const newer = files(APP_PERSON);
+      expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 1, unreadable: 5 });
+      expect(await stored(newer)).toMatchObject({ gated: false });
+    });
+
+    it('`not-found` for a listed issue waits too; switch off: it gates, as before', async () => {
+      for (const on of [true, false]) {
+        policy({}, on);
+        const key = files(OWNER.id);
+        const gone = vi.spyOn(t.tracker, 'authorOf').mockResolvedValue({ forgeId: null, reason: 'not-found' });
+        const r = await pollTrackerItems(t.ctx);
+        expect(r).toMatchObject(on ? { recorded: 0, unreadable: 1 } : { recorded: 1, gated: 1 });
+        gone.mockRestore();
+        await pollTrackerItems(t.ctx);
+        expect(await stored(key)).toMatchObject({ gated: !on });
+      }
+    });
+
+    it('a waiting issue closed, deleted or moved out of the poll’s sight is dropped; a failed look keeps it waiting', async () => {
+      const [closed, deleted, moved, open] = [1, 2, 3, 4].map(() => files(OWNER.id)) as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      down();
+      expect((await pollTrackerItems(t.ctx)).unreadable).toBe(4);
+      // The label is gone from each, so the poll lists none of them again.
+      const listed = vi
+        .spyOn(t.tracker, 'changedSince')
+        .mockImplementation(async (c) => ({ items: [], cursor: c ?? '' }));
+      t.tracker.cancel(closed);
+      const real = t.tracker.facts.bind(t.tracker);
+      const facts = vi.spyOn(t.tracker, 'facts').mockRejectedValue(new Error('down'));
+      forge.failReads(new Set());
+      expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 0, unreadable: 4 });
+      facts.mockImplementation(async (keys) => {
+        if (keys[0] === deleted) return [];
+        const now = await real(keys);
+        return keys[0] === moved ? now.map((f) => ({ ...f, trackerId: '999999' })) : now;
+      });
+      expect(await pollTrackerItems(t.ctx)).toEqual({ seen: 4, recorded: 1, gated: 0, unplaced: 0 });
+      expect(await stored(open)).toMatchObject({ gated: false });
+      for (const k of [closed, deleted, moved]) expect(await stored(k)).toBeNull();
+      expect((await pollTrackerItems(t.ctx)).unreadable).toBeUndefined();
+      listed.mockRestore();
+    });
+
+    it('a waiting issue whose app takes no requests for a while is kept, whatever else the poll holds', async () => {
+      // The tracker lists only the last one again: its cursor has passed the first.
+      const keys = [files(OWNER.id), files(OWNER.id)];
+      down();
+      expect((await pollTrackerItems(t.ctx)).unreadable).toBe(2);
+      forge.failReads(new Set());
+      const applied = t.state.config;
+      t.state.config = { ...(applied as EffectiveConfig), apps: {} };
+      t.tracker.advance();
+      for (let i = 0; i < 2; i += 1) expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 0, unplaced: 2 });
+      t.state.config = applied;
+      expect(await pollTrackerItems(t.ctx)).toMatchObject({ recorded: 2, unplaced: 0 });
+      for (const k of keys) expect(await stored(k)).toMatchObject({ gated: false });
+    });
+
     it('switch off: a failed author read gates for good, as before', async () => {
       policy({}, false);
       t.tracker.failAuthorOf(true);
+      const facts = vi.spyOn(t.tracker, 'facts');
       const key = files(OWNER.id);
       expect(await pollTrackerItems(t.ctx)).toEqual({ seen: 1, recorded: 1, gated: 1, unplaced: 0 });
       expect(await stored(key)).toMatchObject({ gated: true });
+      expect(facts).not.toHaveBeenCalled();
     });
   });
 
