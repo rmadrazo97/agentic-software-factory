@@ -12,9 +12,12 @@ import {
   parsePortRange,
   probeHostFirewall,
   renderNft,
+  renderSandboxGuardNft,
   renderSandboxNft,
   resolversFromResolvConf,
   sandboxFirewall,
+  sandboxGuard,
+  sandboxGuardTableProblems,
   sandboxTableProblems,
 } from './host-firewall.js';
 import { isPublicIPv4 } from './hosts.js';
@@ -381,5 +384,88 @@ describe('sandboxFirewall (what a microVM may reach on listenHost)', () => {
     });
     expect(r.status, r.stderr).toBe(0);
     expect(sandboxTableProblems(JSON.parse(r.stdout), fw)).toEqual([]);
+  });
+});
+
+describe('sandboxGuard (who reaches a microVM, and E2B)', () => {
+  const fw = sandboxGuard();
+  const ports = [3000, 3001, 3002, 3003, 5007, 5008, 5009, 5010, 5016, 5017, 5018, 5109];
+
+  it('into a microVM: replies and root of this host; to E2B: this host; IPv6: nothing', () => {
+    const rules = renderSandboxGuardNft(fw)
+      .split('\n')
+      .filter((l) => /^ {4}[io]ifname/.test(l))
+      .map((l) => l.trim().replace(/ {2}#.*$/, ''));
+    const to = 'oifname "e2b-*"';
+    expect(rules).toEqual([
+      'iifname "e2b-*" meta nfproto ipv6 drop',
+      `iifname != "lo" fib daddr type local tcp dport { ${ports.join(', ')} } drop`,
+      `${to} meta nfproto ipv6 drop`,
+      `${to} ct state established,related accept`,
+      `${to} drop`,
+      `${to} meta nfproto ipv6 drop`,
+      `${to} ct state established,related accept`,
+      `${to} meta skuid != 0 reject with icmpx type admin-prohibited`,
+    ]);
+  });
+
+  it('refuses a prefix that would match nothing or too much', () => {
+    for (const interfacePrefix of ['', '*', '"; accept'])
+      expect(() => sandboxGuard({ interfacePrefix }), interfacePrefix).toThrow(HostFirewallRefused);
+    expect(renderSandboxGuardNft(sandboxGuard({ interfacePrefix: 'vm-' }))).toContain('oifname "vm-*" drop');
+  });
+
+  const listed = (o: { to?: string; uid?: number; ports?: number[]; not?: string; noForward?: boolean } = {}) => {
+    const m = (left: unknown, right: unknown, op = '==') => ({ match: { op, left, right } });
+    const to = m({ meta: { key: 'oifname' } }, o.to ?? 'e2b-*');
+    const v6 = m({ meta: { key: 'nfproto' } }, 'ipv6');
+    const replies = m({ ct: { key: 'state' } }, ['established', 'related'], 'in');
+    const local = m({ fib: { result: 'type', flags: ['daddr'] } }, 'local');
+    const dport = m({ payload: { protocol: 'tcp', field: 'dport' } }, { set: o.ports ?? ports });
+    const at = { family: 'inet', table: 'asf_sandbox_guard' };
+    const chain = (name: string, hook: string, prio: number, rules: unknown[][]) => [
+      { chain: { ...at, name, type: 'filter', hook, prio } },
+      ...rules.map((expr) => ({ rule: { ...at, chain: name, expr } })),
+    ];
+    return {
+      nftables: [
+        ...chain('guard_in', 'prerouting', -150, [
+          [m({ meta: { key: 'iifname' } }, 'e2b-*'), v6, { drop: null }],
+          [m({ meta: { key: 'iifname' } }, o.not ?? 'lo', '!='), local, dport, { drop: null }],
+        ]),
+        ...(o.noForward
+          ? []
+          : chain('guard_forward', 'forward', 0, [
+              [to, v6, { drop: null }],
+              [to, replies, { accept: null }],
+              [to, { drop: null }],
+            ])),
+        ...chain('guard_out', 'output', 0, [
+          [to, v6, { drop: null }],
+          [to, replies, { accept: null }],
+          [
+            to,
+            m({ meta: { key: 'skuid' } }, o.uid ?? 0, '!='),
+            { reject: { type: 'icmpx', expr: 'admin-prohibited' } },
+          ],
+        ]),
+      ],
+    };
+  };
+
+  it('the check: the generated table matches; another user, interface or port list, or a missing chain, does not', () => {
+    expect(sandboxGuardTableProblems(listed(), fw)).toEqual([]);
+    for (const o of [{ to: 'veth-*' }, { uid: 1000 }, { ports: ports.slice(1) }, { not: 'eth0' }, { noForward: true }])
+      expect(sandboxGuardTableProblems(listed(o), fw), JSON.stringify(o)).not.toEqual([]);
+  });
+
+  it.skipIf(!canNetns)('in the kernel (root, nft): installs, and nft lists it back as the check expects', () => {
+    const r = spawnSync('unshare', ['-n', 'sh', '-c', 'cat | nft -f - && nft -j list table inet asf_sandbox_guard'], {
+      input: renderSandboxGuardNft(fw),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sandboxGuardTableProblems(JSON.parse(r.stdout), fw)).toEqual([]);
   });
 });
