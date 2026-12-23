@@ -53,8 +53,8 @@ export type {
  *   among GitHub's five, or `null` for no role. A custom role counts as its base role. GitHub: from
  *   the answer's `user.permissions` booleans, never from `role_name` (a custom role's own name) or
  *   `permission` (it folds two roles away). On a public repository GitHub answers `read` for any
- *   account (spike §1), so `read` is given only when the collaborator check answers 204; any other
- *   answer, or a failed check, is `null` (fail closed). Nothing reads it until `access.fromGitHub`
+ *   account (spike §1), so `read` is given only when the collaborator check answers 204, and a 404
+ *   is `null`; a check that failed throws (fail closed). Nothing reads it until `access.fromGitHub`
  *   is on (plan item 6 onward).
  */
 export interface RepoAccess {

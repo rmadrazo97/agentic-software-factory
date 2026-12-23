@@ -52,7 +52,7 @@ done
 [ -z "$gid" ] || [[ $gid =~ ^[1-9][0-9]{0,9}$ ]] || die "--gid must be a positive number"
 [ -n "$gid" ] || gid=$uid
 if [ -n "$listen_host$seat_port" ]; then
-  [ -n "$listen_host" ] && [ -n "$seat_port" ] || die "--listen-host and --seat-port go together"
+  if [ -z "$listen_host" ] || [ -z "$seat_port" ]; then die "--listen-host and --seat-port go together"; fi
 fi
 no_sandbox_table="the microVMs' side is not covered (--listen-host and --seat-port; core/README.md, 8.4)"
 port_range=/proc/sys/net/ipv4/ip_local_port_range

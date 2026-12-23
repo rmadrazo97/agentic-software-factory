@@ -67,7 +67,7 @@ export function createPeople(deps: PeopleDeps): People {
     if (isRepoWriter(a.permission)) return { kind: 'level', level: 'build' };
     // SA-5: on a public repository GitHub answers `read` for any account. `roleName` is null unless
     // the forge confirmed a collaborator (for `read`, the collaborator check answered 204), so a
-    // stranger, or a reader whose check could not be made, is no member (fail closed).
+    // stranger is no member. A check that could not be made throws: unreadable, above.
     return a.permission === 'read' && a.roleName !== null
       ? { kind: 'level', level: 'propose' }
       : { kind: 'non-member' };

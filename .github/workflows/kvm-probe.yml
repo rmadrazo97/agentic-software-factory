@@ -32,37 +32,10 @@ env:
   PRIVATE_IP: 127.0.77.14
 
 jobs:
-  proxy-root:
-    name: proxy tests as root
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          package_json_file: core/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-      - run: pnpm install --frozen-lockfile && pnpm run build
-      - run: |
-          sudo install -d -o "$USER" /opt/conformance
-          curl -fsSL -o "$ENVOY_BIN" "https://github.com/envoyproxy/envoy/releases/download/v$ENVOY_VERSION/envoy-$ENVOY_VERSION-linux-x86_64"
-          printf '%s  %s\n' "$ENVOY_SHA256" "$ENVOY_BIN" | sha256sum -c -
-          sudo chmod 0755 "$ENVOY_BIN"
-          sudo ss -ltnp 'sport = :443'
-          p=$(sudo ss -Hltnp 'sport = :443' | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)
-          if [ -n "$p" ]; then sudo ls -l "/proc/$p/exe"; sudo tr '\0' ' ' <"/proc/$p/cmdline" | cut -c1-200; echo; ps -o ppid= -p "$p" | xargs -r ps -o args= -p | cut -c1-200; fi
-      - run: sudo -E env "PATH=$PATH" pnpm --filter @asf/proxy test
-      - run: pnpm --filter @asf/sandbox-e2b test
   conformance:
     name: E2B Embed microVMs behind Envoy
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     permissions:
       contents: read
     steps:
@@ -147,20 +120,40 @@ jobs:
           test "$(grep -c '^listening' /tmp/listeners.log)" = 6
           timeout 5 bash -c "exec 3<>/dev/tcp/$SEAT_BOX_IP/22" # the runner's own sshd stands in here
 
-      - name: Proofs
-        timeout-minutes: 12
+      - name: Who reaches a microVM's ports
+        timeout-minutes: 16
         run: |
-          sudo env "PATH=$PATH" sh -c 'nohup node scripts/conformance-host/listeners.mjs "$@" >/tmp/l2.log 2>&1 &' sh "$LISTEN_HOST:40080" "$LISTEN_HOST:7470"
-          sleep 1; cat /tmp/l2.log
-          sudo -E env "PATH=$PATH" node spikes/kvm-probe/measure2.mjs "$LISTEN_HOST" /opt/conformance/conf/service.yaml
+          sudo env "PATH=$PATH" sh -c 'nohup node scripts/conformance-host/listeners.mjs "$@" >/tmp/l2.log 2>&1 &' sh "$LISTEN_HOST:40080"
+          sudo modprobe act_mirred cls_matchall cls_flower sch_ingress || true
+          sudo -E env "PATH=$PATH" E2B_PORTS="3000 3001 3002 3003 5007 5008 5009 5109 5010 5016 5017 5018 5432 6379 8123 9000 30006 6060 6061" \
+            node spikes/kvm-probe/reach.mjs "$LISTEN_HOST" /opt/conformance/conf/service.yaml
           sudo pkill -f 'listeners.mjs 10.0.0.1:40080' || true
 
-      - name: Diagnostic, not conformance (the same suite, 60 s a case)
+      - name: E2B's own smoke test, under the rule
         if: ${{ !cancelled() }}
         run: |
-          sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
-            pnpm exec vitest run --config vitest.workspace.ts --project @asf/service --testTimeout=60000 --reporter=verbose packages/service/src/conformance.real.test.ts
+          sudo nft list table inet asf_guest_in | head -3
+          cd "$EMBED_DIR" && docker compose --profile test run --rm --quiet-pull smoke 2>&1 | sed -E 's/e2b_[0-9A-Za-z]+/[key]/g' | tail -15
+
+      - name: A template build, under the rule
+        if: ${{ !cancelled() }}
+        run: |
+          export PATH="/opt/conformance/e2b-cli/node_modules/.bin:$PATH"
+          export E2B_API_URL=http://127.0.0.1:3000 E2B_SANDBOX_URL=http://127.0.0.1:3002
+          mkdir -p /tmp/tb && printf 'FROM %s\nRUN echo built > /built\n' "$TEMPLATE_BASE" >/tmp/tb/Dockerfile
+          E2B_API_KEY=$(sudo cat "$E2B_KEY_FILE") timeout 400 e2b template create under-rule --path /tmp/tb --dockerfile Dockerfile 2>&1 | tail -5
+
+      - name: Conformance, under the rule
+        if: ${{ !cancelled() }}
+        run: |
+          sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
+            --config /opt/conformance/conf/service.yaml --probes /opt/conformance/conf/probes.json \
+            --out "$RUNNER_TEMP/conformance.txt"
+
+      - name: The rule's counters
+        if: ${{ !cancelled() }}
+        run: sudo nft list table inet asf_guest_in
 
       - name: Logs of E2B Embed
-        if: failure()
+        if: ${{ !cancelled() }}
         run: scripts/conformance-host/install-embed.sh logs

@@ -1,0 +1,21 @@
+# Probe only: the candidate host rule. Who may open a connection into a microVM, and to E2B's own ports.
+table inet asf_guest_in
+delete table inet asf_guest_in
+table inet asf_guest_in {
+	set dialers { typeof meta skuid; size 64; flags dynamic; }
+	chain from_host {
+		type filter hook output priority filter; policy accept;
+		oifname "e2b-*" ct state established,related accept
+		oifname "e2b-*" add @dialers { meta skuid }
+		oifname "e2b-*" meta skuid != 0 counter reject
+	}
+	chain forwarded {
+		type filter hook forward priority filter; policy accept;
+		oifname "e2b-*" ct state established,related accept
+		oifname "e2b-*" counter drop
+	}
+	chain e2b_ports {
+		type filter hook prerouting priority -150; policy accept;
+		iifname != "lo" fib daddr type local tcp dport { E2B_PORTS } ct state new counter drop
+	}
+}

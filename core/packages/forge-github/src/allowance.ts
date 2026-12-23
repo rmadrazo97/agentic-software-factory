@@ -15,6 +15,8 @@ export const ALLOWANCE_WINDOW_MS = 60 * 60_000;
 const PAUSE_MAX_MS = 65 * 60_000;
 /** Pause after a refusal that names no time still ahead (GitHub asks for a minute at least). */
 const PAUSE_UNNAMED_MS = 60_000;
+/** A limit this short (s) is waited out once by the client, and is no pause when a role read meets it. */
+export const SHORT_LIMIT_S = 60;
 /** Endpoints named in the hourly line, at most (the service's log cuts a string at 200 characters). */
 const TOP_ENDPOINTS = 5;
 
@@ -133,6 +135,10 @@ export class GitHubAllowance {
     else if (remaining === 0 && reset !== null) until = reset * 1000;
     // No time named, or one already past here (this clock is ahead of GitHub's).
     if (refused && (until === null || until <= now)) until = now + PAUSE_UNNAMED_MS;
+    // The client waits a short limit out before any other call's refusal gets here. A role read is not
+    // held back, so its refusal does at once: it must not stop the installation's other calls.
+    const short = until !== null && until - now <= SHORT_LIMIT_S * 1000;
+    if (refused && short && (o as { request?: { retries?: unknown } }).request?.retries === 0) return;
     if (until !== null && until > now) {
       a.pausedUntil = Math.max(a.pausedUntil, Math.min(until, now + PAUSE_MAX_MS));
       if (!a.limited) this.log('forge.limit_reached', { as, until: new Date(a.pausedUntil).toISOString() });
