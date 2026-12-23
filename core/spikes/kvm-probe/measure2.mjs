@@ -66,6 +66,12 @@ await withVm('after the lockdown', async (s) => {
     await sh(s.conn, `${undo} >/dev/null 2>&1`);
     const c = await sh(s.conn, checkOnly);
     result(`refuses ${what}`, c.code === 4 && c.out.includes(says), c.out.trim().replaceAll('\n', ' | ').slice(0, 200));
+    if (what.startsWith('the harness')) {
+      // Refused, not repaired: a harness root does not own is a wrong template.
+      const r2 = await lock(s);
+      result('the lockdown itself refuses that harness', r2.code === 4);
+      await sh(s.conn, 'chown root /opt/asf/harness/*/claude');
+    }
     const again = await lock(s);
     if (again.code !== 0) result(`the lockdown repairs ${what}`, false, again.out.slice(-200));
   }

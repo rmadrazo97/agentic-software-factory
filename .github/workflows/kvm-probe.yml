@@ -155,12 +155,11 @@ jobs:
           sudo -E env "PATH=$PATH" node spikes/kvm-probe/measure2.mjs "$LISTEN_HOST" /opt/conformance/conf/service.yaml
           sudo pkill -f 'listeners.mjs 10.0.0.1:40080' || true
 
-      - name: Conformance
+      - name: Diagnostic, not conformance (the same suite, 60 s a case)
         if: ${{ !cancelled() }}
         run: |
-          sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
-            --config /opt/conformance/conf/service.yaml --probes /opt/conformance/conf/probes.json \
-            --out "$RUNNER_TEMP/conformance.txt"
+          sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
+            pnpm exec vitest run --config vitest.workspace.ts --project @asf/service --testTimeout=60000 --reporter=verbose packages/service/src/conformance.real.test.ts
 
       - name: Logs of E2B Embed
         if: failure()
