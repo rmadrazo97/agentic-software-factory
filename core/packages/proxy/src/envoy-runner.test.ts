@@ -125,10 +125,17 @@ describe('EnvoyRunner (stand-in binary)', () => {
     expect(await r.list()).toEqual([]);
   });
 
-  it('a plan with no read host gets no CA and no sds folder; no seat block, no seat listener', async () => {
+  it('a plan with no read host gets a CA that vouches for nobody and no sds folder; no seat block, no seat listener', async () => {
     const r = runner();
     const h = await r.start(plan('run-b', { mirrors: [] }, false), {});
-    expect(h.sandbox.caPem).toBe('');
+    // The sandbox refuses a proxy without exactly one certificate (`bad-proxy`), so it gets one:
+    // its own, its key gone, constrained to a name that cannot exist.
+    const ca = new X509Certificate(h.sandbox.caPem);
+    expect(ca.ca).toBe(true);
+    expect(ca.raw.toString('latin1')).toContain('no-read-host.invalid');
+    expect(h.sandbox.caPem).not.toMatch(/PRIVATE/);
+    const other = await r.start(plan('run-b2', { mirrors: [] }, false), {});
+    expect(other.sandbox.caPem).not.toBe(h.sandbox.caPem);
     expect(h.seat).toBeNull();
     expect(await exists(join(root, 'runs', h.id, 'sds'))).toBe(false);
   });

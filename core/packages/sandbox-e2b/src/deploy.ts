@@ -16,6 +16,7 @@ export interface E2bDeployInput {
   sandbox: {
     adapter: 'e2b';
     e2bUrl: string;
+    envdUrl?: string;
     templateId: string;
     templateDigest: string;
     apiKeyPath?: string;
@@ -76,18 +77,18 @@ export function e2bSandboxOptionsFromDeploy(
   };
 }
 
-/** `e2bUrl` as the control-plane base: http(s), no credentials, query or fragment. */
-export function checkE2bUrl(raw: string): string {
+/** `e2bUrl` or `envdUrl` as a base URL: http(s), no credentials, query or fragment. */
+export function checkE2bUrl(raw: string, key: 'e2bUrl' | 'envdUrl' = 'e2bUrl'): string {
   let u: URL;
   try {
     u = new URL(raw);
   } catch {
-    throw new E2bConfigError('deploy.sandbox.e2bUrl is not a URL');
+    throw new E2bConfigError(`deploy.sandbox.${key} is not a URL`);
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:')
-    throw new E2bConfigError('deploy.sandbox.e2bUrl is not http(s)');
-  if (u.username || u.password) throw new E2bConfigError('deploy.sandbox.e2bUrl must not carry credentials');
-  if (u.search || u.hash) throw new E2bConfigError('deploy.sandbox.e2bUrl must have no query or fragment');
+    throw new E2bConfigError(`deploy.sandbox.${key} is not http(s)`);
+  if (u.username || u.password) throw new E2bConfigError(`deploy.sandbox.${key} must not carry credentials`);
+  if (u.search || u.hash) throw new E2bConfigError(`deploy.sandbox.${key} must have no query or fragment`);
   return u.toString().replace(/\/+$/, '');
 }
 
@@ -120,7 +121,7 @@ export async function readApiKey(path: string): Promise<string> {
 }
 
 /**
- * The adapter for a deployment: the HTTP client on `e2bUrl` (with the key when `apiKeyPath` is
+ * The adapter for a deployment: the HTTP client on `e2bUrl` and, when set, `envdUrl` (with the key when `apiKeyPath` is
  * set) and the pinned template. Null when the deployment has no sandbox or no proxy.
  */
 export async function createE2bSandbox(
@@ -132,11 +133,13 @@ export async function createE2bSandbox(
   const sb = deploy.sandbox;
   if (!sb || !deploy.proxy) return null;
   const apiUrl = checkE2bUrl(sb.e2bUrl);
+  const envdUrl = sb.envdUrl === undefined ? undefined : checkE2bUrl(sb.envdUrl, 'envdUrl');
   const apiKey = sb.apiKeyPath !== undefined ? await readApiKey(sb.apiKeyPath) : undefined;
   const { fetch: f, ...rest } = o;
   const client = new HttpE2bClient({
     apiUrl,
     ...(apiKey !== undefined ? { apiKey } : {}),
+    ...(envdUrl !== undefined ? { envdUrl: () => envdUrl } : {}),
     ...(f ? { fetch: f } : {}),
   });
   const opts = e2bSandboxOptionsFromDeploy(deploy, { ...rest, client });
