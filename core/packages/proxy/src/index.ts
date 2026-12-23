@@ -33,6 +33,7 @@ export {
 } from './envoy-runner.js';
 export {
   checkHostFirewallTable,
+  checkSandboxFirewallTable,
   type GuardResult,
   HOST_FIREWALL_TABLE,
   type HostFirewall,
@@ -42,9 +43,16 @@ export {
   hostFirewall,
   NON_PUBLIC_V4,
   nftTableProblems,
+  parsePortRange,
   probeHostFirewall,
   renderNft,
+  renderSandboxNft,
   resolversFromResolvConf,
+  SANDBOX_FIREWALL_TABLE,
+  type SandboxFirewall,
+  type SandboxFirewallInput,
+  sandboxFirewall,
+  sandboxTableProblems,
 } from './host-firewall.js';
 export { hostProblem, isPublicIPv4, normaliseHost, splitAuthority } from './hosts.js';
 export { ADMIT_TIMEOUT_MS, type Admission, type MeterClient, meterClient, RECORD_TIMEOUT_MS } from './meter-client.js';

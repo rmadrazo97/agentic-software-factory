@@ -2,7 +2,7 @@
 // faults, on any machine (no namespaces needed).
 import { SANDBOX_CREATE_RULES, SandboxError, SandboxRefused } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
-import { E2bSandbox } from './adapter.js';
+import { E2B_CREATE_RULES, E2bSandbox } from './adapter.js';
 import { buildCreateRequest } from './checks.js';
 import {
   E2bApiError,
@@ -13,6 +13,7 @@ import {
   type ProcessSpec,
 } from './client.js';
 import { TEST_CA_PEM, TEST_TEMPLATE } from './testing/harness.js';
+import { LOCKDOWN_BIN, PROBE_DONE, PROBE_PROXY_OK } from './vm.js';
 
 class ScriptedClient implements E2bClient {
   calls: string[] = [];
@@ -246,5 +247,132 @@ describe('control-plane faults', () => {
   });
   it('delivers vm, egress only through the proxy', () => {
     expect(make(new ScriptedClient()).delivers()).toEqual({ isolation: 'vm', egress: 'package-mirrors' });
+  });
+});
+
+/** Creates answer from `answers` in order (a status, or a VM once empty); in-VM calls are scripted. */
+class HostClient extends ScriptedClient {
+  answers: { status: number; reason?: 'lifetime-limit'; leaves?: string }[] = [];
+  lockdownExit: number | 'lost' = 0;
+  probe = [PROBE_PROXY_OK, PROBE_DONE];
+  started: ProcessSpec[] = [];
+  failList = false;
+  private made = 0;
+  override async createSandbox(req: E2bCreateRequest) {
+    this.calls.push('create');
+    this.created.push(req);
+    const a = this.answers.shift();
+    const add = (sandboxID: string) =>
+      this.listed.push({ sandboxID, templateID: req.templateID, metadata: { ...req.metadata } });
+    if (a?.leaves) add(a.leaves);
+    if (a && a.status !== 201) throw new E2bApiError(a.status, 'create sandbox', a.reason);
+    this.made += 1;
+    const sandboxID = `vm${this.made}`;
+    add(sandboxID);
+    return { sandboxID, templateID: req.templateID, envdAccessToken: 'tok', domain: null, envdVersion: null };
+  }
+  override async listSandboxes(md: Record<string, string>) {
+    if (this.failList) throw new E2bApiError(500, 'list sandboxes');
+    return super.listSandboxes(md);
+  }
+  override async *startProcess(_c: unknown, s: ProcessSpec): AsyncIterable<ProcessEvent> {
+    this.started.push(s);
+    const lockdown = s.cmd === LOCKDOWN_BIN;
+    if (lockdown && this.lockdownExit === 'lost') throw new E2bApiError(0, 'process stream');
+    yield { type: 'start', pid: 7 };
+    if (s.args.includes('/bin/bash')) yield { type: 'stdout', data: Buffer.from(`${this.probe.join('\n')}\n`) };
+    const exitCode = lockdown ? (this.lockdownExit as number) : 0;
+    yield { type: 'end', exitCode, exited: true, status: '' };
+  }
+}
+const onHost = (client: HostClient, capacityWaitMs = 4_000) =>
+  new E2bSandbox({
+    client,
+    templateId: TEST_TEMPLATE.templateID,
+    templateDigest: TEST_TEMPLATE.buildID,
+    checkKvm: async () => true,
+    capacityWaitMs,
+  });
+const creates = (c: HostClient) => c.calls.filter((x) => x === 'create').length;
+
+describe('no room for a microVM yet (E2B answers 503)', () => {
+  it('asks again until there is room; what an earlier try left is killed; one microVM is left', async () => {
+    const c = new HostClient();
+    c.answers = [{ status: 503, leaves: 'half1' }, { status: 503 }, { status: 201, leaves: 'half2' }];
+    const h = await onHost(c).create('r', 's', { proxy });
+    expect(creates(c)).toBe(3);
+    expect(c.killed).toEqual(['half1', 'half2']);
+    expect(c.listed.map((s) => s.sandboxID)).toEqual([h.id]);
+  });
+  it('stops at its time limit, with nothing left', async () => {
+    const c = new HostClient();
+    c.answers = Array.from({ length: 50 }, () => ({ status: 503 }));
+    const t0 = Date.now();
+    await expect(onHost(c, 1_500).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
+    expect(Date.now() - t0).toBeLessThan(1_500);
+    expect(creates(c)).toBe(2);
+    expect(c.listed).toEqual([]);
+  });
+  it('asks no more when it cannot see that the step holds no microVM', async () => {
+    for (const break_ of [(c: HostClient) => (c.failList = true), (c: HostClient) => (c.failKill = 1)]) {
+      const c = new HostClient();
+      c.answers = [{ status: 503, leaves: 'half' }];
+      break_(c);
+      await expect(onHost(c).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
+      expect(creates(c)).toBe(1);
+    }
+  });
+  it('no other failure is asked again', async () => {
+    for (const status of [0, 400, 429, 500, 502]) {
+      const c = new HostClient();
+      c.answers = [{ status }];
+      await expect(onHost(c).create('r', 's', { proxy })).rejects.toMatchObject({ code: 'transport' });
+      expect(creates(c), String(status)).toBe(1);
+    }
+  });
+});
+
+describe('until the lockdown is done the microVM is not a sandbox', () => {
+  it('the lockdown is the first command, and the step gets no handle before it, the probe and the folders', async () => {
+    const c = new HostClient();
+    await onHost(c).create('r', 's', { proxy });
+    expect(c.started.map((s) => s.user)).toEqual(['root', 'asf', 'asf']);
+    expect(c.started[0]?.cmd).toBe(LOCKDOWN_BIN);
+  });
+  it.each([
+    ['fails', 1],
+    ['is lost', 'lost'],
+  ] as const)(
+    'a lockdown that %s: nothing else runs, the microVM is destroyed, tried again if that fails',
+    async (_n, exit) => {
+      const c = new HostClient();
+      c.lockdownExit = exit;
+      c.failKill = 1;
+      await expect(onHost(c).create('r', 's', { proxy })).rejects.toBeInstanceOf(SandboxError);
+      expect(c.started.length).toBe(1);
+      expect(c.killed).toEqual(['vm1']);
+      expect(c.listed).toEqual([]);
+    },
+  );
+});
+
+describe('a missing host setting is named (core/README.md §8.2)', () => {
+  it('E2B refuses the lifetime: e2b-lifetime-limit, one create', async () => {
+    const c = new HostClient();
+    c.answers = [{ status: 400, reason: 'lifetime-limit' }];
+    expect(await refusal(onHost(c).create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.lifetimeLimit]);
+    expect(creates(c)).toBe(1);
+  });
+  it('the proxy does not answer from inside: e2b-proxy-unreachable, destroyed', async () => {
+    const c = new HostClient();
+    c.probe = [PROBE_DONE];
+    expect(await refusal(onHost(c).create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.proxyUnreachable]);
+    expect(c.listed).toEqual([]);
+  });
+  it('the lockdown finds a way to root (exit 4): e2b-guest-root, destroyed', async () => {
+    const c = new HostClient();
+    c.lockdownExit = 4;
+    expect(await refusal(onHost(c).create('r', 's', { proxy }))).toEqual([E2B_CREATE_RULES.guestRoot]);
+    expect(c.listed).toEqual([]);
   });
 });

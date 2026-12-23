@@ -23,7 +23,7 @@ export interface HttpE2bClientOptions {
   apiUrl: string;
   /** Only when the deployment needs one (spike RT-1a). Sent to the control plane, nowhere else. */
   apiKey?: string;
-  /** envd base URL of one sandbox. Default `https://49983-<id>.<domain>`. */
+  /** envd base URL of one sandbox (`deploy.sandbox.envdUrl`: one URL for all). Default `https://49983-<id>.<domain>`. */
   envdUrl?: (sandboxId: string, domain: string | null) => string;
   /** Per control-plane and unary envd request. Default 30 s. */
   requestTimeoutMs?: number;
@@ -152,8 +152,14 @@ export class HttpE2bClient implements E2bClient {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(req),
-      okStatuses: [200, 201],
+      okStatuses: [200, 201, 400],
     });
+    if (res.status === 400) {
+      // E2B's text is matched, never kept: only which of its limits it named leaves this function.
+      const message = str(obj(await res.json().catch(() => null))?.message) ?? '';
+      const lifetime = /^Timeout cannot be greater than \d+ hours?/.test(message);
+      throw new E2bApiError(400, 'create sandbox', lifetime ? 'lifetime-limit' : undefined);
+    }
     const o = obj(await this.json('create sandbox', res));
     const sandboxID = str(o?.sandboxID);
     if (!o || !sandboxID) throw new E2bApiError(502, 'create sandbox');
