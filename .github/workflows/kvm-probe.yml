@@ -127,6 +127,15 @@ jobs:
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 5
         run: sudo -E env "PATH=$PATH" node $P/rt2.mjs asf-step 10.0.0.1 20
+      - name: lockdown cost (one microVM, attribute the ~28 s)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env: { PROBE_503_WAIT_MS: '20000' }
+        run: sudo -E env "PATH=$PATH" node $P/cost.mjs asf-step 10.0.0.1
+      - name: the step template from inside
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        timeout-minutes: 3
+        run: sudo -E env "PATH=$PATH" node $P/inner.mjs asf-step 10.0.0.1
       - name: conformance fixture (README 8.8)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: |
@@ -154,10 +163,11 @@ jobs:
         run: |
           cd core && sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/probe/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/probe/conf/probes.json \
             pnpm exec vitest run --config spikes/kvm-probe/vitest.config.ts --reporter=verbose
-      - name: lockdown cost (one microVM, attribute the ~28 s)
+      - name: reap leftover microVMs; free hugepages
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: sudo -E env "PATH=$PATH" node $P/cost.mjs asf-step 10.0.0.1
+        run: |
+          node -e 'import("/home/runner/work/agentic-software-factory/agentic-software-factory/core/spikes/kvm-probe/lib.mjs").then(async (m)=>{const l=await m.client.listSandboxes({asf:"conformance"});console.log("leftover conformance sandboxes:",l.length);for(const s of l)await m.kill(s.sandboxID);})' || true
+          grep HugePages_Free /proc/meminfo
       - name: RT-1b, the service's container
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 4
@@ -172,10 +182,6 @@ jobs:
           echo "as core/compose.yaml (no device)"; run
           echo "with --device /dev/kvm"; run --device /dev/kvm
           echo "as uid 1000 with --device and the kvm group"; run --user 1000 --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)"
-      - name: the step template from inside
-        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
-        timeout-minutes: 3
-        run: sudo -E env "PATH=$PATH" node $P/inner.mjs asf-step 10.0.0.1
       - name: logs
         if: failure()
         run: $P/install-embed.sh logs

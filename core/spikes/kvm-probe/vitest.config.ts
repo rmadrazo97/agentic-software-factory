@@ -13,7 +13,7 @@ export default defineConfig({
     server: { deps: { inline: [/@modelcontextprotocol\/sdk/, /eventsource-parser/] } },
     include: ['*.test.ts'],
     environment: 'node',
-    testTimeout: Number(process.env.PROBE_TEST_TIMEOUT ?? 60_000),
+    testTimeout: 240_000,
     hookTimeout: 60_000,
   },
 });

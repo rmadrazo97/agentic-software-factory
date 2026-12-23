@@ -32,11 +32,19 @@ const client: E2bClient = new HttpE2bClient({
 });
 const create = client.createSandbox.bind(client);
 client.createSandbox = async (req) => {
-  const c = await create(req);
-  conns.set(c.sandboxID, { sandboxId: c.sandboxID, accessToken: c.envdAccessToken, domain: c.domain });
-  return c;
+  try {
+    const c = await create(req);
+    conns.set(c.sandboxID, { sandboxId: c.sandboxID, accessToken: c.envdAccessToken, domain: c.domain });
+    return c;
+  } catch (e) {
+    const live = await client.listSandboxes({ asf: 'conformance' }).catch(() => []);
+    console.log(
+      `createSandbox failed: ${e?.name} status ${e?.status ?? '?'}; ${live.length} conformance sandboxes live`,
+    );
+    throw e;
+  }
 };
-const options = e2bSandboxOptionsFromDeploy(deploy, { client, owner: 'conformance' });
+const options = e2bSandboxOptionsFromDeploy(deploy, { client, owner: 'conformance', lifetimeS: 600 });
 if (!options) throw new Error('options');
 const sandbox = new E2bSandbox(options);
 const proxy = envoyRunnerFor(deploy.proxy);
@@ -59,6 +67,22 @@ async function listProcesses(): Promise<string[]> {
   return out;
 }
 
+egressContract('e2b + envoy (diagnostic)', async () => ({
+  sandbox,
+  proxy,
+  boundary: 'real',
+  probes,
+  sandboxAddress: async (h) => {
+    const host = hostAddressOf(h.id);
+    if (!host) return null;
+    console.log(`first microVM is ${host} on this host`);
+    return { host, ports: [22, 49983] };
+  },
+  cleanup: async () => {
+    for (const h of started) await proxy.stop(h).catch(() => undefined);
+  },
+}));
+
 sandboxContract('e2b (diagnostic)', async () => ({
   sandbox,
   boundary: 'real',
@@ -75,21 +99,5 @@ sandboxContract('e2b (diagnostic)', async () => ({
     );
     started.push(h);
     return { proxy: h.sandbox };
-  },
-}));
-
-egressContract('e2b + envoy (diagnostic)', async () => ({
-  sandbox,
-  proxy,
-  boundary: 'real',
-  probes,
-  sandboxAddress: async (h) => {
-    const host = hostAddressOf(h.id);
-    if (!host) return null;
-    console.log(`first microVM is ${host} on this host`);
-    return { host, ports: [22, 49983] };
-  },
-  cleanup: async () => {
-    for (const h of started) await proxy.stop(h).catch(() => undefined);
   },
 }));

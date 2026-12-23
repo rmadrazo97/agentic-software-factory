@@ -39,7 +39,7 @@ export const body = (templateID, ip, timeout = 3600) => ({
 export async function create(templateID, ip, timeout) {
   let r = await api('POST', '/sandboxes', body(templateID, ip, timeout));
   const t0 = now();
-  while (r.status === 503 && now() - t0 < 180_000) {
+  while (r.status === 503 && now() - t0 < Number(process.env.PROBE_503_WAIT_MS ?? 180_000)) {
     await new Promise((q) => setTimeout(q, 3000));
     r = await api('POST', '/sandboxes', body(templateID, ip, timeout));
   }
