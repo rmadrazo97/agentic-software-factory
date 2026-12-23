@@ -1,0 +1,44 @@
+// The controls of the "from outside" cases: what else than a refusal must fail them.
+import { describe, expect, it } from 'vitest';
+import { type Connects, connectsFromHere, expectCanConnect, expectUnreachable } from './outside.js';
+
+const addr = { host: '10.11.0.5', ports: [22, 49983], daemon: 49983 };
+const daemonOnly: Connects = async ({ port }) => port === 49983;
+const nothing: Connects = async () => false;
+
+describe('expectUnreachable', () => {
+  it('passes when only the daemon answers root, and nothing answers the place', async () => {
+    await expectUnreachable('x', addr, nothing, daemonOnly);
+  });
+  it('fails when a port answers the place', async () => {
+    await expect(expectUnreachable('x', addr, daemonOnly, daemonOnly)).rejects.toThrow('x → 49983');
+  });
+  it('fails when the sandbox does not answer root, or ends before the last try', async () => {
+    await expect(expectUnreachable('x', addr, nothing, nothing)).rejects.toThrow('root on the host, before');
+    let alive = true;
+    const dies: Connects = async () => {
+      alive = false;
+      return false;
+    };
+    const root: Connects = async (to) => alive && daemonOnly(to);
+    await expect(expectUnreachable('x', addr, dies, root)).rejects.toThrow('root on the host, after');
+  });
+  it('fails when another port than the daemon answers root', async () => {
+    await expect(expectUnreachable('x', addr, nothing, async () => true)).rejects.toThrow('root on the host, before');
+  });
+});
+
+describe('expectCanConnect', () => {
+  const beyond = { host: '198.18.255.6', port: 1 };
+  const here = { hostAddress: '127.0.0.1', connects: connectsFromHere };
+  it('a place on the host: it must reach the host', async () => {
+    await expectCanConnect('x', here);
+    await expect(expectCanConnect('x', { ...here, connects: nothing })).rejects.toThrow('x → this host');
+  });
+  it('a place whose way leads through the host must also reach beyond it', async () => {
+    const forwards: Connects = async (to) => to === beyond || connectsFromHere(to);
+    await expectCanConnect('x', { ...here, connects: forwards, beyond });
+    const blocked: Connects = async (to) => to !== beyond && connectsFromHere(to);
+    await expect(expectCanConnect('x', { ...here, connects: blocked, beyond })).rejects.toThrow('through this host');
+  });
+});

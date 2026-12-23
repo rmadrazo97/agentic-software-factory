@@ -6,14 +6,19 @@ import { outsideVantages, type Ran, type Run } from './outside.js';
 const to = { host: '10.11.0.1', port: 49983 };
 const answer = (code: number | null, stdout = ''): Ran => ({ code, stdout, stderr: 'why' });
 
-async function vantages(r: Ran) {
+async function vantages(r: Ran, setUp = answer(0)) {
   const calls: { argv: string[]; uid?: number }[] = [];
+  const scripts: string[] = [];
   const run: Run = async (argv, o) => {
     if (argv[1] === 'network') return answer(0, '172.17.0.1\n');
+    if (argv[2]?.includes('asf-beyond')) {
+      scripts.push(argv[2]);
+      return argv[3] === 'set-up' ? setUp : answer(0);
+    }
     calls.push({ argv, ...(o?.uid === undefined ? {} : { uid: o.uid }) });
     return r;
   };
-  return { v: await outsideVantages(run), calls };
+  return { v: await outsideVantages(run), calls, scripts };
 }
 
 describe('outsideVantages', () => {
@@ -36,11 +41,29 @@ describe('outsideVantages', () => {
       await expect((await vantages(answer(code))).v.bridgeContainer.connects(to)).rejects.toThrow('could not try');
   });
 
-  it('another machine: only its own word counts; a set-up that failed throws', async () => {
-    expect(await (await vantages(answer(0, 'open\n'))).v.otherMachine.connects(to)).toBe(true);
-    expect(await (await vantages(answer(0, 'closed\n'))).v.otherMachine.connects(to)).toBe(false);
-    for (const r of [answer(1), answer(0), answer(1, 'open\n')])
+  it('another machine: no answer in time is refused; a place that is not there throws', async () => {
+    const { v, calls } = await vantages(answer(0));
+    expect(await v.otherMachine.connects(to)).toBe(true);
+    expect(calls[0]?.argv.slice(0, 4)).toEqual(['ip', 'netns', 'exec', 'asf-outside']);
+    for (const code of [1, 124]) expect(await (await vantages(answer(code))).v.otherMachine.connects(to)).toBe(false);
+    for (const r of [answer(255), answer(null), { code: 1, stdout: '', stderr: 'Cannot open network namespace' }])
       await expect((await vantages(r)).v.otherMachine.connects(to)).rejects.toThrow('could not try');
+  });
+
+  it('the stand-in is let through ahead of any rule that refuses; the listener beyond the host gets no rule', async () => {
+    const { v, scripts } = await vantages(answer(0));
+    expect(scripts[0]?.match(/^iptables -[AI] .*$/gm)).toEqual([
+      'iptables -I FORWARD -i asf-out0 -j ACCEPT',
+      'iptables -I FORWARD -o asf-out0 -j ACCEPT',
+    ]);
+    expect(v.bridgeContainer.beyond).toEqual(v.otherMachine.beyond);
+    expect('beyond' in v.hostUser).toBe(false);
+    await v.close();
+    expect(scripts[1]).not.toMatch(/ -[AI] FORWARD/);
+  });
+
+  it('a set-up that fails is taken down again and throws', async () => {
+    await expect(vantages(answer(0), answer(1))).rejects.toThrow('could not try');
   });
 
   it('no Docker, no vantage points: the suite fails, it does not skip', async () => {

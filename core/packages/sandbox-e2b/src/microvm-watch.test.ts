@@ -90,7 +90,8 @@ describe('MicroVmWatch', () => {
   it('the ports from outside include envd’s', () => {
     expect(new MicroVmWatch(fetch, () => '10.11.0.5').sandboxAddress('i1')).toEqual({
       host: '10.11.0.5',
-      ports: [22, 49983],
+      ports: [22, 111, 49983],
+      daemon: 49983,
     });
     expect(new MicroVmWatch(fetch, () => null).sandboxAddress('i1')).toBeNull();
     expect([slotAddress(5), slotAddress(256), slotAddress(300)]).toEqual(['10.11.0.5', '10.11.1.0', '10.11.1.44']);

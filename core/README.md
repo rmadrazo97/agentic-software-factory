@@ -1653,7 +1653,7 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    ```
    It needs the host tables of §8.4 step 4: three of its cases connect to a microVM from outside, as
    a user of the host that is not root, from a container on Docker's bridge and from another machine
-   (a network namespace, taken down again), and each must be refused. Docker may pull the
+   (a network namespace; both it and a second one behind the host are taken down again), and each must be refused. Docker may pull the
    container's image, one that E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
    E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
    skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.

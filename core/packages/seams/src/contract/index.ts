@@ -19,13 +19,7 @@ export {
   streamOf,
 } from './dump-fixtures.js';
 export { type DumpStoreContractEnv, dumpStoreContract } from './dump-store.js';
-export {
-  type EgressBoundaryProbes,
-  type EgressContractEnv,
-  egressContract,
-  type OutsideVantage,
-  type OutsideVantages,
-} from './egress.js';
+export { type EgressBoundaryProbes, type EgressContractEnv, egressContract } from './egress.js';
 export { type ForgeContractEnv, forgeContract } from './forge.js';
 export {
   CLAUDE_FIXTURES_DIR,
@@ -50,6 +44,7 @@ export {
   type SeenRequest,
   startUpstreams,
 } from './net.js';
+export type { ForwardedVantage, OutsideVantage, OutsideVantages, SandboxAddress } from './outside.js';
 export { listLocalProcesses } from './processes.js';
 export {
   contractPlan,

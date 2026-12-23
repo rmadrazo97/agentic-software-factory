@@ -63,15 +63,19 @@ if (!configPath || !probesPath) {
   // that waits out a dropped reply again (30.5 s and more, before #354) must fail here.
   sandboxContract('e2b (real)', e2bReal, { createLimitMs: 15_000 });
 
-  egressContract('e2b + envoy (real)', async () => ({
-    outside: await outsideVantages(),
-    sandbox,
-    proxy,
-    boundary: 'real',
-    probes,
-    sandboxAddress: async (h) => watch.sandboxAddress(h.id),
-    cleanup: async () => {
-      for (const h of started) await proxy.stop(h).catch(() => undefined);
-    },
-  }));
+  egressContract('e2b + envoy (real)', async () => {
+    const outside = await outsideVantages();
+    return {
+      sandbox,
+      proxy,
+      boundary: 'real',
+      probes,
+      outside,
+      sandboxAddress: async (h) => watch.sandboxAddress(h.id),
+      cleanup: async () => {
+        for (const h of started) await proxy.stop(h).catch(() => undefined);
+        await outside.close();
+      },
+    };
+  });
 }
