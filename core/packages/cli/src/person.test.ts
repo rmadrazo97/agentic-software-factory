@@ -224,9 +224,11 @@ describe('with access.fromGitHub on', () => {
 
   it('whoami adds the sign-in on this computer and the GitHub roles of the answer; never a token', async () => {
     await setUp({ on: true });
-    t.server.on('whoami', () => whoamiAnswer);
+    t.server.on('whoami', () => ({ ...whoamiAnswer, roles: { factory: null, apps: [] } }));
     expect(await t.run('whoami')).toBe(0);
     expect(t.stdout()).toContain('GitHub sign-in on this computer: none.');
+    expect(t.stdout()).toContain('GitHub roles: none shown, nobody is signed in here');
+    t.server.on('whoami', () => whoamiAnswer);
     expect(await t.run('login')).toBe(0);
     expect(await t.run('whoami')).toBe(0);
     const out = t.stdout();

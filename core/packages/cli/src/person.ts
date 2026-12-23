@@ -179,12 +179,16 @@ export async function whoamiSignInLines(deps: CliDeps, roles: WhoamiRoles | unde
             : ''),
     );
   }
-  out.push(...roleLines(roles));
+  out.push(...roleLines(roles, info !== null));
   return out;
 }
 
-function roleLines(roles: WhoamiRoles | undefined): string[] {
+function roleLines(roles: WhoamiRoles | undefined, signedIn: boolean): string[] {
   if (!roles) return ['GitHub roles: this service does not send them'];
+  // A call that names no person holds nothing and nothing was read: not the same as holding no role.
+  if (!signedIn && roles.factory === null && roles.apps.length === 0 && !roles.unreadable) {
+    return ['GitHub roles: none shown, nobody is signed in here (run `factory login` to see yours)'];
+  }
   const apps = roles.apps.map((a) => `${line(a.app)} ${a.role}`).join(', ');
   return [
     `GitHub roles: control repo ${roles.factory ?? 'none'} · apps ${apps || 'none'}`,
