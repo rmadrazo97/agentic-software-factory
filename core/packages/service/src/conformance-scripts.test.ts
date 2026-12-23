@@ -47,7 +47,7 @@ describe('install-embed.sh up', () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain(`install-embed: refused: ${why}`);
     expect(calls()).not.toContain('curl');
-    expect(calls()).not.toContain('compose up');
+    expect(calls()).not.toContain('docker compose');
   };
 
   it('refuses a host nobody called throwaway, before it asks or writes anything', () => {
