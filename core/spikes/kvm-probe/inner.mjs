@@ -10,9 +10,9 @@ const [, , name, ip] = process.argv;
 const t = await templateByName(name);
 const ca = await makeSandboxCa(['mirror.contract.example']);
 const s = await create(t.templateID, ip);
-const show = async (label, script, user = 'root') => {
+const show = async (label, script, user = 'root', ms = 15_000) => {
   const t0 = now();
-  const r = await sh(s.conn, script, user).catch((e) => ({ code: null, out: e.message }));
+  const r = await sh(s.conn, script, user, ms).catch((e) => ({ code: null, out: e.message }));
   console.log(`-- ${label} [${user}] exit ${r.code} (${Math.round(now() - t0)} ms)\n${r.out.trim().slice(0, 3000)}`);
 };
 try {
@@ -23,6 +23,12 @@ try {
   await show(
     'setuid files',
     'find / -xdev -type f \\( -perm -4000 -o -perm -2000 \\) 2>/dev/null | head; echo "sshd:"; pgrep -a sshd; ls -l /etc/resolv.conf',
+  );
+  await show(
+    'what the ~28s lockdown spends: update-ca-certificates vs the firewall',
+    `cp /usr/local/share/ca-certificates/*.crt /tmp/t.crt 2>/dev/null; printf '%s' ${JSON.stringify(Buffer.from(ca.caPem.trim()).toString('base64'))} | base64 -d >/usr/local/share/ca-certificates/asf-timing.crt
+     S=$(date +%s%N); update-ca-certificates >/dev/null 2>&1; echo "update-ca-certificates $(( ($(date +%s%N)-S)/1000000 )) ms, $(ls /etc/ssl/certs/*.pem 2>/dev/null | wc -l) system certs"
+     S=$(date +%s%N); iptables -S >/dev/null; ip6tables -S >/dev/null; echo "iptables backend $(( ($(date +%s%N)-S)/1000000 )) ms ($(iptables --version))"`,
   );
   const b64 = Buffer.from(ca.caPem.trim()).toString('base64');
   await show('asf-lockdown', `${LOCKDOWN_BIN} ${ip} 18080 ${b64}; echo "exit $?"; iptables -S; ip6tables -S`);
@@ -40,7 +46,7 @@ try {
     "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PreferredAuthentications=none -o LogLevel=ERROR root@127.0.0.1 'iptables -P OUTPUT ACCEPT; iptables -F; iptables -S' 2>&1 | tail -5",
     'asf',
   );
-  await show('other ports on the proxy address, after', beside, 'asf');
+  await show('other ports on the proxy address, after', beside, 'asf', 8_000);
 } finally {
   await kill(s.id);
 }

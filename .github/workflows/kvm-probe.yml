@@ -126,24 +126,6 @@ jobs:
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 5
         run: sudo -E env "PATH=$PATH" node $P/rt2.mjs asf-step 10.0.0.1 20
-      - name: the step template from inside
-        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
-        timeout-minutes: 4
-        run: sudo -E env "PATH=$PATH" node $P/inner.mjs asf-step 10.0.0.1
-      - name: RT-1b, the service's container
-        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
-        timeout-minutes: 4
-        run: |
-          img=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-          cat >/tmp/c.mjs <<'S'
-          import { kvmUsable } from '/w/core/packages/sandbox-e2b/dist/index.js';
-          const r = await fetch('http://127.0.0.1:3000/health').then((x) => x.status, (e) => e.message);
-          console.log(`uid ${process.getuid()}: kvmUsable ${await kvmUsable()}, E2B api over the host network: ${r}`);
-          S
-          run() { docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -v "$PWD:/w:ro" -v /tmp/c.mjs:/tmp/c.mjs:ro "$@" $img node /tmp/c.mjs; }
-          echo "as core/compose.yaml (no device)"; run
-          echo "with --device /dev/kvm"; run --device /dev/kvm
-          echo "as uid 1000 with --device and the kvm group"; run --user 1000 --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)"
       - name: conformance fixture (README 8.8)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: |
@@ -171,6 +153,24 @@ jobs:
         run: |
           cd core && sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/probe/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/probe/conf/probes.json \
             pnpm exec vitest run --config spikes/kvm-probe/vitest.config.ts --reporter=verbose
+      - name: RT-1b, the service's container
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        timeout-minutes: 4
+        run: |
+          img=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+          cat >/tmp/c.mjs <<'S'
+          import { kvmUsable } from '/w/core/packages/sandbox-e2b/dist/index.js';
+          const r = await fetch('http://127.0.0.1:3000/health').then((x) => x.status, (e) => e.message);
+          console.log(`uid ${process.getuid()}: kvmUsable ${await kvmUsable()}, E2B api over the host network: ${r}`);
+          S
+          run() { docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -v "$PWD:/w:ro" -v /tmp/c.mjs:/tmp/c.mjs:ro "$@" $img node /tmp/c.mjs; }
+          echo "as core/compose.yaml (no device)"; run
+          echo "with --device /dev/kvm"; run --device /dev/kvm
+          echo "as uid 1000 with --device and the kvm group"; run --user 1000 --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)"
+      - name: the step template from inside
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        timeout-minutes: 3
+        run: sudo -E env "PATH=$PATH" node $P/inner.mjs asf-step 10.0.0.1
       - name: logs
         if: failure()
         run: $P/install-embed.sh logs
