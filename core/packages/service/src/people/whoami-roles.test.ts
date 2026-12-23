@@ -2,13 +2,14 @@
 // Switch on: the verified person's role on the control repository and on each app they hold one on,
 // through the real role reader (its 60 s cache), a bounded number of reads, and fail closed.
 import { type GitHubRole, type Repo, WhoamiViewSchema } from '@asf/api';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Caller, ServiceContext } from '../context.js';
 import { whoami } from './whoami.js';
-import { WHOAMI_READS_AT_ONCE, WHOAMI_REPOS_MAX, whoamiAction } from './whoami-roles.js';
+import { WHOAMI_READS_AT_ONCE, WHOAMI_REPOS_MAX, WHOAMI_WAIT_MS, whoamiAction } from './whoami-roles.js';
 
 const OWNER = { login: 'octo', id: 4242 };
 const ALICE = { login: 'alice', id: 77 };
+const BOB = { login: 'bob', id: 78 };
 const NOW = new Date('2026-12-23T10:00:00.000Z');
 const repo = (name: string): Repo => ({ owner: 'acme', name });
 const caller = (user: Caller['user'] | null, door: Caller['door'] = 'console'): Caller => ({
@@ -18,7 +19,7 @@ const caller = (user: Caller['user'] | null, door: Caller['door'] = 'console'): 
   ...(user ? { user } : {}),
 });
 
-type Answer = GitHubRole | null | 'down';
+type Answer = GitHubRole | null | 'down' | 'hang';
 
 function world(o: { on: boolean; roles?: Record<string, Answer>; apps?: Record<string, Repo> }) {
   const roles = { ...o.roles };
@@ -42,7 +43,9 @@ function world(o: { on: boolean; roles?: Record<string, Answer>; apps?: Record<s
         most = Math.max(most, running);
         await new Promise((done) => setImmediate(done));
         running -= 1;
-        const a = roles[r.name] ?? null;
+        const own = roles[`${id}:${r.name}`];
+        const a = own !== undefined ? own : (roles[r.name] ?? null);
+        if (a === 'hang') return new Promise(() => {});
         if (a === 'down') throw new Error('down');
         return { permission: a === null ? 'none' : 'read', roleName: a };
       },
@@ -155,5 +158,53 @@ describe('whoami’s GitHub roles', () => {
     const { roles } = await world({ on: true, apps, roles: { mono: 'read' } }).ask(caller(ALICE));
     expect(roles?.apps).toHaveLength(200);
     expect(roles?.unreadable).toBe(true);
+  });
+
+  it('two calls at once by one person share each read; two people never share one', async () => {
+    const w = world({ on: true, roles: { [`${ALICE.id}:web`]: 'write', [`${BOB.id}:api`]: 'admin' } });
+    const [a, a2, b] = await Promise.all([w.ask(caller(ALICE)), w.ask(caller(ALICE)), w.ask(caller(BOB))]);
+    expect(a.roles).toEqual({ factory: null, apps: [{ app: 'web', role: 'write' }] });
+    expect(a2.roles).toEqual(a.roles);
+    expect(b.roles).toEqual({ factory: null, apps: [{ app: 'api', role: 'admin' }] });
+    expect(w.reads.filter((r) => r.id === ALICE.id)).toHaveLength(4);
+    expect(w.reads.filter((r) => r.id === BOB.id)).toHaveLength(4);
+  });
+});
+
+describe('whoami’s time limit', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  /** Lets reads that do answer finish (they take one real turn of the event loop). */
+  const turns = async () => {
+    for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done));
+  };
+
+  it('a read that never answers: after WHOAMI_WAIT_MS, what was read, with the rest unreadable', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    // More than one batch: the hung read is in the first, so the second is never asked.
+    const w = world({
+      on: true,
+      apps: { ...many(15), web: repo('web') },
+      roles: { control: 'read', 'app-000': 'hang', 'app-001': 'write', web: 'admin' },
+    });
+    let out: Awaited<ReturnType<typeof w.ask>> | undefined;
+    const asked = w.ask(caller(ALICE)).then((o) => {
+      out = o;
+    });
+    await turns();
+    vi.advanceTimersByTime(WHOAMI_WAIT_MS - 1);
+    await turns();
+    expect(out).toBeUndefined();
+    vi.advanceTimersByTime(1);
+    await asked;
+    expect(out?.roles).toEqual({ factory: 'read', apps: [{ app: 'app-001', role: 'write' }], unreadable: true });
+    expect(w.reads).toHaveLength(WHOAMI_READS_AT_ONCE);
+
+    // The next call does not wait on the hung read: it asks that repository again.
+    w.roles['app-000'] = 'maintain';
+    const next = await w.ask(caller(ALICE));
+    expect(next.roles?.apps.map((a) => a.app)).toEqual(['app-000', 'app-001', 'web']);
+    expect(next.roles?.unreadable).toBeUndefined();
   });
 });

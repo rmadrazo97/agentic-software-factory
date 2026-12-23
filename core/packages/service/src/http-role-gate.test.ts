@@ -202,6 +202,21 @@ describe('sign-in plan item 8: run control and reads read the role table', () =>
     expect(asked).toEqual([{ forgeId: OWNER.id, action: 'history' }]);
   });
 
+  it('switch on: the CLI token’s stops go through with no role read, whatever GitHub would say of the owner', async () => {
+    rolesOn = true;
+    for (const control of ['write', null, 'unreadable', 'hang'] as const) {
+      roles = { control, web: control };
+      for (const body of [{ key: 'WEB-1' }, { app: 'web' }, { all: true }]) {
+        expect((await send('kill', body)).status).toBe(200);
+      }
+      expect((await send('pause', {})).status).toBe(200);
+    }
+    expect(calls).toHaveLength(16);
+    expect(calls.every((c) => c.caller.actor === `owner:${OWNER.id}@cli` && c.caller.user === undefined)).toBe(true);
+    expect(roleReads).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
   it('switch on: the in-process invoker (MCP) is gated and cut the same way', async () => {
     rolesOn = true;
     roles = { api: 'read' };

@@ -721,11 +721,13 @@ OFS tree) is off by default.
   - The aim is that the control repo opens no app, so app data needs a role on that app's repo.
     Not yet: the actions that still use the decision-60 level read it on the control repo (below).
   - A change (decide, run control, a request) reads the role live, and a read may use a 60-second cache.
-  - When GitHub cannot be read, the action is refused. Your `kill` and `pause` from the CLI fall back
-    to the door token after at most 5 s; your stop from the console needs GitHub.
+  - When GitHub cannot be read, the action is refused. `kill` and `pause` from a CLI signed in with
+    the switch on go out on the door token alone: GitHub is not asked, and the log names the owner's
+    door, not the person. With only the older 8-hour `user-token` file, GitHub is asked who you are
+    and then your role, and each check falls back to the door token after at most 5 s; a role that is
+    too low still refuses the stop. Your stop from the console needs GitHub.
   - `levels` in a policy is refused (`guardrail.levels-removed`).
-  - The CLI is meant to keep its sign-in in the OS keychain and refresh it silently (below). That
-    part is dark today: the CLI cannot see the switch yet, so it reads it as off.
+  - The CLI sees the switch, keeps its sign-in in the OS keychain and refreshes it silently (below).
 
 **Who can do what once it is on.** Each row adds to the row above. On a personal account a
 collaborator is always write and you are admin; read, triage and maintain need an organisation. On a

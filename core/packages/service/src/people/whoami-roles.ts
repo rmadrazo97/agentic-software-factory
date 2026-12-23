@@ -11,7 +11,9 @@
 // - Bounded: one call reads each repository once however many apps share it, at most
 //   `WHOAMI_REPOS_MAX` of them, `WHOAMI_READS_AT_ONCE` at a time, through the 60 s cache the gates
 //   share (§5.6). An unreadable answer is never cached, so when GitHub answers none of a batch the
-//   rest are not asked. Whatever was not asked is shown as unreadable, never as a role.
+//   rest are not asked. All of it takes at most `WHOAMI_WAIT_MS` (the console gives up at 10 s), and
+//   calls at the same time share one read per person and repository. Whatever was not asked, or not
+//   answered in time, is shown as unreadable, never as a role.
 import type { ActionInput, ActionOutput, GitHubRole, Repo, WhoamiRoles } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
 import { roleReaderOf, rolesOn } from '../intake/decision-role.js';
@@ -22,6 +24,8 @@ import { whoami } from './whoami.js';
 export const WHOAMI_REPOS_MAX = 100;
 /** How many of those reads run at the same time. */
 export const WHOAMI_READS_AT_ONCE = 10;
+/** How long one `whoami` waits for all its role reads together. */
+export const WHOAMI_WAIT_MS = 5_000;
 /** `WhoamiRolesSchema`'s most `apps`. */
 const WHOAMI_APPS_MAX = 200;
 
@@ -58,18 +62,26 @@ export async function whoamiRoles(deps: WhoamiRolesDeps, forgeId: number | null)
 
   const readings = new Map<string, RoleReading>();
   const asked = [...repos].slice(0, WHOAMI_REPOS_MAX);
-  for (let i = 0; i < asked.length; i += WHOAMI_READS_AT_ONCE) {
-    const batch = await Promise.all(
-      asked.slice(i, i + WHOAMI_READS_AT_ONCE).map(async ([key, repo]) => {
-        const r = await deps.reader
-          .roleFor(forgeId, repo, { cached: true })
-          .catch((): RoleReading => ({ kind: 'unreadable' }));
-        readings.set(key, r);
-        return r;
-      }),
-    );
-    if (batch.every((r) => r.kind === 'unreadable')) break;
-  }
+  let late = false;
+  const readAll = async (): Promise<void> => {
+    for (let i = 0; i < asked.length && !late; i += WHOAMI_READS_AT_ONCE) {
+      const batch = await Promise.all(
+        asked.slice(i, i + WHOAMI_READS_AT_ONCE).map(async ([key, repo]) => {
+          const r = await sharedRead(deps.reader, forgeId, repo);
+          readings.set(key, r);
+          return r;
+        }),
+      );
+      if (batch.every((r) => r.kind === 'unreadable')) break;
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<void>((done) => {
+    timer = setTimeout(done, WHOAMI_WAIT_MS);
+  });
+  await Promise.race([readAll(), limit]);
+  late = true;
+  clearTimeout(timer);
 
   let unreadable = false;
   const held = (repo: Repo): GitHubRole | null => {
@@ -92,4 +104,28 @@ export async function whoamiRoles(deps: WhoamiRolesDeps, forgeId: number | null)
 /** GitHub names are case-insensitive (the role reader's cache key too). */
 function repoKey(r: Repo): string {
   return `${r.owner}/${r.name}`.toLowerCase();
+}
+
+/** The reads in flight, per role reader; each key names the person and the repository. */
+const inFlight = new WeakMap<object, Map<string, { at: number; reading: Promise<RoleReading> }>>();
+
+/**
+ * One cached role read, shared with a `whoami` of the same person that asked for the same repository
+ * less than `WHOAMI_WAIT_MS` ago and has no answer yet (an older one hangs: ask again). Never rejects.
+ */
+function sharedRead(reader: WhoamiRolesDeps['reader'], forgeId: number, repo: Repo): Promise<RoleReading> {
+  const reads = inFlight.get(reader) ?? new Map<string, { at: number; reading: Promise<RoleReading> }>();
+  inFlight.set(reader, reads);
+  const key = `${forgeId}#${repoKey(repo)}`;
+  const at = performance.now();
+  const running = reads.get(key);
+  if (running && at - running.at < WHOAMI_WAIT_MS) return running.reading;
+  const reading = reader
+    .roleFor(forgeId, repo, { cached: true })
+    .catch((): RoleReading => ({ kind: 'unreadable' }))
+    .finally(() => {
+      if (reads.get(key)?.reading === reading) reads.delete(key);
+    });
+  reads.set(key, { at, reading });
+  return reading;
 }
