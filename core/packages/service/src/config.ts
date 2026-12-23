@@ -659,7 +659,7 @@ const APPLIED_KEYS = new Set([
   'harnessAuthSecretName',
   'accessFromGitHub',
 ]);
-/** The runner's `x-asf.sandbox` keys (§7.1 row 11); `e2bUrl` and the key are the host's. */
+/** The runner's `x-asf.sandbox` keys (§7.1 row 11); `e2bUrl`, `envdUrl` and the key are the host's. */
 const SANDBOX_CODE_KEYS = ['adapter', 'templateId', 'templateDigest', 'maxConcurrent', 'mirrors'] as const;
 /** Code's keys of the two split blocks; the rest of each is the host's. */
 const PROXY_CODE_KEYS = ['envoyDigest'] as const;
@@ -754,11 +754,12 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
   for (const [k, v] of Object.entries(deployment)) if (DEPLOYMENT_CODE_KEYS.has(k)) deploy[k] = v;
   const local = deploy.mode === 'local';
   if (codeSandbox) {
-    const e2bUrl = host.sandbox?.e2bUrl;
+    const { e2bUrl, envdUrl } = host.sandbox ?? {};
     const apiKeyPath = bindingFile(host, null, 'sandbox', 'the E2B key');
     deploy.sandbox = {
       ...pick(codeSandbox, SANDBOX_CODE_KEYS),
       ...(e2bUrl === undefined ? {} : { e2bUrl }),
+      ...(envdUrl === undefined ? {} : { envdUrl }),
       ...(apiKeyPath === undefined ? {} : { apiKeyPath }),
     };
   } else if (!local) deploy.sandbox = null;
