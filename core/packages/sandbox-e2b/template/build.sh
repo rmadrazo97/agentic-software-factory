@@ -41,10 +41,13 @@ mkdir "$work/harness"
 cp "$binary" "$work/harness/claude"
 have="$(sha256sum -- "$work/harness/claude" | cut -d' ' -f1)"
 [ "$have" = "$want" ] || die "the harness binary's SHA-256 is not ASF_HARNESS_SHA256; nothing was built"
-sed -e "s|^ARG BASE=.*|ARG BASE=${base}|" -e "s|^ARG HARNESS_VERSION=.*|ARG HARNESS_VERSION=${version}|" \
+# The CLI reads the Dockerfile itself and does not expand an ARG in FROM: write both values out.
+# shellcheck disable=SC2016 # the Dockerfile's own ${...}, not this shell's
+sed -e '/^ARG BASE=/d' -e '/^ARG HARNESS_VERSION=/d' -e 's|${BASE}|'"$base"'|g' -e 's|${HARNESS_VERSION}|'"$version"'|g' \
   "$here/Dockerfile" >"$work/Dockerfile"
+grep -qxF "FROM $base" "$work/Dockerfile" || die "the Dockerfile's FROM is not the pinned base; nothing was built"
 
-e2b template build --path "$work" --dockerfile Dockerfile --name asf-step
+(cd "$work" && e2b template create asf-step --path "$work" --dockerfile Dockerfile)
 
 echo
 echo "Pin the template ID and the build ID printed above, and the harness digest, in deployment config:"

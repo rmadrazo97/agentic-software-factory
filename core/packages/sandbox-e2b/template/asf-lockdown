@@ -7,9 +7,13 @@
 #   1. installs the run's per-sandbox CA (the proxy ends TLS for mirror hosts);
 #   2. removes the resolver: the VM resolves no name, the proxy resolves for it;
 #   3. firewalls the VM: out only to the proxy's address AND port (not the seat listener on the
-#      same host), in only to envd (which needs the sandbox's access token), no IPv6.
+#      same host), in only to envd (which needs the sandbox's access token), no IPv6;
+#   4. closes every way from the run user to root, then checks each one (exit 4: the adapter
+#      refuses the sandbox). It is done here and not in the Dockerfile because E2B's own build
+#      steps run before and after the Dockerfile's: they clear root's password and let sshd take
+#      it, give their user `user` sudo without a password, and make /usr/local writable to all.
 # E2B's own network settings (internet off, one allowed address) are the outer layer; this is the
-# inner one, which the run user (no sudo, no setuid binaries in the template) cannot change.
+# inner one. Root in the VM can remove it, so it holds only as long as step 4 does.
 set -euo pipefail
 
 if [ "$#" -ne 3 ]; then
@@ -64,3 +68,44 @@ for t in iptables ip6tables; do
   "$t" -P FORWARD DROP
   "$t" -P OUTPUT DROP
 done
+
+# 4. No way from the run user to root.
+for unit in ssh.service ssh.socket sshd.service; do
+  systemctl mask --now "$unit" >/dev/null 2>&1 || true
+done
+pkill -KILL -x sshd || true
+# No account logs in with a password, an empty one least of all.
+sed -i -E 's/^([^:]+):[^:]*:/\1:!:/' /etc/shadow
+rm -rf /etc/sudoers /etc/sudoers.d
+for d in /usr/local /code; do
+  [ -d "$d" ] || continue
+  chown -R root:root "$d"
+  chmod -R go-w "$d"
+done
+chmod 0700 /usr/local/sbin/asf-lockdown
+find / -xdev -type f -perm /6000 -exec chmod ug-s {} +
+
+# The check reads the VM, not the commands above: any of them may have done nothing.
+run_user=asf
+bad=()
+[ "$(id -u "$run_user")" -ne 0 ] || bad+=("the run user is root")
+[ "$(id -G "$run_user")" = "$(id -g "$run_user")" ] || bad+=("the run user is in another group")
+! pgrep -x sshd >/dev/null || bad+=("sshd runs")
+# Port 22 (0016) in state LISTEN (0A), whoever holds it.
+! cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$2 ~ /:0016$/ && $4 == "0A" { f = 1 } END { exit !f }' ||
+  bad+=("port 22 listens")
+awk -F: '$2 !~ /^[!*]/ { f = 1 } END { exit f }' /etc/shadow || bad+=("an account has a usable password")
+awk -F: '$2 != "x" { f = 1 } END { exit f }' /etc/passwd || bad+=("an account has no shadow password")
+[ ! -e /etc/sudoers ] && [ ! -e /etc/sudoers.d ] || bad+=("sudo is configured")
+[ -z "$(find / -xdev -type f -perm /6000 -print -quit)" ] || bad+=("a setuid or setgid file is left")
+# As the run user: outside its home and the shared temporary folders (sticky) it can write nothing,
+# so nothing root runs or reads. Its home comes first: a search that never ran must not pass.
+home=$(getent passwd "$run_user" | cut -d: -f6)
+writable=$(setpriv --reuid="$run_user" --regid="$run_user" --init-groups \
+  find "$home" / -xdev \( -path "$home/*" -o -type d -perm -1000 \) -prune -o \
+  ! -type l -writable -print 2>/dev/null | sort -u) || true
+[ "$writable" = "$home" ] || bad+=("the run user can write: ${writable:-nothing, not even its home}")
+if [ "${#bad[@]}" -gt 0 ]; then
+  printf 'asf-lockdown: refused: %s\n' "${bad[@]}" >&2
+  exit 4
+fi
