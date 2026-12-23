@@ -26,7 +26,7 @@ import { createGitHubForge, GitHubAllowance } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
 import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
 import { anthropicRoute, openRouterRoute } from '@asf/route-key';
-import { createE2bSandbox, STEP_ROOT } from '@asf/sandbox-e2b';
+import { createE2bSandbox, MicroVmWatch, STEP_ROOT } from '@asf/sandbox-e2b';
 import {
   OpenLocalProxy,
   PocVmSandbox,
@@ -689,21 +689,23 @@ export async function sandboxAdapters(
  * Plan §10 check 2 (`pnpm conformance --adapter e2b --proxy envoy`, wave D): the raw E2B adapter
  * (not the seat box's guarded one: the contracts test the adapter itself) and Envoy, as this
  * deployment configures them. Only the conformance suite uses it; it refuses a deployment
- * without both.
+ * without both. `watch` sees the microVMs the adapter makes from this host: what the contracts ask
+ * for beside the seam.
  */
 export async function conformanceAdapters(
   config: ServiceConfig,
-): Promise<{ sandbox: Sandbox; proxy: EnvoyRunner; deploy: DeployConfig }> {
+): Promise<{ sandbox: Sandbox; proxy: EnvoyRunner; deploy: DeployConfig; watch: MicroVmWatch }> {
   const deploy = config.deploy;
   if (!deploy?.sandbox || !deploy.proxy)
     throw new DeployWiringError('conformance needs deploy.sandbox and deploy.proxy');
   // Review m7: the suite's microVMs carry their own owner tag, so a service running on the same
   // host never reaps them, and the suite never sees the service's.
-  const sandbox = await createE2bSandbox(deploy, { owner: 'conformance' }).catch((e: unknown) => {
+  const watch = new MicroVmWatch();
+  const sandbox = await createE2bSandbox(deploy, { owner: 'conformance', fetch: watch.fetch }).catch((e: unknown) => {
     throw new DeployWiringError(e instanceof Error ? e.message : 'deploy.sandbox could not be wired');
   });
   if (!sandbox) throw new DeployWiringError('deploy.sandbox could not be wired');
-  return { sandbox, proxy: envoyRunnerFor(deploy.proxy), deploy };
+  return { sandbox, proxy: envoyRunnerFor(deploy.proxy), deploy, watch };
 }
 
 /**
