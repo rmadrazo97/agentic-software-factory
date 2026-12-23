@@ -120,57 +120,28 @@ jobs:
           test "$(grep -c '^listening' /tmp/listeners.log)" = 6
           timeout 5 bash -c "exec 3<>/dev/tcp/$SEAT_BOX_IP/22" # the runner's own sshd stands in here
 
-      - name: Who reaches a microVM's ports
+      - name: The outside cases with the host rule removed, and with rules in the way
+        if: ${{ !cancelled() }}
         timeout-minutes: 12
         run: |
-          echo "INSTALL_TABLES=cd $PWD && scripts/envoy-firewall.sh install --uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470 && nft -f /opt/conformance/conf/envoy.nft" >>"$GITHUB_ENV"
-          export INSTALL_TABLES="cd $PWD && scripts/envoy-firewall.sh install --uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470 && nft -f /opt/conformance/conf/envoy.nft"
-          sudo env "PATH=$PATH" sh -c 'nohup node scripts/conformance-host/listeners.mjs "$@" >/tmp/l2.log 2>&1 &' sh "$LISTEN_HOST:40080"
-          sudo -E env "PATH=$PATH" E2B_PORTS="3000 3001 3002 3003 5007 5008 5009 5010 5016 5017 5018 5109" \
-            node spikes/kvm-probe/reach.mjs "$LISTEN_HOST" /opt/conformance/conf/service.yaml
-
-      - name: File capabilities, IPv6, internet on
-        if: ${{ !cancelled() }}
-        timeout-minutes: 8
-        run: sudo -E env "PATH=$PATH" node spikes/kvm-probe/hardening.mjs "$LISTEN_HOST"
-
-      - name: The three outside cases with the host rule removed (each must fail)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 6
-        run: |
+          cases() { sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
+            pnpm exec vitest run --config vitest.workspace.ts --project @asf/service packages/service/src/conformance.real.test.ts -t "$1" --reporter=verbose 2>&1 | grep -E 'outside,|second sandbox|Tests |Error' || true; }
           sudo nft delete table inet asf_sandbox_guard
-          sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
-            pnpm exec vitest run --config vitest.workspace.ts --project @asf/service packages/service/src/conformance.real.test.ts -t 'from outside,' --reporter=verbose 2>&1 | grep -E 'outside|Tests |Error' || true
-          ip netns list | grep -c asf-outside || true
-          sudo iptables -S FORWARD | grep -c asf-out0 || true
-          sudo env "PATH=$PATH" bash -c "$INSTALL_TABLES"
+          echo "== no guard: each must fail"; cases 'from outside,'
+          sudo iptables -I FORWARD -i asf-out0 -j REJECT
+          echo "== no guard, and a rule of the host refuses the stand-in: must still fail with a port that answers"; cases 'another machine'
+          sudo iptables -D FORWARD -i asf-out0 -j REJECT
+          sudo env "PATH=$PATH" scripts/envoy-firewall.sh install --uid "$ENVOY_UID" --listen-host "$LISTEN_HOST" --seat-port 7470
+          sudo nft -f /opt/conformance/conf/envoy.nft
+          sudo iptables -I FORWARD -i docker0 -j REJECT
+          echo "== guard, and the host forwards nothing for the container: must fail, not pass"; cases 'a container on a bridge'
+          sudo iptables -D FORWARD -i docker0 -j REJECT
+          echo "== left behind:"; ip netns list; sudo iptables -S FORWARD | grep asf- || echo none; ip -br link | grep -E 'asf-(out|far)' || echo none
 
-      - name: E2B's own smoke test, under the rule
+      - name: Tables gone and Docker restarted; rules that cannot be loaded
         if: ${{ !cancelled() }}
-        run: cd "$EMBED_DIR" && docker compose --profile test run --rm --quiet-pull smoke 2>&1 | sed -E 's/e2b_[0-9A-Za-z]+/[key]/g' | tail -1
-
-      - name: A template build that downloads packages, under the rule
-        if: ${{ !cancelled() }}
-        run: |
-          export PATH="/opt/conformance/e2b-cli/node_modules/.bin:$PATH"
-          export E2B_API_URL=http://127.0.0.1:3000 E2B_SANDBOX_URL=http://127.0.0.1:3002
-          mkdir -p /tmp/tb && printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends jq && jq --version\n' "$TEMPLATE_BASE" >/tmp/tb/Dockerfile
-          r=0; E2B_API_KEY=$(sudo cat "$E2B_KEY_FILE") timeout 400 e2b template create under-rule --path /tmp/tb --dockerfile Dockerfile >/tmp/tb.log 2>&1 || r=$?
-          echo "template create: exit $r"; grep -iE 'finished|error|jq-1|Fetched' /tmp/tb.log | head -8
-
-      - name: E2B restarted, under the rule
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: |
-          limits() { (cd "$EMBED_DIR" && docker compose exec -T postgres psql -U postgres -Atc 'SELECT max_length_hours FROM public.project_limits'); }
-          work() { sudo -E env "PATH=$PATH" node "$PWD/spikes/kvm-probe/work.mjs" "$LISTEN_HOST" /opt/conformance/conf/service.yaml 0 "$(id -u runner)"; }
-          check() { sudo env "PATH=$PATH" scripts/envoy-firewall.sh print --uid "$ENVOY_UID" --listen-host "$LISTEN_HOST" --seat-port 7470 >/dev/null; sudo nft list table inet asf_sandbox_guard | grep -cE 'drop|reject'; }
-          echo "== before"; check; limits; work
-          (cd "$EMBED_DIR" && docker compose --progress quiet restart && docker compose --progress quiet up -d --wait)
-          echo "== after restart"; check; limits; work
-          (cd "$EMBED_DIR" && docker compose --progress quiet down && docker compose --progress quiet up -d --wait)
-          echo "== after down and up"; check; limits; work
-          sudo pkill -f "listeners.mjs $LISTEN_HOST:40080" || true
+        timeout-minutes: 15
+        run: FW="--uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470" spikes/kvm-probe/boot.sh
 
       - name: Official conformance
         if: ${{ !cancelled() }}
@@ -183,9 +154,32 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           sudo nft list table inet asf_sandbox_guard
-          ip netns list | grep asf-outside || echo "no namespace left"
-          sudo iptables -S FORWARD | grep asf-out0 || echo "no forward rule left"
+          ip netns list | grep asf- || echo "no namespace left"
+          sudo iptables -S FORWARD | grep asf- || echo "no forward rule left"
 
       - name: Logs of E2B Embed
         if: ${{ !cancelled() }}
         run: scripts/conformance-host/install-embed.sh logs
+
+  reboot:
+    name: A reboot of a machine in KVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: core/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: core/pnpm-lock.yaml
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - run: CORE=$PWD spikes/kvm-probe/reboot.sh
