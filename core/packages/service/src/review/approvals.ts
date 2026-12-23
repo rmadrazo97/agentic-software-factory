@@ -27,7 +27,7 @@
 // - Roles are read from the 60 s cache to scan the reviews; the persons the outcome rests on (the
 //   approvers counted, the request a fix acts on) are then read live (§5.6: a change reads the role
 //   at that moment) and the outcome is decided again on those readings.
-import { opaqueIdOfActor, type Repo, roleAtLeast, type WorkItem } from '@asf/api';
+import { opaqueIdOfActor, type Repo, type Run, roleAtLeast, type WorkItem } from '@asf/api';
 import { type Pr, PULL_FILES_MAX, type Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { codeownersPatternMatches, parseCodeownersRules } from '../gates/codeowners.js';
@@ -364,5 +364,57 @@ export async function fixByNonAdmin(
     return false;
   } catch {
     return true;
+  }
+}
+
+/** Whether everyone who shaped the plan of a run could also merge its change (`planWriters`). */
+export type PlanWriters = 'writers' | 'non-writer' | 'unreadable';
+
+/**
+ * Decision 103: with `access.fromGitHub` on, a person with only `triage` may accept or adjust a plan,
+ * and never cause a merge by it. Whether the accepter of the run's brief (unless the configured owner,
+ * whom a standing rule also accepts as) and everyone who adjusted the item hold `write` or more on the
+ * app's repository, read live. The adjusts count whoever accepted: a rule accepts a reworked plan as
+ * the owner's. A person who cannot be named is a non-writer; a read that fails is `unreadable`, which
+ * merges nothing either. A brief nobody accepted (an event item's) is judged by its adjusts alone.
+ */
+export async function planWriters(
+  ctx: Pick<ServiceContext, 'forge' | 'store' | 'log' | 'config'>,
+  run: Pick<Run, 'briefId' | 'workItemId'>,
+  repo: Repo,
+): Promise<PlanWriters> {
+  try {
+    const owner = ctx.config.owner.id;
+    const brief = await ctx.store.getBrief(run.briefId);
+    if (!brief) return 'unreadable';
+    const people = new Set<number>();
+    if (brief.acceptedBy !== null) people.add(brief.acceptedBy);
+    let afterId: number | undefined;
+    for (;;) {
+      const page = await ctx.store.listLog({
+        workItemId: run.workItemId,
+        ...(afterId !== undefined ? { afterId } : {}),
+        limit: 1000,
+      });
+      for (const e of page) {
+        if (e.event !== 'brief.adjusted' || e.actor.startsWith(`owner:${owner}@`)) continue;
+        const opaque = opaqueIdOfActor(e.actor);
+        const id = opaque === null ? null : await ctx.store.forgeIdOf(opaque);
+        if (id === null) return 'non-writer';
+        people.add(id);
+      }
+      if (page.length < 1000) break;
+      afterId = page[page.length - 1]?.id;
+    }
+    people.delete(owner);
+    const reader = roleReaderOf(ctx);
+    for (const id of people) {
+      const r = await reader.roleFor(id, repo);
+      if (r.kind === 'unreadable' || r.kind === 'off') return 'unreadable';
+      if (r.kind !== 'role' || !roleAtLeast(r.role, 'write')) return 'non-writer';
+    }
+    return 'writers';
+  } catch {
+    return 'unreadable';
   }
 }

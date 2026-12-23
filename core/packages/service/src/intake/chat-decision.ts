@@ -170,7 +170,7 @@ function refuseNotDecider(ctx: ServiceContext, g: Gated, action: ChatAction): Pr
 
 /**
  * Sign-in plan item 7, `access.fromGitHub` on: the linked person's GitHub role on the item's
- * repository, read live, meets the table's need for the action (`write`). The link must name the
+ * repository, read live, meets the table's need for the action. The link must name the
  * person the forge ID resolves to. No item: refused (nothing to judge a role on).
  */
 async function chatRole(

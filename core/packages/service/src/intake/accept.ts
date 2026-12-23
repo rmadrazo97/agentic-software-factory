@@ -312,7 +312,7 @@ export async function handleAccept(
   }
   if (rolesOn(ctx)) {
     // Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
-    // item's repository decides (the table's `write`), read live, in place of levels and the owner
+    // item's repository decides (the table's need), read live, in place of levels and the owner
     // check. On a pass their rows name them (the owner keeps `owner:<id>@<door>`).
     const r = await decisionRole(ctx, caller.as ? 'adjust' : 'accept', user.id, item);
     if (!r.ok) throw await refuseRole(ctx, caller, await refusedActor(ctx, user.id, caller.door), item.id, r);
@@ -431,7 +431,7 @@ async function handleConsoleAccept(
   const owner = ctx.config.owner;
   if (on) {
     // 7. Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
-    // item's repository decides (the table's `write`), read live, in place of the owner check. The
+    // item's repository decides (the table's need), read live, in place of the owner check. The
     // item must still be one the owner may accept (`mayAccept`: a requester-coupled rule kept).
     if (!mayAccept(item, owner.id)) {
       const actor = await refusedActor(ctx, user.id, 'console');

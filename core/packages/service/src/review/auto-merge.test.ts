@@ -11,7 +11,7 @@
 //   guards (status checks, force-push and deletion blocks) is refused `branch-rules`.
 import { CODE_HEALTH_STATUS, DIFF_COVERAGE_STATUS, type EffectiveAutoMerge, type Store } from '@asf/api';
 import type { BranchRules } from '@asf/seams';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
 import { APP, effectiveConfig, type Harness, makeHarness, reviewBrief, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
@@ -220,6 +220,74 @@ d('decision 68: the auto-merge switch', () => {
         await tick();
         expect(h.forge.merges).toHaveLength(1);
         expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      });
+    });
+
+    // Decision 103: `triage` accepts and adjusts a plan, and no plan it shaped merges by itself.
+    describe('who shaped the plan (access.fromGitHub on)', () => {
+      const PERSON = 4343;
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+      async function planned(
+        roleName: 'triage' | 'write' | null,
+        by: 'accept' | 'adjust',
+        mode?: EffectiveAutoMerge['mode'],
+      ) {
+        if (mode) setPolicy({ ...DOCS, mode });
+        const current = h.config.current;
+        if (!current) throw new Error('no config');
+        h.config.current = { ...current, policy: { ...current.policy, access: { fromGitHub: true } } };
+        h.forge.setAccess(h.repo, PERSON, { permission: roleName === 'write' ? 'write' : 'read', roleName });
+        relax();
+        const w = await reviewed();
+        if (by === 'accept') {
+          const real = db.store.getBrief;
+          vi.spyOn(db.store, 'getBrief').mockImplementation(async (id) => {
+            const b = await real.call(db.store, id);
+            return b && id === w.run.briefId ? { ...b, acceptedBy: PERSON } : b;
+          });
+        } else {
+          await db.store.appendLog({
+            event: 'brief.adjusted',
+            data: { mode: 'triage', version: 1, sha256: 'a'.repeat(64) },
+            workItemId: w.run.workItemId,
+            runId: null,
+            stepId: null,
+            decision: 'ok',
+            reason: null,
+            actor: `person:${(await db.store.personId(PERSON)).id}@console`,
+          });
+        }
+        return w.run;
+      }
+
+      it.each([
+        ['accept', 'triage', 'low-risk'],
+        ['accept', 'triage', 'agent-reviewed'],
+        ['accept', null, 'low-risk'],
+        ['adjust', 'triage', 'low-risk'],
+        ['adjust', 'triage', 'agent-reviewed'],
+      ] as const)('%s by a person with %s, %s: refused not-accepted, nothing merged', async (by, role, mode) => {
+        const run = await planned(role, by, mode);
+        for (let i = 0; i < 3; i += 1) await tick();
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['not-accepted']);
+      });
+
+      it.each(['accept', 'adjust'] as const)('%s by a person with write: auto-merge goes on', async (by) => {
+        await planned('write', by);
+        await tick();
+        expect(h.forge.merges).toHaveLength(1);
+      });
+
+      it('an unreadable role merges nothing', async () => {
+        const run = await planned('write', 'accept');
+        h.forge.failReads(new Set(['permission']));
+        await tick();
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['not-accepted', 'data-unavailable']);
+        h.forge.failReads(new Set());
       });
     });
 

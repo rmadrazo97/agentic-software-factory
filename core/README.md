@@ -751,7 +751,9 @@ merges an item they did not ask for: GitHub's rules decide (decision 102). That 
 nobody asked for (an event item or one with no requester): "stay yours" below covers the decision
 actions only, so a write collaborator's approval of such an item on github.com counts like any
 other, and the self-review guard does not apply. Only onboarding items are never merged by the
-service. Check each app repo's ruleset and CODEOWNERS before you turn the switch on.
+service. Check each app repo's ruleset and CODEOWNERS before you turn the switch on. A plan that someone
+without write accepted or adjusted never merges by itself, in any auto-merge mode: a person with write
+merges it (decision 103).
 
 As merged today, some rows are not wired yet:
 - `request`, `retry`, `close`, `onboard`, `settings propose` and `whoami` still use the decision-60
@@ -803,8 +805,8 @@ As merged today, some rows are not wired yet:
    every console decision is `bad-nonce` until the console sends the
    person's token on `status` (plan item 16); nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
-   Before you merge it, check each repo's collaborators: everyone with write on an app's repo can
-   then decide on that app's items you asked for, and every writer on the control repo can request,
+   Before you merge it, check each repo's collaborators: everyone with triage on an app's repo can
+   then approve that app's plans, everyone with write can decide on its items, and every writer on the control repo can request,
    retry, close and onboard on any app.
 
 **What a person does.**
@@ -1803,7 +1805,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
   cancel, answer). The owner's level needs no forge read, so stopping never waits on GitHub. Host-team
   `levels` are no longer read: an old policy that sets them leaves only the owner acting, and with the
   switch on `levels` is refused. With the switch on, GitHub roles decide (§5.8). A person's run reads
-  their role on the app's repo at each step start, and without write the run waits
+  their role on the app's repo at each step start, and without triage the run waits
   (`waiting (level)`). A person acts as themselves after `factory login`. Every stored actor is an
   opaque ID (`person:<uuid>`).
 - **A client organisation.** With `deploy.organisation` the organisation is the account: its repos

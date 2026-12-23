@@ -1,16 +1,15 @@
 // GitHub sign-in, plan item 7: the decision gates read the action-to-role table, on the real store.
 // - Off (the default): nothing changes. The owner decides, anyone else is refused `not-owner`, and
 //   the forge is never asked for a role.
-// - On (`access.fromGitHub`): a verified person with `write` or above on the item's repository
-//   decides, on the CLI (their user token) and the console (the nonce, proof and token first). Their
-//   rows name their opaque ID. `read`, `triage`, no role and an unreadable role are refused, the row
+// - On (`access.fromGitHub`): a verified person with the table's role on the item's repository
+//   decides (`triage` for accept and adjust, else `write`), on the CLI (their user token) and the console (the nonce, proof and token first). Their
+//   rows name their opaque ID. `read`, no role and an unreadable role are refused, the row
 //   carries `access`, and nothing changes. The owner is judged the same way (fail closed).
 // - Plan item 15, on: a console decision's nonce must name its person (the token that asked
 //   `status`); one bound to nobody or to someone else is `bad-nonce`, before any role is read.
 import { ownerActor } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Caller } from '../context.js';
-import { acceptedForAutoMerge } from './auto-accept.js';
 import {
   cliPerson,
   closeDecisionWorld,
@@ -347,7 +346,7 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
     });
   });
 
-  it('decision 103, on, CLI: triage accepts a plan, counts for no auto-merge, and cannot cancel', async () => {
+  it('decision 103, on, CLI: triage accepts a plan and cannot cancel', async () => {
     await withRoles(async () => {
       holderRole('triage');
       const d = await drafted(w);
@@ -359,10 +358,7 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
         caller(),
       );
       expect(await w.db.store.getAcceptedBrief(d.item.id)).toMatchObject({ acceptedBy: HOLDER.id });
-      const run = await w.db.store.getActiveRun(d.item.id);
-      if (!run) throw new Error('no run');
-      expect(run.id).toBe(runId);
-      expect(await acceptedForAutoMerge(w.t.ctx, run)).toBe(false);
+      expect((await w.db.store.getActiveRun(d.item.id))?.id).toBe(runId);
     });
   });
 

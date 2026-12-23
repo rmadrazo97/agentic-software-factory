@@ -1,7 +1,7 @@
 // GitHub sign-in, plan item 7 (decision github-signin §5.5, §5.6): the decision gates read the
 // action-to-role table. With `access.fromGitHub` on, a decision (`accept`, `adjust`, `cancel`,
 // `answer`, and the chat routes that stand for them) is the act of whoever holds the role the table
-// names (`write`) on the repository of the item's app, read live from GitHub (`roleFor`, plan item 6),
+// names on the repository of the item's app, read live from GitHub (`roleFor`, plan item 6),
 // never cached. With the switch off (the default) nothing here is called: the gates keep the
 // configured-owner check, the forge is never asked for a role, and the owner stays the only decider.
 //
@@ -122,7 +122,7 @@ export type DecisionRoleItem = Pick<WorkItem, 'app' | 'route' | 'requesterId'> &
 
 /**
  * Reads `forgeId`'s role live on the item's repository and checks it against the table's need for
- * `action`. Call only while `rolesOn(ctx)`. A decision action's need is the app's `write`.
+ * `action`. Call only while `rolesOn(ctx)`. `accept` and `adjust` need the app's `triage` (decision 103), the others its `write`.
  * `cached`: a read that only shows what the decision would say (the review card, RV-6) may reuse an
  * answer at most 60 s old; a decision never passes it.
  */

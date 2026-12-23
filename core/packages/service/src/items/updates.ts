@@ -83,6 +83,7 @@ import { pastQuestionBackstop, QUESTION_ROUNDS_BACKSTOP } from '../intake/triage
 import { type DecisionWhy, type Fix, fixWhy } from '../plain/table.js';
 import { postStampedComment } from '../publish/stamp.js';
 // T-L3
+import { planWriters } from '../review/approvals.js';
 import { conflictFixOn } from '../review/conflict.js';
 // V1 plan, item 4
 import { failedText, handOverStateOf, handOverText } from '../review/hand-over.js';
@@ -624,7 +625,17 @@ async function handOverUpdate(
   const path = await reviewMergePath(d, { config, item, run });
   let person = path.kind === 'person' ? path.why : null;
   let approve = path.kind === 'approve';
-  if (path.kind === 'auto' && !['conflict', 'check-unfinished', 'merge-refused'].includes(why)) {
+  // Decision 103: neither the service nor an `/approve` ships a plan that a non-writer shaped.
+  const planRepo = repoOf(config, item.app);
+  if (person === null && config?.policy.access?.fromGitHub === true && d.forge && planRepo) {
+    const plan = await planWriters({ ...d, forge: d.forge }, run, planRepo);
+    if (plan === 'unreadable') return null;
+    if (plan === 'non-writer') {
+      person = 'plan-by-non-writer';
+      approve = false;
+    }
+  }
+  if (person === null && path.kind === 'auto' && !['conflict', 'check-unfinished', 'merge-refused'].includes(why)) {
     if (!refused || refused.headSha !== run.headSha) return null;
     // T-L3: no conflict fix is on, so nothing else says that it conflicts.
     const conflict = await conflictNow(d, config, item, run, refused.refusals);

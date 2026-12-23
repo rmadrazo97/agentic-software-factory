@@ -300,7 +300,7 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
 
   // Sign-in plan item 9: the host-team `levels` are gone. A person's own item (not the configured
   // owner's) starts only with `access.fromGitHub` on, and each step reads the accountable person's
-  // role on the item's app's repository live: `write` or above goes, anything else parks.
+  // role on the item's app's repository live: `triage` or above goes (decision 103), anything else parks.
   const PERSON = 4402;
 
   async function personRun(world: World): Promise<{ item: WorkItem; run: Run }> {
@@ -321,7 +321,7 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
     expect(refused.map((e) => (e.data as { check?: unknown }).check)).toContain('owner-mismatch');
   }, 30_000);
 
-  it("switch on: a person's own item runs while they hold write on the app's repo; lose it, the run waits", async () => {
+  it("switch on: a person's own item runs while they hold triage on the app's repo; without it the run waits", async () => {
     w = await makeWorld('levelpersonon');
     rolesOn(w);
     w.forge.setPermission(w.repo, PERSON, 'read');
@@ -329,8 +329,8 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'level' });
     expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
-    // Write on the app's repo: the tick reads it live and the run goes.
-    w.forge.setPermission(w.repo, PERSON, 'write');
+    // Triage on the app's repo: the tick reads it live and the run goes.
+    w.forge.setAccess(w.repo, PERSON, { permission: 'read', roleName: 'triage' });
     await w.run.module.tick?.(w.ctx);
     await w.run.worker.whenIdle();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
@@ -369,7 +369,7 @@ describe.skipIf(!hasDatabase)('the level re-read (3.5, identity 8)', () => {
     expect(await w.store.getRun(mine.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
   }, 30_000);
 
-  it("switch on: the owner's ordinary run reads their own role on the app's repo: write goes, else it waits", async () => {
+  it("switch on: the owner's ordinary run reads their own role on the app's repo: enough goes, else it waits", async () => {
     w = await makeWorld('levelowneron');
     rolesOn(w);
     w.forge.setPermission(w.repo, OWNER.id, 'read');

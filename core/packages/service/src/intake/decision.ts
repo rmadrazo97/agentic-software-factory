@@ -135,7 +135,7 @@ export async function cliOwnerOnly(
 ): Promise<Caller> {
   const workItemId = item.id;
   // Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
-  // item's repository decides (the table's `write`), read live. Off: the owner check below, unchanged.
+  // item's repository decides (the table's need), read live. Off: the owner check below, unchanged.
   if (rolesOn(ctx)) return cliRoleGate(ctx, action, caller, item);
   const owner = ctx.config.owner;
   // A verified person who is not the owner is never the owner, whatever the door's level check gave
@@ -226,7 +226,7 @@ export async function consoleOwnerProof(
   if (!nonceFitsPerson(taken.person, user.id, on)) throw await refuseNonceTaker(ctx, action, item.id, user.id);
   const owner = ctx.config.owner;
   // Sign-in plan item 7: with `access.fromGitHub` on, the verified person's GitHub role on the
-  // item's repository decides (the table's `write`), read live, in place of the owner check.
+  // item's repository decides (the table's need), read live, in place of the owner check.
   if (on) {
     const r = await decisionRole(ctx, action, user.id, item);
     if (!r.ok) {

@@ -41,7 +41,7 @@ import { prUrl } from '../intake/common.js';
 import { mayComment } from '../items/updates.js';
 import { trackerUpdatesOf } from '../items/updates-port.js';
 import { agentHoldsMerge, latestAgentRow } from './agent.js';
-import { fixByNonAdmin } from './approvals.js';
+import { fixByNonAdmin, planWriters } from './approvals.js';
 import { conflictFixOn } from './conflict.js';
 import { readDiff } from './diff.js';
 import { reviewKitNoticeNow } from './kit-notice.js';
@@ -131,6 +131,17 @@ export async function tryAutoMerge(
   if (config.policy.access?.fromGitHub === true && (await fixByNonAdmin(ctx, item.id, repo))) {
     await logRefused(ctx, run, pr.headSha, ['fix-by-non-admin'], notBuiltAutoMergeReport(), logOnce, mode);
     return 'refused';
+  }
+  // Decision 103: a plan that someone without `write` accepted or adjusted is merged by a person only,
+  // in any mode. An unreadable role holds the merge until it can be read.
+  if (config.policy.access?.fromGitHub === true) {
+    const plan = await planWriters(ctx, run, repo);
+    if (plan !== 'writers') {
+      const why = ['not-accepted', ...(plan === 'unreadable' ? (['data-unavailable'] as const) : [])] as const;
+      await logRefused(ctx, run, pr.headSha, why, notBuiltAutoMergeReport(), logOnce, mode);
+      if (plan === 'non-writer') await cannotAct('plan-by-non-writer');
+      return 'refused';
+    }
   }
   // Autonomy review fixes (C-M2): with the review agent on, its request for changes on this head
   // (a finding in `fixOn`) holds the merge in any mode, budget used or not: the owner decides.

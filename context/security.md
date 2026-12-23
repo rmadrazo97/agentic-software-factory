@@ -47,6 +47,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
   - Nobody has checked that the factory App's installation token gets the `user.permissions` booleans and the collaborator 204. If it does not, every role reads as none and the owner's own runs park.
   - A legacy control tree cannot set `access`, so it needs an OFS migration first.
   - Whether another account can sign in through a private sign-in App is untested, so keep the App public.
+  - Everyone with `triage` on an app's repo can approve its plans, which starts a run and spends its budget. `planWriters` (`review/approvals.ts`) keeps such a plan from merging without a person with `write` (decision 103).
   - Every existing collaborator with write on an app's repo can decide on that app's items the owner asked for the day the switch turns on, and every control-repo writer can request, retry, close and onboard on any app. Check the collaborator lists first.
 
 ## Solve before building these
