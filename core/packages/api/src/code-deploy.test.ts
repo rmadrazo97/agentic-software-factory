@@ -30,6 +30,17 @@ describe('CodeDeploySchema', () => {
     ).toBe(false);
   });
 
+  it('refuses the host half of the sandbox in code: both URLs and the key file', () => {
+    const sandbox = { adapter: 'e2b', templateId: 'tpl', templateDigest: 'b1', maxConcurrent: 1, mirrors: [] };
+    expect(CodeDeploySchema.safeParse({ ...slots, sandbox }).success).toBe(true);
+    for (const host of [
+      { e2bUrl: 'http://127.0.0.1:3000' },
+      { envdUrl: 'http://127.0.0.1:3002' },
+      { apiKeyPath: '/k/e2b' },
+    ])
+      expect(CodeDeploySchema.safeParse({ ...slots, sandbox: { ...sandbox, ...host } }).success).toBe(false);
+  });
+
   it('refuses a model key file in code', () => {
     expect(CodeDeploySchema.safeParse({ ...slots, modelKey: { file: '/k/m', secretRef: 'm' } }).success).toBe(false);
   });

@@ -208,6 +208,73 @@ export function renderSandboxNft(fw: SandboxFirewall): string {
   ].join('\n');
 }
 
+// ---- who may reach a microVM, and E2B itself ----
+
+export const SANDBOX_GUARD_TABLE = 'asf_sandbox_guard';
+
+/**
+ * The TCP ports E2B Embed 0.32.0 opens on every address of its host (fixed in its compose file):
+ * its API, dashboard, proxies and, on 5008, a control API without a login that starts and kills
+ * microVMs.
+ */
+export const E2B_HOST_PORTS = [3000, 3001, 3002, 3003, 5007, 5008, 5009, 5010, 5016, 5017, 5018, 5109] as const;
+
+export interface SandboxGuardInput {
+  /** As in `SandboxFirewallInput`. Default `e2b-`. */
+  interfacePrefix?: string;
+}
+
+/**
+ * E2B leaves the way into a microVM open: its envd port answers any user of the host, any container
+ * on a bridge and, since E2B lets the default interface forward to it, other machines. Its own
+ * ports answer the same callers. This table leaves what E2B and the service need:
+ * - into a microVM: connections of root on this host (E2B's orchestrator), and replies;
+ * - to E2B's ports: this host only (the service uses 127.0.0.1);
+ * - IPv6 from or to a microVM: nothing. E2B gives its microVMs none.
+ * Root on this host is not held back, and any user of this host still reaches E2B's ports.
+ */
+export interface SandboxGuard {
+  table: string;
+  interfaces: string;
+}
+
+/** The rule set around the microVMs. Pure. */
+export function sandboxGuard(input: SandboxGuardInput = {}): SandboxGuard {
+  const prefix = input.interfacePrefix ?? 'e2b-';
+  if (!PREFIX_RE.test(prefix)) throw new HostFirewallRefused(['interfacePrefix']);
+  return { table: SANDBOX_GUARD_TABLE, interfaces: `${prefix}*` };
+}
+
+/** The table as an `nft -f` file: deletes and recreates its own table only. */
+export function renderSandboxGuardNft(fw: SandboxGuard): string {
+  const to = `oifname "${fw.interfaces}"`;
+  return [
+    `table inet ${fw.table}`,
+    `delete table inet ${fw.table}`,
+    `table inet ${fw.table} {`,
+    '  chain guard_in {',
+    // Before address translation, as in `asf_sandbox_in`: after it a microVM's own TCP is for a port of E2B's.
+    '    type filter hook prerouting priority -150; policy accept;',
+    `    iifname "${fw.interfaces}" meta nfproto ipv6 drop  # a microVM has no IPv6`,
+    `    iifname != "lo" fib daddr type local tcp dport { ${E2B_HOST_PORTS.join(', ')} } drop  # E2B, from this host only`,
+    '  }',
+    '  chain guard_forward {',
+    '    type filter hook forward priority filter; policy accept;',
+    `    ${to} meta nfproto ipv6 drop`,
+    `    ${to} ct state established,related accept  # replies to the microVM`,
+    `    ${to} drop  # containers on a bridge, other machines, other microVMs`,
+    '  }',
+    '  chain guard_out {',
+    '    type filter hook output priority filter; policy accept;',
+    `    ${to} meta nfproto ipv6 drop`,
+    `    ${to} ct state established,related accept`,
+    `    ${to} meta skuid != 0 reject with icmpx type admin-prohibited  # only root (E2B's orchestrator) opens connections`,
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
 /** The ports the kernel hands out (`net.ipv4.ip_local_port_range`), as `EnvoyRunner` gets them. */
 export function parsePortRange(text: string): { first: number; last: number } {
   const m = /^\s*(\d{1,5})\s+(\d{1,5})\s*$/.exec(text);
@@ -290,7 +357,10 @@ function matchSignature(m: Obj): string {
   if (!isObj(left)) return '?';
   const meta = isObj(left.meta) ? left.meta.key : undefined;
   if (meta === 'skuid' && op === '==' && typeof right === 'number') return `uid=${right}`;
+  if (meta === 'skuid' && op === '!=' && typeof right === 'number') return `uid!=${right}`;
   if (meta === 'iifname' && op === '==' && typeof right === 'string') return `iif=${right}`;
+  if (meta === 'iifname' && op === '!=' && typeof right === 'string') return `iif!=${right}`;
+  if (meta === 'oifname' && op === '==' && typeof right === 'string') return `oif=${right}`;
   if (meta === 'nfproto' && op === '==' && right === 'ipv6') return 'nfproto=ipv6';
   if (isObj(left.ct) && left.ct.key === 'state') {
     const states = Array.isArray(right) ? right : [right];
@@ -323,6 +393,8 @@ function matchSignature(m: Obj): string {
       return `${protocol}.dport=${right}`;
     if (protocol === 'tcp' && field === 'dport' && op === '==' && isObj(right) && Array.isArray(right.range))
       return `tcp.dport=${right.range.join('-')}`;
+    if (protocol === 'tcp' && field === 'dport' && op === '==' && isObj(right) && Array.isArray(right.set))
+      return right.set.every((p) => typeof p === 'number') ? `tcp.dport-in=${[...right.set].sort().join(',')}` : '?';
   }
   return '?';
 }
@@ -336,10 +408,14 @@ function matchSignature(m: Obj): string {
 export function nftTableProblems(listing: unknown, expected: HostFirewall): string[] {
   return tableProblems(listing, {
     table: expected.table,
-    chain: 'envoy_out',
-    hook: 'output',
-    prio: 0,
-    rules: expected.rules.map((r) => expectedSignature(expected.uid, r)),
+    chains: [
+      {
+        chain: 'envoy_out',
+        hook: 'output',
+        prio: 0,
+        rules: expected.rules.map((r) => expectedSignature(expected.uid, r)),
+      },
+    ],
   });
 }
 
@@ -348,44 +424,82 @@ export function sandboxTableProblems(listing: unknown, fw: SandboxFirewall): str
   const from = `iif=${fw.interfaces} daddr=${fw.listenHost}`;
   return tableProblems(listing, {
     table: fw.table,
-    chain: 'sandbox_in',
-    hook: 'prerouting',
-    prio: -150,
-    rules: [
-      `${from} ct=established,related accept`,
-      `${from} tcp.dport=${fw.seatPort} drop`,
-      `${from} tcp.dport=${fw.ports.first}-${fw.ports.last} accept`,
-      `${from} drop`,
+    chains: [
+      {
+        chain: 'sandbox_in',
+        hook: 'prerouting',
+        prio: -150,
+        rules: [
+          `${from} ct=established,related accept`,
+          `${from} tcp.dport=${fw.seatPort} drop`,
+          `${from} tcp.dport=${fw.ports.first}-${fw.ports.last} accept`,
+          `${from} drop`,
+        ],
+      },
     ],
   });
 }
 
-function tableProblems(
-  listing: unknown,
-  expected: { table: string; chain: string; hook: string; prio: number; rules: string[] },
-): string[] {
+/** The same check for the table around the microVMs. */
+export function sandboxGuardTableProblems(listing: unknown, fw: SandboxGuard): string[] {
+  const to = `oif=${fw.interfaces}`;
+  const replies = `${to} ct=established,related accept`;
+  return tableProblems(listing, {
+    table: fw.table,
+    chains: [
+      {
+        chain: 'guard_in',
+        hook: 'prerouting',
+        prio: -150,
+        rules: [
+          `iif=${fw.interfaces} nfproto=ipv6 drop`,
+          `iif!=lo fib.daddr.type=local tcp.dport-in=${[...E2B_HOST_PORTS].sort().join(',')} drop`,
+        ],
+      },
+      { chain: 'guard_forward', hook: 'forward', prio: 0, rules: [`${to} nfproto=ipv6 drop`, replies, `${to} drop`] },
+      {
+        chain: 'guard_out',
+        hook: 'output',
+        prio: 0,
+        rules: [`${to} nfproto=ipv6 drop`, replies, `${to} uid!=0 reject`],
+      },
+    ],
+  });
+}
+
+interface ExpectedChain {
+  chain: string;
+  hook: string;
+  prio: number;
+  rules: string[];
+}
+
+function tableProblems(listing: unknown, expected: { table: string; chains: ExpectedChain[] }): string[] {
   const items = isObj(listing) && Array.isArray(listing.nftables) ? listing.nftables : null;
   if (!items) return ['the listing is not nft JSON'];
   const chains = items.filter(
     (i): i is { chain: Obj } => isObj(i) && isObj(i.chain) && i.chain.table === expected.table,
   );
-  const chain = chains.find((c) => c.chain.name === expected.chain);
   const problems: string[] = [];
-  if (!chain) return [`no chain ${expected.chain} in table ${expected.table}`];
-  if (chain.chain.hook !== expected.hook || chain.chain.type !== 'filter')
-    problems.push(`${expected.chain} is not an ${expected.hook} filter`);
-  if (chain.chain.prio !== undefined && chain.chain.prio !== expected.prio)
-    problems.push(`${expected.chain} runs at another priority`);
-  if (chains.length !== 1) problems.push('the table has other chains');
-  const live = items
-    .filter((i): i is { rule: Obj } => isObj(i) && isObj(i.rule) && i.rule.table === expected.table)
-    .map((i) => ruleSignature(i.rule.expr));
-  const want = expected.rules;
-  if (live.length !== want.length) problems.push(`${live.length} rules listed, ${want.length} generated`);
-  for (let i = 0; i < Math.max(live.length, want.length); i += 1) {
-    if (live[i] !== want[i]) {
-      problems.push(`rule ${i + 1} differs from the generated set (re-install the table)`);
-      break;
+  if (chains.length > expected.chains.length) problems.push('the table has other chains');
+  for (const { chain: name, hook, prio, rules: want } of expected.chains) {
+    const chain = chains.find((c) => c.chain.name === name);
+    if (!chain) {
+      problems.push(`no chain ${name} in table ${expected.table}`);
+      continue;
+    }
+    if (chain.chain.hook !== hook || chain.chain.type !== 'filter') problems.push(`${name} is not an ${hook} filter`);
+    if (chain.chain.prio !== undefined && chain.chain.prio !== prio) problems.push(`${name} runs at another priority`);
+    const live = items
+      .filter((i): i is { rule: Obj } => isObj(i) && isObj(i.rule) && i.rule.table === expected.table)
+      .filter((i) => i.rule.chain === name)
+      .map((i) => ruleSignature(i.rule.expr));
+    if (live.length !== want.length) problems.push(`${live.length} rules listed, ${want.length} generated`);
+    for (let i = 0; i < Math.max(live.length, want.length); i += 1) {
+      if (live[i] !== want[i]) {
+        problems.push(`rule ${i + 1} of ${name} differs from the generated set (re-install the table)`);
+        break;
+      }
     }
   }
   return problems;
@@ -410,6 +524,15 @@ export function checkSandboxFirewallTable(
 ): Promise<GuardResult> {
   const expected = sandboxFirewall(input);
   return checkTable(expected.table, (listing) => sandboxTableProblems(listing, expected), o);
+}
+
+/** The same for the table around the microVMs. */
+export function checkSandboxGuardTable(
+  input: SandboxGuardInput = {},
+  o: { nft?: string; timeoutMs?: number } = {},
+): Promise<GuardResult> {
+  const expected = sandboxGuard(input);
+  return checkTable(expected.table, (listing) => sandboxGuardTableProblems(listing, expected), o);
 }
 
 async function checkTable(

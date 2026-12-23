@@ -1457,6 +1457,16 @@ deploy:
                                              # every create then probes it from inside (refused if it answers)
 ```
 
+**Give this host to nothing else.** E2B Embed trusts everyone on its host: its port 5008 is a control
+API with no login that starts and kills microVMs, and as installed it answers on every address. So:
+- Keep other users, other services and other containers off the host.
+- Install the host tables of §8.4 step 4 before Embed runs anything for you: they close E2B's ports
+  to other machines and to containers on a bridge. E2B's dashboard (port 3001) then opens from the
+  host only: use `ssh -L 3001:127.0.0.1:3001 <host>`.
+- The tables do not hold back this host's own users, nor containers that share its network: over
+  loopback they still reach 5008, and through E2B's proxy (3002, 5007) every microVM's daemon, which
+  then asks for the microVM's token. Root on the host is trusted with everything.
+
 **Two settings of E2B Embed itself.** As installed (0.32.0) it refuses what the service asks for, so
 set both on the KVM host, in Embed's compose folder. The service cannot do it for you, and without
 them no run starts:
@@ -1470,7 +1480,7 @@ them no run starts:
      orchestrator:
        environment: { ALLOW_SANDBOX_INTERNAL_CIDRS: "10.0.0.1/32" }   # deploy.proxy.listenHost, always /32
    ```
-   It opens every port of that address, not only the proxy's; the host table of §8.4 step 4 closes
+   It opens every port of that address, not only the proxy's; the host tables of §8.4 step 4 close
    the others. Missing: every create is refused `e2b-proxy-unreachable`.
 2. *The lifetime.* The service asks for 4 hours, the backstop for a microVM nothing destroyed; Embed
    allows 1. Raise it (Embed's README, "Limits"), then restart Embed's `api`:
@@ -1533,19 +1543,30 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
    every proxy start, so a flushed or reloaded ruleset refuses the next start (`unguarded`):
    `factory status` shows the VM probe failing with `proxy-unguarded`, and no run starts. The
    per-start probe checks this host's addresses only; run `check` after any firewall change.
-4. On a host that runs microVMs, install the second table too: add `--listen-host` and `--seat-port`
-   (both from `deploy.proxy`) to the three commands of step 3. E2B lets a microVM reach the address
-   `listenHost`, not a port, so until the microVM's own firewall is up its seat listener and E2B's
-   control plane are open to it there. The table lets a microVM's interface reach `listenHost` only
-   on TCP ports the kernel hands out (`net.ipv4.ip_local_port_range`), where each run's proxy
-   listens, and never on `seatPort`:
+4. On a host that runs microVMs, install the two microVM tables too: add `--listen-host` and
+   `--seat-port` (both from `deploy.proxy`) to the three commands of step 3.
+   - `asf_sandbox_in`, what a microVM reaches here. E2B lets it reach the address `listenHost`, not a
+     port, so until the microVM's own firewall is up its seat listener and E2B's control plane are
+     open to it there. The table lets a microVM's interface reach `listenHost` only on TCP ports the
+     kernel hands out (`net.ipv4.ip_local_port_range`), where each run's proxy listens, and never on
+     `seatPort`.
+   - `asf_sandbox_guard`, who reaches a microVM and E2B. As installed, any user of the host, any
+     container on a bridge and any machine that can route through the host reach a microVM's own
+     daemon (port 49983), and E2B's ports answer on every address of the host. With the table only
+     root on this host (E2B's orchestrator) opens connections into a microVM, E2B's twelve ports
+     answer this host only, and no IPv6 passes from or to a microVM.
+
    ```bash
    sudo scripts/envoy-firewall.sh install --uid 990 --listen-host 10.0.0.1 --seat-port 7470
    sudo scripts/envoy-firewall.sh check   --uid 990 --listen-host 10.0.0.1 --seat-port 7470
    ```
    It finds microVMs by interface name, `e2b-*`: pass `--sandbox-if` when you set Embed's
-   `NETWORK_VETH_PREFIX`. Nothing checks this table before a run (the service has no right to read
-   it), so run `check` after a reboot or a firewall change. A service of your own that listens on a
+   `NETWORK_VETH_PREFIX`. **These tables do not survive a reboot**, and neither does Envoy's: the
+   script loads them into the running kernel only. E2B starts again by itself after a reboot, so its
+   ports are open to your network until you run `install` again. Unlike Envoy's table, nothing
+   checks these two before a run (the service has no right to read them), so runs go on without them:
+   run `install` and `check` after every reboot and firewall change, or load what `print` writes from
+   your nftables service. A service of your own that listens on a
    port of that range and on every address stays reachable until the microVM's own firewall is up.
 5. Inbound: Envoy's listeners accept any source that can reach `listenHost`. Bind it to an address
    only the microVMs and the seat box reach (a host-only bridge), never a LAN address: on a LAN
@@ -1630,7 +1651,10 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    sudo -E env "PATH=$PATH" ENVOY_BIN=/opt/asf/envoy/1.34.1/envoy \
      pnpm conformance --adapter e2b --proxy envoy --config ~/.config/asf/service.yaml --probes probes.json
    ```
-   It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
+   It needs the host tables of §8.4 step 4: three of its cases connect to a microVM from outside, as
+   a user of the host that is not root, from a container on Docker's bridge and from another machine
+   (a network namespace, taken down again), and each must be refused. Docker may pull the
+   container's image, one that E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
    E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
    skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
    Every case that failed or did not run is named above the counts. It cannot pass yet: Envoy does

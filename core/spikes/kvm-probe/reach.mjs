@@ -1,8 +1,8 @@
-// Probe only: reach.sh from every vantage point, without and with the candidate rule, then E2B under it.
-import { readFileSync, writeFileSync } from 'node:fs';
+// Probe only: reach.sh from every vantage point, without and with the asf_sandbox_guard, then E2B under it.
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { makeSandboxCa } from '../../packages/proxy/dist/ca.js';
-import { createE2bSandbox, LOCKDOWN_BIN } from '../../packages/sandbox-e2b/dist/index.js';
+import { LOCKDOWN_BIN } from '../../packages/sandbox-e2b/dist/index.js';
 import { create, host, hostAddressOf, kill, now, run, sh, templateByName } from './lib.mjs';
 
 const [, , ip, configPath] = process.argv;
@@ -31,47 +31,15 @@ const from = async (label) => {
   console.log(`== another microVM (own firewall not up), ${label}\n${(await sh(third.conn, s, 'root', 60_000)).out}`);
   await kill(third.id);
 };
+host('nft delete table inet asf_sandbox_guard');
 reach(['ask', 'no rule'], { GUESTS });
 await from('no rule');
-reach(['rule']);
-reach(['ask', 'candidate rule'], { GUESTS });
-await from('candidate rule');
+console.log(host(process.env.INSTALL_TABLES));
+reach(['ask', 'asf_sandbox_guard'], { GUESTS });
+await from('asf_sandbox_guard');
 await kill(open.id);
 await kill(locked.id);
 
-console.log('== E2B and the service under the rule');
-const work = `
-import { createE2bSandbox } from '${here}../../packages/sandbox-e2b/dist/index.js';
-import { tarFromFiles } from '${here}../../packages/seams/dist/tar.js';
-import { readFileSync } from 'node:fs';
-const { deploy, proxy } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-const sb = await createE2bSandbox(deploy, { owner: 'conformance' });
-for (let i = 0; i < 3; i++) {
-  const t0 = Date.now();
-  const h = await sb.create('reach', 's' + i, { proxy });
-  await sb.putFiles(h, tarFromFiles({ 'a.txt': 'works' }), 'worktree');
-  const t1 = Date.now();
-  const r = await sb.exec(h, { argv: ['/bin/sh', '-c', 'cat a.txt'], env: { PATH: '/usr/bin:/bin' }, cwdRel: 'worktree', timeoutMs: 20000 }).catch((e) => ({ stdout: e.message }));
-  await sb.destroy(h);
-  console.log('uid', process.getuid(), 'create', t1 - t0, 'ms; exec:', r.stdout.trim());
-}
-`;
-writeFileSync('/tmp/work.mjs', work, { mode: 0o644 });
-const asUser = (uid) => {
-  const dir = `/tmp/as-${uid}`;
-  host(`install -d -m 700 -o ${uid} ${dir}; install -m 600 -o ${uid} ${deploy.sandbox.apiKeyPath} ${dir}/key`);
-  const conf = { deploy: { ...deploy, sandbox: { ...deploy.sandbox, apiKeyPath: `${dir}/key` } }, proxy: { url: `http://${ip}:40080`, caPem } };
-  writeFileSync(`${dir}/c.json`, JSON.stringify(conf));
-  host(`chown ${uid} ${dir}/c.json`);
-  const kvm = host('stat -c %g /dev/kvm');
-  const pre = uid === 0 ? [] : ['setpriv', `--reuid=${uid}`, `--regid=${host(`id -g ${uid}`)}`, `--groups=${kvm}`];
-  const [cmd, ...args] = [...pre, process.execPath, '/tmp/work.mjs', `${dir}/c.json`];
-  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000 });
-  console.log(r.stdout + r.stderr.slice(0, 800));
-};
-asUser(0);
-asUser(Number(host('id -u runner')));
-console.log(host('nft list table inet asf_guest_in'));
-console.log(host(`ps -eo uid,comm,args | grep -E 'orchestrator|client-proxy|/api' | grep -v grep | cut -c1-90 | sort -u | head -12`));
+console.log(host('nft list table inet asf_sandbox_guard'));
 reach(['teardown']);
 process.exit(0);

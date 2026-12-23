@@ -1,5 +1,5 @@
 #!/bin/bash
-# Probe only: who reaches a microVM's ports on this host. reach.sh setup | ask <label> | rule | teardown
+# Probe only: who reaches a microVM's ports on this host. reach.sh setup | ask <label> | teardown
 # Needs root. GUESTS="name=ip=id ..." for ask.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,10 +48,6 @@ case $1 in
       printf '%-30s host ports: ' "$w"
       ${who[$w]} sh -c "$ask" sh $(for p in 22 $E2B_PORTS; do echo "$HOST_IP:$p"; done)
     done
-    ;;
-  rule)
-    sed "s/E2B_PORTS/$(echo $E2B_PORTS | tr ' ' ',')/" "$here/guest-in.nft" | nft -f -
-    nft list table inet asf_guest_in
     ;;
   teardown)
     docker rm -f probe-host probe-bridge >/dev/null

@@ -9,6 +9,17 @@ export interface HttpFailure {
   response?: { headers?: Record<string, string | number | undefined>; data?: unknown };
 }
 
+/**
+ * A body the network cut short. `status` 500, as Octokit gives a network failure, so it reads as one;
+ * its text is fixed (the body may be half a token).
+ */
+export class CutAnswer extends ForgeError {
+  readonly status = 500;
+  constructor() {
+    super('unavailable', 'GitHub: the answer was cut off');
+  }
+}
+
 export function isHttpFailure(e: unknown): e is HttpFailure {
   return typeof e === 'object' && e !== null && typeof (e as { status?: unknown }).status === 'number';
 }

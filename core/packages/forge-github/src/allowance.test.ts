@@ -80,10 +80,25 @@ describe('GitHubAllowance', () => {
   it('a short limit pauses nothing when a role read (no retries) meets it, whichever way GitHub names it', async () => {
     const { w, ask, reset } = world();
     const role = { retries: 0 };
-    for (const headers of [{ 'retry-after': '60' }, reset(30_000), {}] as Record<string, string>[]) {
-      expect(await ask(429, headers, role)).toBe(429);
+    for (const [headers, ms] of [
+      [() => ({ 'retry-after': '60' }), 60_000],
+      [() => reset(30_000), 30_000],
+      [() => ({}), 60_000],
+    ] as [() => Record<string, string>, number][]) {
+      expect(await ask(429, headers(), role)).toBe(429);
       expect(await ask(200)).toBe(200);
+      // The next role reads are not asked until it ends, but for another installation they are.
+      w.now += ms - 1000;
+      const asked = w.asked;
+      expect(await ask(200, {}, role)).toBe(429);
+      expect(w.asked).toBe(asked);
+      expect(await ask(200, {}, { ...role, owner: 'other' })).toBe(200);
+      w.now += 1000;
+      expect(await ask(200, {}, role)).toBe(200);
     }
+    // A reset already past (this clock is ahead) stops nothing.
+    expect(await ask(429, reset(-5_000), role)).toBe(429);
+    expect(await ask(200, {}, role)).toBe(200);
     expect(w.log).toEqual([]);
     // Any other call's refusal pauses as before, and so does a longer limit.
     for (const [headers, o] of [

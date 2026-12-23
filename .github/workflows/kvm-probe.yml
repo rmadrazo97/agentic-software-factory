@@ -35,7 +35,7 @@ jobs:
   conformance:
     name: E2B Embed microVMs behind Envoy
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
@@ -88,6 +88,12 @@ jobs:
       - name: E2B Embed
         run: TEAM_API_KEY=$(cat "$E2B_KEY_FILE") scripts/conformance-host/install-embed.sh up "$LISTEN_HOST"
 
+      - name: Host firewall, as a deployment installs it (README 8.4)
+        run: |
+          for cmd in install check; do
+            sudo env "PATH=$PATH" scripts/envoy-firewall.sh "$cmd" --uid "$ENVOY_UID" --listen-host "$LISTEN_HOST" --seat-port 7470
+          done
+
       - name: Step template (build.sh)
         run: |
           export PATH="/opt/conformance/e2b-cli/node_modules/.bin:$PATH"
@@ -96,12 +102,6 @@ jobs:
             ASF_HARNESS_VERSION=$HARNESS_VERSION ASF_HARNESS_SHA256=$HARNESS_SHA256 \
             ASF_HARNESS_BINARY=/opt/conformance/claude \
             packages/sandbox-e2b/template/build.sh
-
-      - name: Host firewall, as a deployment installs it (README 8.4)
-        run: |
-          for cmd in install check; do
-            sudo env "PATH=$PATH" scripts/envoy-firewall.sh "$cmd" --uid "$ENVOY_UID" --listen-host "$LISTEN_HOST" --seat-port 7470
-          done
 
       - name: Conformance fixture (README 8.8)
         run: |
@@ -121,38 +121,70 @@ jobs:
           timeout 5 bash -c "exec 3<>/dev/tcp/$SEAT_BOX_IP/22" # the runner's own sshd stands in here
 
       - name: Who reaches a microVM's ports
-        timeout-minutes: 16
+        timeout-minutes: 12
         run: |
+          echo "INSTALL_TABLES=cd $PWD && scripts/envoy-firewall.sh install --uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470 && nft -f /opt/conformance/conf/envoy.nft" >>"$GITHUB_ENV"
+          export INSTALL_TABLES="cd $PWD && scripts/envoy-firewall.sh install --uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470 && nft -f /opt/conformance/conf/envoy.nft"
           sudo env "PATH=$PATH" sh -c 'nohup node scripts/conformance-host/listeners.mjs "$@" >/tmp/l2.log 2>&1 &' sh "$LISTEN_HOST:40080"
-          sudo modprobe act_mirred cls_matchall cls_flower sch_ingress || true
           sudo -E env "PATH=$PATH" E2B_PORTS="3000 3001 3002 3003 5007 5008 5009 5010 5016 5017 5018 5109" \
             node spikes/kvm-probe/reach.mjs "$LISTEN_HOST" /opt/conformance/conf/service.yaml
-          sudo pkill -f 'listeners.mjs 10.0.0.1:40080' || true
+
+      - name: File capabilities, IPv6, internet on
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: sudo -E env "PATH=$PATH" node spikes/kvm-probe/hardening.mjs "$LISTEN_HOST"
+
+      - name: The three outside cases with the host rule removed (each must fail)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: |
+          sudo nft delete table inet asf_sandbox_guard
+          sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
+            pnpm exec vitest run --config vitest.workspace.ts --project @asf/service packages/service/src/conformance.real.test.ts -t 'from outside,' --reporter=verbose 2>&1 | grep -E 'outside|Tests |Error' || true
+          ip netns list | grep -c asf-outside || true
+          sudo iptables -S FORWARD | grep -c asf-out0 || true
+          sudo env "PATH=$PATH" bash -c "$INSTALL_TABLES"
 
       - name: E2B's own smoke test, under the rule
         if: ${{ !cancelled() }}
-        run: |
-          sudo nft list table inet asf_guest_in | head -3
-          cd "$EMBED_DIR" && docker compose --profile test run --rm --quiet-pull smoke 2>&1 | sed -E 's/e2b_[0-9A-Za-z]+/[key]/g' | tail -15
+        run: cd "$EMBED_DIR" && docker compose --profile test run --rm --quiet-pull smoke 2>&1 | sed -E 's/e2b_[0-9A-Za-z]+/[key]/g' | tail -1
 
-      - name: A template build, under the rule
+      - name: A template build that downloads packages, under the rule
         if: ${{ !cancelled() }}
         run: |
           export PATH="/opt/conformance/e2b-cli/node_modules/.bin:$PATH"
           export E2B_API_URL=http://127.0.0.1:3000 E2B_SANDBOX_URL=http://127.0.0.1:3002
-          mkdir -p /tmp/tb && printf 'FROM %s\nRUN echo built > /built\n' "$TEMPLATE_BASE" >/tmp/tb/Dockerfile
-          E2B_API_KEY=$(sudo cat "$E2B_KEY_FILE") timeout 400 e2b template create under-rule --path /tmp/tb --dockerfile Dockerfile >/tmp/tb.log 2>&1; echo "template create: exit $?"; grep -iE 'finished|error' /tmp/tb.log | head -5
+          mkdir -p /tmp/tb && printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends jq && jq --version\n' "$TEMPLATE_BASE" >/tmp/tb/Dockerfile
+          r=0; E2B_API_KEY=$(sudo cat "$E2B_KEY_FILE") timeout 400 e2b template create under-rule --path /tmp/tb --dockerfile Dockerfile >/tmp/tb.log 2>&1 || r=$?
+          echo "template create: exit $r"; grep -iE 'finished|error|jq-1|Fetched' /tmp/tb.log | head -8
 
-      - name: Conformance, under the rule
+      - name: E2B restarted, under the rule
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          limits() { (cd "$EMBED_DIR" && docker compose exec -T postgres psql -U postgres -Atc 'SELECT max_length_hours FROM public.project_limits'); }
+          work() { sudo -E env "PATH=$PATH" node "$PWD/spikes/kvm-probe/work.mjs" "$LISTEN_HOST" /opt/conformance/conf/service.yaml 0 "$(id -u runner)"; }
+          check() { sudo env "PATH=$PATH" scripts/envoy-firewall.sh print --uid "$ENVOY_UID" --listen-host "$LISTEN_HOST" --seat-port 7470 >/dev/null; sudo nft list table inet asf_sandbox_guard | grep -cE 'drop|reject'; }
+          echo "== before"; check; limits; work
+          (cd "$EMBED_DIR" && docker compose --progress quiet restart && docker compose --progress quiet up -d --wait)
+          echo "== after restart"; check; limits; work
+          (cd "$EMBED_DIR" && docker compose --progress quiet down && docker compose --progress quiet up -d --wait)
+          echo "== after down and up"; check; limits; work
+          sudo pkill -f "listeners.mjs $LISTEN_HOST:40080" || true
+
+      - name: Official conformance
         if: ${{ !cancelled() }}
         run: |
           sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
             --config /opt/conformance/conf/service.yaml --probes /opt/conformance/conf/probes.json \
             --out "$RUNNER_TEMP/conformance.txt"
 
-      - name: The rule's counters
+      - name: The rule's state
         if: ${{ !cancelled() }}
-        run: sudo nft list table inet asf_guest_in
+        run: |
+          sudo nft list table inet asf_sandbox_guard
+          ip netns list | grep asf-outside || echo "no namespace left"
+          sudo iptables -S FORWARD | grep asf-out0 || echo "no forward rule left"
 
       - name: Logs of E2B Embed
         if: ${{ !cancelled() }}

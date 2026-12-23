@@ -4,6 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { GitHubAllowance } from './allowance.js';
 import { GitHubForge, ROLE_READ_AGAIN_MS, ROLE_READ_TIMEOUT_MS } from './forge.js';
 
 const REPO = { owner: 'owner', name: 'app' };
@@ -25,6 +26,8 @@ describe('role reads against a GitHub that hangs', () => {
   let trouble: (step: Step, id: number) => 'hang' | 'body' | number | null;
   /** Seconds a 429 asks to wait. */
   let retryAfter: number;
+  /** How far the adapter's allowance clock runs ahead (ms): a limit ends without the wait. */
+  let ahead: number;
   const unhandled: unknown[] = [];
   const onUnhandled = (e: unknown) => void unhandled.push(e);
 
@@ -33,6 +36,7 @@ describe('role reads against a GitHub that hangs', () => {
     asked = [];
     trouble = () => null;
     retryAfter = 3;
+    ahead = 0;
     unhandled.length = 0;
     process.on('unhandledRejection', onUnhandled);
     server = createServer(answer);
@@ -94,6 +98,7 @@ describe('role reads against a GitHub that hangs', () => {
   const forge = (throttle = true) =>
     new GitHubForge({
       throttle,
+      allowance: new GitHubAllowance(undefined, () => Date.now() + ahead),
       appId: 1,
       privateKey,
       mirrorRoot: '/nonexistent',
@@ -255,7 +260,8 @@ describe('role reads against a GitHub that hangs', () => {
     fail(1, 429);
     expect((await ended(f.permission(REPO, 1))).how).toBe('rate-limited');
     expect(checks()).toBe(1);
-    // GitHub's own no.
+    // GitHub's own no, once the limit has ended.
+    ahead = 4_000;
     fail(1, 404);
     expect(await f.permission(REPO, 1)).toEqual({ permission: 'read', roleName: null });
     await nothingOpen();
@@ -269,9 +275,28 @@ describe('role reads against a GitHub that hangs', () => {
     const other = await ended(f.collaborators(REPO));
     expect(other.how).toEqual({ people: [], more: false });
     expect(other.ms).toBeLessThan(2_500);
+    ahead = 4_000;
     retryAfter = 600;
     expect((await ended(f.permission(REPO, 1))).how).toBe('rate-limited');
     expect((await ended(f.collaborators(REPO))).how).toBe('rate-limited');
+    await nothingOpen();
+  }, 20_000);
+
+  it('role reads that follow a short limit are refused without asking until it ends; other calls go through', async () => {
+    const f = forge();
+    expect(await f.permission(REPO, 1)).toEqual(READER);
+    asked = [];
+    trouble = () => 429;
+    // Ten parked runs, swept five times, one read after the other.
+    for (let i = 0; i < 50; i += 1) {
+      expect((await ended(f.permission(REPO, 100 + (i % 10)))).how).toBe('rate-limited');
+    }
+    expect(asked).toEqual(['/user/100']);
+    trouble = () => null;
+    expect(await f.collaborators(REPO)).toEqual({ people: [], more: false });
+    expect((await ended(f.permission(REPO, 101))).how).toBe('rate-limited');
+    ahead = 4_000;
+    expect(await f.permission(REPO, 101)).toEqual(READER);
     await nothingOpen();
   }, 20_000);
 });
