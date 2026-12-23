@@ -1019,6 +1019,13 @@ export async function startService(
       },
       authorizeCall: (who, action) => authorizeDoorCall({ people, factory, ownerId: config.owner.id }, who, action),
       rolesOn: () => factory.current()?.policy.access?.fromGitHub === true,
+      // Nothing is applied between start and the first good read of the control repository, which may be
+      // a whole outage: then the switch is what the last applied configuration stored.
+      consoleNeedsPerson: () => {
+        const applied = factory.current();
+        if (applied) return applied.policy.access?.fromGitHub === true;
+        return options.startedWith?.settings?.accessFromGitHub === true;
+      },
       // Sign-in plan item 8: run control and reads by a verified person read the role table (switch on only).
       roleGate: createRoleGate({
         reader: roleReaderOf(ctx),

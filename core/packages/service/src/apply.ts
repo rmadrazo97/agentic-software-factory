@@ -626,7 +626,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
           controlRepo: deps.controlRepo,
           commit,
           modelMap: v.config.models.tiers,
-          appliedSettings: v.settings as Record<string, unknown>,
+          appliedSettings: storedSettings(v.settings, v.config),
           actor: 'service',
         });
       } catch (e) {
@@ -762,6 +762,15 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       return inFlight;
     },
   };
+}
+
+/**
+ * What an OFS apply stores: the code half and, only while it is on, `access.fromGitHub`, for a restart
+ * that cannot read the control repository (`main.ts` `consoleNeedsPerson`). Off: the code half alone.
+ */
+function storedSettings(settings: AppliedSettings, config: EffectiveConfig): Record<string, unknown> {
+  const on = config.policy.access?.fromGitHub === true;
+  return { ...settings, ...(on ? { accessFromGitHub: true } : {}) };
 }
 
 /** plan-ofs WP7a: an applied code half's `operations` (`{}` when the tree sets none). */

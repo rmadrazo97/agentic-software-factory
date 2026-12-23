@@ -1179,6 +1179,51 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
     }
   }, 180_000);
 
+  it('an apply stores `access.fromGitHub` while it is on, nothing while it is off; neither waits for a restart', async () => {
+    expect(await init()).toBe(0);
+    const repo: Repo = { owner: CONTROL.owner, name: 'factory-control-switch' };
+    const tree = Object.fromEntries([...walk()].map(([p, t]) => [`.factory/${p}`, t]));
+    await forge.addRepo(repo, { ...tree, '.github/CODEOWNERS': `* @${OWNER.login}\n` });
+    const d = await freshDatabase('ofs_apply_switch');
+    dbs.push(d);
+    const st = await openStore({ databaseUrl: d.url, poolMax: 2 });
+    stores.push(st);
+    const stored = async () => (await st.getFactoryFormat()).appliedSettings as Record<string, unknown>;
+    const restarted = async () =>
+      createAppliedConfig({
+        controlRepo: repo,
+        forge,
+        spec,
+        store: st,
+        log: quiet,
+        packSource: packSource(),
+        host: async () => HostConfigSchema.parse(hostYaml({ controlRepo: `${repo.owner}/${repo.name}` })),
+        startedWith: { format: 'ofs', settings: await stored() },
+      });
+    const { stringify } = await import('yaml');
+    const turn = (on: boolean) => {
+      const doc = parse(tree['.factory/factory.yaml'] as string);
+      doc['x-asf'].policy = { ...(doc['x-asf'].policy ?? {}), access: { fromGitHub: on } };
+      return forge.pushAs(repo, 'main', { authorId: OWNER.id, files: { '.factory/factory.yaml': stringify(doc) } });
+    };
+    expect(await (await restarted()).refresh()).toMatchObject({ applied: true });
+    const off = await stored();
+    expect(off).not.toHaveProperty('accessFromGitHub');
+    await turn(true);
+    const on = await restarted();
+    expect(await on.refresh()).toMatchObject({ applied: true, problems: [] });
+    expect(on.current()?.policy.access).toEqual({ fromGitHub: true });
+    expect(await stored()).toEqual({ ...off, accessFromGitHub: true });
+    expect(on.restartNeeded()).toEqual([]);
+    const again = await restarted();
+    await again.refresh();
+    expect(again.restartNeeded()).toEqual([]);
+    await turn(false);
+    expect(await again.refresh()).toMatchObject({ applied: true });
+    expect(await stored()).toEqual(off);
+    expect(again.restartNeeded()).toEqual([]);
+  }, 180_000);
+
   it('S26 rulesets (§7.7, WP7d): weaker live protection refuses a new commit and keeps the last valid one; restored, the same commit applies', async () => {
     expect(await init()).toBe(0);
     const repo: Repo = { owner: CONTROL.owner, name: 'factory-control-rulesets' };

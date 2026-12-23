@@ -15,6 +15,7 @@ import {
   ApiError,
   createApiClient,
   DOOR_HEADER,
+  type EffectiveConfig,
   type HttpActionName,
   OPTIONAL_ACTIONS,
   type Repo,
@@ -194,6 +195,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       raise?: StartOptions['raise'];
       log?: ServiceLogger;
       consoleApiToken?: string;
+      startedWith?: StartOptions['startedWith'];
     } = {},
   ) =>
     startService(
@@ -216,6 +218,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         store,
         log: o.log ?? quiet,
         ...(o.raise ? { raise: o.raise } : {}),
+        ...(o.startedWith ? { startedWith: o.startedWith } : {}),
       },
     );
   const cli = (s: RunningService) => createApiClient({ baseUrl: s.apiUrl, apiToken: TOKEN, door: { kind: 'cli' } });
@@ -252,6 +255,42 @@ describe.skipIf(!baseUrl)('startService', () => {
       body: '{}',
     });
     expect(mcp.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('a restart that cannot read the control repo keeps the last applied `access.fromGitHub` for the console’s unnamed reads', async () => {
+    const consoleApiToken = randomBytes(32).toString('base64url');
+    const rule = async (path: string, token: string) => {
+      const res = await fetch(`${svc?.apiUrl}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: '{}',
+      });
+      return ((await res.json()) as { error?: { rule?: string } }).error?.rule ?? res.status;
+    };
+    // The stubs answer `stub`: the call reached its handler.
+    for (const [settings, unnamed] of [
+      [{ accessFromGitHub: true as const }, 'sign-in-again'],
+      [{}, 'stub'],
+    ] as const) {
+      forge.readProtected = async () => Promise.reject(new Error('down'));
+      svc = await start({ consoleApiToken, startedWith: { format: 'ofs', settings } });
+      expect(svc.ctx.factory.current()).toBeNull();
+      expect(await rule('/v1/status', consoleApiToken)).toBe(unnamed);
+      expect(await rule('/v1/config', consoleApiToken)).toBe(200);
+      expect(await rule('/v1/whoami', consoleApiToken)).toBe(200);
+      expect(await rule('/v1/status', TOKEN)).toBe('stub');
+      // Once a configuration is applied, its own switch decides, whatever the last one said.
+      const factory = svc.ctx.factory;
+      for (const [access, now] of [
+        [{}, 'stub'],
+        [{ access: { fromGitHub: true } }, 'sign-in-again'],
+      ] as const) {
+        factory.current = () => ({ apps: {}, policy: access }) as unknown as EffectiveConfig;
+        expect(await rule('/v1/status', consoleApiToken)).toBe(now);
+      }
+      await svc.stop();
+      svc = null;
+    }
   });
 
   it('health reports Postgres, the harness pin and the VM probe', async () => {

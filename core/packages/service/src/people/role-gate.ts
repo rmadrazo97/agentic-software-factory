@@ -195,6 +195,15 @@ export function roleReadIsLive(action: RoleAction, input: unknown): boolean {
   );
 }
 
+/**
+ * Whether the call only reads, so a recent check of its person's token will do (`token-checks.ts`).
+ * Anything not named here is checked fresh. `ask` is: a question spends the model budget.
+ */
+export function readsOnly(action: RoleAction, input: unknown): boolean {
+  if (action === 'whoami') return true;
+  return isRunReadRoleAction(action) && action !== 'ask' && !roleReadIsLive(action, input);
+}
+
 /** The level handlers still read off `Caller.person`: the owner `ship`, `write` and above `build`. */
 function levelOf(forgeId: number, ownerId: number, role: GitHubRole | null): ActingPerson['level'] {
   if (forgeId === ownerId) return 'ship';

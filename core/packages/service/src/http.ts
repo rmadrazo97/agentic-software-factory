@@ -83,8 +83,15 @@ import {
 } from './context.js';
 import { HEALTHZ_PATH } from './health.js';
 import type { ActingPerson } from './launch-context.js';
-import { type AppVisibility, isRunReadRoleAction, type RoleGate, type RoleGateResult } from './people/role-gate.js';
+import {
+  type AppVisibility,
+  isRunReadRoleAction,
+  type RoleGate,
+  type RoleGateResult,
+  readsOnly,
+} from './people/role-gate.js';
 import type { RoleGateRefused } from './people/role-refusal.js';
+import { createTokenChecks, withinWait } from './people/token-checks.js';
 import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE } from './schema-behind.js';
 import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
 
@@ -341,6 +348,14 @@ export interface HttpApiOptions {
    */
   rolesOn?: () => boolean;
   /**
+   * Whether a call with the console's token must name its signed-in person: `access.fromGitHub` of
+   * the applied configuration or, while none is applied (a restart that cannot read the control
+   * repository), of the last one applied. While true, that token alone reaches `CONSOLE_KEY_ALONE`
+   * only, and the console's reads take a person's token as checked for up to 60 s
+   * (`people/token-checks.ts`). False: as before the switch. Absent: `rolesOn`.
+   */
+  consoleNeedsPerson?: () => boolean;
+  /**
    * Sign-in plan item 8: while `rolesOn()` is true, a run-control or read action, or (switch-on
    * sweep) `request`, `retry`, `close` or `onboard` (`RUN_READ_ROLE_ACTIONS`), that names a verified
    * person is judged by that person's GitHub role
@@ -358,7 +373,23 @@ export interface HttpApiOptions {
   onRoleRefused?: (r: RoleGateRefused) => Promise<void>;
   /** How long a stop waits on the forge (user check, then the owner's role read) before it falls back (ms; default 5000). */
   ownerStopRoleWaitMs?: number;
+  /** How long a console read waits on the forge's check of its person's token (ms; default 5000). */
+  readTokenWaitMs?: number;
 }
+
+/**
+ * What the console's token alone still reaches while the console must name its person: `config` and
+ * `whoami`, which it needs before anyone signs in, and the decisions, whose body carries the
+ * person's token for their handler to verify. Every other action, a new one included, is refused.
+ */
+export const CONSOLE_KEY_ALONE: ReadonlySet<RoleAction> = new Set<RoleAction>([
+  'config',
+  'whoami',
+  'accept',
+  ...OWNER_DECISION_ACTIONS,
+  'approve',
+  'requestChanges',
+]);
 
 /** Sign-in plan item 7: the decisions whose handlers read the role table while `access.fromGitHub` is on. */
 export const ROLE_GATED_DECISIONS: readonly HttpActionName[] = OWNER_DECISION_ACTIONS;
@@ -370,21 +401,8 @@ export type DoorAuthorization =
 
 /** Sign-in plan item 8: how long the owner's own signed-in stop waits on GitHub's role read. */
 const OWNER_STOP_ROLE_WAIT_MS = 5_000;
-
-/** `p`'s value, or `timeout` when it has not settled within `ms` (the late result is dropped). */
-async function withinWait<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<'timeout'>((resolve) => {
-    timer = setTimeout(() => resolve('timeout'), ms);
-  });
-  // A rejection after the wait is dropped, never unhandled.
-  p.catch(() => {});
-  try {
-    return await Promise.race([p, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+/** How long a console read waits on the check of its person's token. */
+const READ_TOKEN_WAIT_MS = 5_000;
 
 /**
  * Stop actions the owner's door token may always take, whatever the forge says (v0.1 §12: stopping
@@ -551,6 +569,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       throw new ApiError('refused', 'you hold a role on some apps only: name the app or the item', 'role-some-apps');
     return o.roleGate.filter(action, out, visible);
   }
+  const consoleNeedsPerson = (): boolean => (o.consoleNeedsPerson ?? o.rolesOn)?.() === true;
+  const tokenChecks = createTokenChecks(async (token) => {
+    if (!o.verifyUser) throw new ApiError('unavailable', 'person sign-in is not wired on this door', 'user-token');
+    return o.verifyUser(token);
+  });
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
 
   /**
@@ -559,15 +582,26 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
    * expired) falls back to the owner's door token, which may stop everything by itself: stopping
    * never waits on the forge or on a sign-in. Any other action, and every action on the console door
    * (its token is no person's credential), refuses: `unavailable`, or `unauthorized` for the token.
+   * `asked` is the action itself and its input (`name` may be the one it levels as): a console read
+   * may use a recent check (`consoleNeedsPerson`); everything else asks the forge now.
    */
-  async function userOf(token: string | undefined, name: HttpActionName, door: HttpDoor): Promise<VerifiedUser | null> {
+  async function userOf(
+    token: string | undefined,
+    name: HttpActionName,
+    door: HttpDoor,
+    asked: { action: RoleAction; input: unknown },
+  ): Promise<VerifiedUser | null> {
     if (token === undefined) return null;
     if (!o.verifyUser) throw new ApiError('unavailable', 'person sign-in is not wired on this door', 'user-token');
     try {
       // A stop waits on the forge at most a short while (a GitHub that hangs): then as an outage.
       const stop = STOP_ACTIONS.includes(name) && door !== 'console';
-      const verified = o.verifyUser(token);
-      const u = stop ? await withinWait(verified, o.ownerStopRoleWaitMs ?? OWNER_STOP_ROLE_WAIT_MS) : await verified;
+      const recent = door === 'console' && consoleNeedsPerson() && readsOnly(asked.action, asked.input);
+      const u = recent
+        ? await tokenChecks.read(token, o.readTokenWaitMs ?? READ_TOKEN_WAIT_MS)
+        : stop
+          ? await withinWait(o.verifyUser(token), o.ownerStopRoleWaitMs ?? OWNER_STOP_ROLE_WAIT_MS)
+          : await o.verifyUser(token);
       if (u === 'timeout') throw new Error('the forge did not answer in time');
       if (!Number.isSafeInteger(u.id) || u.id <= 0)
         throw new ApiError('unauthorized', 'the user token was refused', 'user-token');
@@ -575,6 +609,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     } catch (e) {
       if (e instanceof ApiError) throw e;
       const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
+      if (code === 'bad-token') tokenChecks.forget(token);
       // The console door (2026-12-16): the console's token is no person's credential: no fallback.
       if (STOP_ACTIONS.includes(name) && door !== 'console') {
         o.log.warn(code === 'bad-token' ? 'http.user_refused_stop' : 'http.user_unverified_stop', { action: name });
@@ -613,6 +648,12 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     if (door === 'console' && user === null && (CONSOLE_SIGNED_IN_ACTIONS as readonly string[]).includes(name)) {
       o.log.info('http.person_refused', { action: name, door, rule: 'sign-in-again' });
       throw new ApiError('refused', `sign in on the console to ${name}`, 'sign-in-again');
+    }
+    // The console's token is no person's credential: with the switch on (or last known on), a read that
+    // names nobody is refused here, so no console fault can show the owner's view to someone signed out.
+    if (door === 'console' && user === null && consoleNeedsPerson() && !CONSOLE_KEY_ALONE.has(role?.action ?? name)) {
+      o.log.info('http.person_refused', { action: role?.action ?? name, door, rule: 'sign-in-again' });
+      throw new ApiError('refused', 'sign in on the console to see this', 'sign-in-again');
     }
     // signin 0.2: the CLI's token alone is no person; a decision names its signed-in person (in the
     // header, or, for accept-mode `adjust`, in its body's `userToken`, which its handler verifies).
@@ -769,10 +810,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        await callerFor(door, 'status', await userOf(userToken, 'status', door), {}, false, {
-          action: 'status',
-          input: { key },
-        });
+        const asked = { action: 'status' as const, input: { key } };
+        await callerFor(door, 'status', await userOf(userToken, 'status', door, asked), {}, false, asked);
         const view = ItemVisualsViewSchema.safeParse(await readVisuals(key as string, door));
         if (!view.success) {
           o.log.error('http.bad_output', { action: 'visuals' });
@@ -832,10 +871,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const caller = await callerFor(door, 'status', await userOf(userToken, 'status', door), {}, false, {
-          action: 'status',
-          input: { key },
-        });
+        const asked = { action: 'status' as const, input: { key } };
+        const user = await userOf(userToken, 'status', door, asked);
+        const caller = await callerFor(door, 'status', user, {}, false, asked);
         const view = ExplainViewSchema.safeParse(await readExplain(key as string, door));
         if (!view.success) {
           o.log.error('http.bad_output', { action: 'explain' });
@@ -903,10 +941,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
         // signin 0.2: an accept-mode `adjust` names its person in its body (verified by its handler).
         const bodyPerson = name === 'adjust' && (input.data as { mode?: unknown }).mode === 'accept';
-        const called = await callerFor(door, name, await userOf(userToken, name, door), {}, bodyPerson, {
-          action: name,
-          input: input.data,
-        });
+        const asked = { action: name, input: input.data };
+        const user = await userOf(userToken, name, door, asked);
+        const called = await callerFor(door, name, user, {}, bodyPerson, asked);
         // AU-1: the CLI's agent-session marker, an honesty signal read on `request` only.
         const caller =
           name === 'request' && req.headers[AGENT_SHELL_HEADER] === '1' ? { ...called, agentShell: true } : called;
@@ -1273,9 +1310,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         }
         // plan-ofs WP7c: the CLI's agent-session marker (any value) refuses `settingsPropose`.
         const agentShell = req.headers[AGENT_SHELL_HEADER] !== undefined;
+        const user = teamCall ? null : await userOf(userToken, 'status', door, { action: name, input: req.body });
         const out = teamCall
           ? await runOptional(name, door, req.body, null, {}, true)
-          : await runOptional(name, door, req.body, await userOf(userToken, 'status', door), {}, false, agentShell);
+          : await runOptional(name, door, req.body, user, {}, false, agentShell);
         o.log.info('http.ok', { action: name, door });
         return reply.code(200).type('application/json').send(out);
       } catch (e) {

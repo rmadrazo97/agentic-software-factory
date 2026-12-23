@@ -802,9 +802,7 @@ As merged today, some rows are not wired yet:
 6. Restart the console so it reads the secret file (it reads it once at start).
 7. **Last, and not yet:** merge `access.fromGitHub: true` in the control repo's policy. Do not merge
    it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
-   Among them: the console still reads without a person; the console does not show a person's roles;
-   every console decision is `bad-nonce` until the console sends the
-   person's token on `status` (plan item 16); nobody has checked that the factory App's
+   Among them: the console does not show a person's roles; nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
    Before you merge it, check each repo's collaborators: everyone with write on an app's repo can
    then decide on that app's items you asked for, and every writer on the control repo can request,

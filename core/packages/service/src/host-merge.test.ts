@@ -84,6 +84,12 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     expect(mergeHostConfig(host(), APPLIED, HOME)).toEqual(legacy);
   });
 
+  it('the stored `access.fromGitHub` changes nothing in the start config', () => {
+    expect(mergeHostConfig(host(), { ...APPLIED, accessFromGitHub: true }, HOME)).toEqual(
+      mergeHostConfig(host(), APPLIED, HOME),
+    );
+  });
+
   it('SA/RV H-1: reviewApp and identityApp.slug go across as service.yaml has them', async () => {
     const apps = {
       identityApp: { clientId: 'Iv23liIDENTITY', slug: 'octo-signin' },
