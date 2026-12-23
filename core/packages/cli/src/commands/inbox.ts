@@ -26,9 +26,9 @@ export async function whoamiCommand(deps: CliDeps, client: ApiClient, o: { json?
     deps.io.out(JSON.stringify(w, null, 2));
     return EXIT.ok;
   }
-  // Sign-in [13]: with `access.fromGitHub` on, also the GitHub sign-in on this computer. The
-  // service's answer names no repo role yet, so the lines say roles are not read here.
-  const extra = (await accessSwitch(deps)) ? await whoamiSignInLines(deps) : [];
+  // Sign-in [13]: with `access.fromGitHub` on, also the GitHub sign-in on this computer and the
+  // person's GitHub roles.
+  const extra = (await accessSwitch(deps)) ? await whoamiSignInLines(deps, w.roles) : [];
   deps.io.out([renderWhoami(w), ...extra].join('\n'));
   return EXIT.ok;
 }

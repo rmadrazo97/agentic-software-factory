@@ -10,7 +10,7 @@ import type { SecretStore } from './deps.js';
 import { GITHUB_AUTHORIZATIONS_URL, readAccessSwitch } from './person.js';
 import { main } from './program.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
-import { briefView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
+import { briefView, configView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
 import { readCachedUserToken } from './user-token.js';
 
 const HOUR = 3600_000;
@@ -102,7 +102,7 @@ describe('the switch is read from the config answer', () => {
     expect(await readAccessSwitch({ config: async () => ({ access: { fromGitHub: true } }) as never })).toBe(true);
   });
 
-  it("today's config answer carries no access, so the real reader keeps the switch off", async () => {
+  it('a config answer with no access (the switch off): the real reader keeps the switch off', async () => {
     await setUp();
     delete t.deps.readAccessSwitch;
     t.server.on('whoami', () => whoamiAnswer);
@@ -222,7 +222,7 @@ describe('with access.fromGitHub on', () => {
     expect(switchReads).toBe(reads);
   });
 
-  it('whoami adds the sign-in on this computer and says roles are not read yet; never a token', async () => {
+  it('whoami adds the sign-in on this computer and the GitHub roles of the answer; never a token', async () => {
     await setUp({ on: true });
     t.server.on('whoami', () => whoamiAnswer);
     expect(await t.run('whoami')).toBe(0);
@@ -231,10 +231,46 @@ describe('with access.fromGitHub on', () => {
     expect(await t.run('whoami')).toBe(0);
     const out = t.stdout();
     expect(out).toContain('GitHub sign-in on this computer: kept in the keychain, refreshed without asking');
-    expect(out).toContain('roles: GitHub repo roles are not read by this CLI yet');
+    // An older service: no `roles` in its answer.
+    expect(out).toContain('GitHub roles: this service does not send them');
+    t.server.on('whoami', () => ({
+      ...whoamiAnswer,
+      roles: { factory: null, apps: [{ app: 'web', role: 'write' as const }], unreadable: true as const },
+    }));
+    expect(await t.run('whoami')).toBe(0);
+    expect(t.stdout()).toContain('GitHub roles: control repo none · apps web write');
+    expect(t.stdout()).toContain('GitHub could not be read for every repo just now');
     expect(out).not.toContain('ghu_');
     expect(out).not.toContain('ghr_');
     expect(t.server.callsOf('whoami').at(-1)?.userToken).toBe('ghu_person1');
+  });
+});
+
+describe('with access.fromGitHub on as the service says it, and GitHub down', () => {
+  it('the owner’s kill and pause still go: an expired sign-in that cannot be refreshed is not carried', async () => {
+    await setUp({ on: true });
+    expect(await t.run('login')).toBe(0);
+    // Each a new command (one process each), with the real reader on the answer the service sends.
+    delete t.deps.readAccessSwitch;
+    t.server.on('config', () => ({ ...configView(), access: { fromGitHub: true } }));
+    t.clock.advance(9 * HOUR);
+    let refreshes = 0;
+    const real = t.deps.fetch ?? fetch;
+    t.deps.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (!String(url).startsWith('https://github.com/')) return real(url, init);
+      refreshes += 1;
+      throw new Error('GitHub is down');
+    }) as typeof fetch;
+    t.server.on('kill', () => ({ cancelled: [], paused: false, killedLiveStep: false }));
+    t.server.on('pause', () => ({ paused: true }));
+    expect(await main(['kill', 'ASF-9'], { ...t.deps })).toBe(0);
+    expect(await main(['pause'], { ...t.deps })).toBe(0);
+    expect(refreshes).toBe(2);
+    for (const name of ['kill', 'pause'] as const) {
+      expect(t.server.callsOf(name).map((c) => c.userToken)).toEqual([undefined]);
+    }
+    // The sign-in is kept for when GitHub is back.
+    expect(kept.size).toBe(1);
   });
 });
 
