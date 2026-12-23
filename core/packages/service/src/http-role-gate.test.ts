@@ -39,6 +39,8 @@ let refusedFails: boolean;
 let levelRefuses: boolean;
 /** The persons the gate made an opaque ID for. */
 let personsMade: number[];
+/** The service log's warnings. */
+let warned: { event: string; rule?: unknown }[];
 
 const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
   request: { key: 'WEB-2', state: 'created' },
@@ -89,6 +91,7 @@ beforeEach(async () => {
   refusedFails = false;
   levelRefuses = false;
   personsMade = [];
+  warned = [];
   api = createHttpApi({
     apiToken: TOKEN,
     consoleApiToken: CONSOLE_TOKEN,
@@ -97,7 +100,7 @@ beforeEach(async () => {
       if (refusedFails) throw new Error('log down');
     },
     owner: OWNER,
-    log: quiet,
+    log: { ...quiet, warn: (event, fields) => warned.push({ event, ...(fields?.rule ? { rule: fields.rule } : {}) }) },
     verifyUser: async (t) => {
       if (t === 'ghu_hang') return new Promise(() => {});
       if (t === 'ghu_alice') return ALICE;
@@ -215,6 +218,57 @@ describe('sign-in plan item 8: run control and reads read the role table', () =>
     expect(calls.every((c) => c.caller.actor === `owner:${OWNER.id}@cli` && c.caller.user === undefined)).toBe(true);
     expect(roleReads).toEqual([]);
     expect(asked).toEqual([]);
+  });
+
+  describe('switch on: a role too low for a stop, or none, on the control repository', () => {
+    const STOPS = [
+      ['kill', { all: true }],
+      ['kill', { app: 'web' }],
+      ['kill', { key: 'WEB-1' }],
+      ['pause', {}],
+    ] as const;
+
+    it.each(['write', 'read', null] as const)(
+      '%s: the owner’s own signed-in stop goes, as the door token’s',
+      async (r) => {
+        rolesOn = true;
+        roles = { control: r };
+        for (const [name, body] of STOPS) {
+          expect((await send(name, body, 'ghu_owner')).status, JSON.stringify(body)).toBe(200);
+        }
+        expect(calls.map((c) => [c.name, c.caller.actor, c.caller.person])).toEqual(
+          STOPS.map(([name]) => [name, `owner:${OWNER.id}@cli`, undefined]),
+        );
+        expect(warned.map((w) => w.event)).toEqual(Array(4).fill('http.role_refused_stop'));
+        expect(warned[0]?.rule).toBe(r === null ? 'role-none' : 'role-too-low');
+        // It went through: no `decision.refused` row.
+        expect(refused).toEqual([]);
+        // Not a stop: `resume` stays gated for the owner.
+        expect((await send('resume', {}, 'ghu_owner')).status).toBe(422);
+      },
+    );
+
+    it.each(['write', 'read', null] as const)(
+      '%s: anyone else’s stop is refused, and so is the owner’s on the console',
+      async (r) => {
+        rolesOn = true;
+        roles = { control: r };
+        for (const [name, body] of STOPS) {
+          for (const [user, token] of [
+            ['ghu_alice', TOKEN],
+            ['ghu_alice', CONSOLE_TOKEN],
+            ['ghu_owner', CONSOLE_TOKEN],
+          ] as const) {
+            const out = await send(name, body, user, token);
+            expect(out.status, `${user} ${JSON.stringify(body)}`).toBe(422);
+            expect(out.json.error?.rule).toMatch(/^role-(none|too-low)$/);
+          }
+        }
+        expect(calls).toEqual([]);
+        expect(warned).toEqual([]);
+        expect(refused).toHaveLength(12);
+      },
+    );
   });
 
   it('switch on: the in-process invoker (MCP) is gated and cut the same way', async () => {

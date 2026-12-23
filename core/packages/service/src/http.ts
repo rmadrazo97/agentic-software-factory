@@ -648,13 +648,18 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       o.rolesOn?.() === true &&
       isRunReadRoleAction(role.action)
     ) {
-      // The owner's own stop never waits on GitHub (§5.5): roles unreadable, or not read within a
-      // short wait (a GitHub that hangs), it goes as the door token's.
+      // The owner's own stop never depends on GitHub (§5.5): roles unreadable, not read within a
+      // short wait (a GitHub that hangs), or read and too low (or none), it goes as the door token's,
+      // which may stop everything by itself. Anyone else's stop, and the console's, needs the role.
       const ownerStop = user.id === o.owner.id && STOP_ACTIONS.includes(name) && door !== 'console';
       const checked = o.roleGate.check(user.id, role.action, role.input);
       const g = ownerStop ? await withinWait(checked, o.ownerStopRoleWaitMs ?? OWNER_STOP_ROLE_WAIT_MS) : await checked;
       if (ownerStop && (g === 'timeout' || (!g.ok && g.refusal.rule === 'role-unreadable'))) {
         o.log.warn('http.role_unreadable_stop', { action: name });
+        return base;
+      }
+      if (ownerStop && g !== 'timeout' && !g.ok) {
+        o.log.warn('http.role_refused_stop', { action: name, rule: g.refusal.rule });
         return base;
       }
       if (g === 'timeout') throw new ApiError('unavailable', 'GitHub roles could not be read; nothing was done');
