@@ -29,6 +29,21 @@ if ! [[ $port =~ ^[0-9]{1,5}$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; 
   exit 2
 fi
 
+envd_port=49983
+
+# 0. Connection tracking, before anything else. It starts with the first rule that uses it, and
+# envd's open connection (the one this script's own result goes back on) is older than that: the
+# kernel would first see it from this side, call the reply NEW, and step 3 would drop it until the
+# host sends a keepalive (28 s). So start it now, write a little, and go on once a reply has
+# matched as ESTABLISHED. Accepting policies are still in place here; step 3 flushes both rules.
+iptables -I INPUT -p tcp --dport "$envd_port" -m conntrack --ctstate ESTABLISHED -j ACCEPT
+iptables -I OUTPUT -p tcp --sport "$envd_port" -m conntrack --ctstate ESTABLISHED -j ACCEPT
+for _ in {1..40}; do
+  echo tracking
+  sleep 0.05
+  [ "$(iptables -nvxL OUTPUT 1 | awk '{ print $1 }')" = 0 ] || break
+done
+
 # 1. The per-sandbox CA.
 ca=/usr/local/share/ca-certificates/asf-proxy.crt
 umask 022
@@ -47,7 +62,6 @@ rm -f /etc/resolv.conf
 chmod 0444 /etc/resolv.conf
 
 # 3. The firewall. Rules first, then the DROP policies, so envd's own connection survives.
-envd_port=49983
 for t in iptables ip6tables; do
   "$t" -F
   "$t" -X
