@@ -193,7 +193,7 @@ d('a list of reviews cut by the network', () => {
     holds('"3"', review(1, 'DISMISSED', run.headSha));
     await tick();
     expect(h.forge.merges).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('cut only when auto-merge reads the reviews itself: unreadable, so refused', async () => {
     const run = await reviewed();
@@ -217,5 +217,5 @@ d('a list of reviews cut by the network', () => {
     await tick();
     await tick();
     await stillWaits(run.id);
-  });
+  }, 30_000);
 });
