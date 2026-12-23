@@ -37,7 +37,6 @@ import {
   ReviewCardReviewSchema,
   type ReviewIfApprove,
   type Run,
-  ShaSchema,
   type VerifiedUser,
   type WorkItem,
 } from '@asf/api';
@@ -51,7 +50,7 @@ import { classify, judgeApprovals, latestByAuthor, type Requester, readRules, re
 import { neverMerged } from './merge.js';
 import { isUndoRun } from './needs-person.js';
 import { receivedReviews } from './poller.js';
-import { ciChecks, ciState, fixBudget, fixCountsOf, reviewAction } from './rules.js';
+import { ciChecks, ciState, fixBudget, fixCountsOf, readableReviews, reviewAction } from './rules.js';
 
 export type ReviewCardCtx = Pick<ServiceContext, 'config' | 'factory' | 'forge' | 'store' | 'log'>;
 
@@ -107,10 +106,8 @@ export async function reviewCard(
     ctx.log.warn('review.card_unreadable', { runId: run.id });
     throw new ApiError('unavailable', 'GitHub could not be read; try again');
   }
-  // As the poller reads them: a review with no readable commit or author approves or asks nothing.
-  reviews = reviews.filter(
-    (r) => ShaSchema.safeParse(r.commitSha).success && Number.isSafeInteger(r.authorId) && r.authorId > 0,
-  );
+  // As the poller reads them.
+  reviews = readableReviews(reviews);
   const on = rolesOn(ctx);
   const can = await canOf(ctx, config, item, user);
   const handled = await receivedReviews(ctx, run.id);
@@ -216,7 +213,7 @@ export async function roundOf(
   };
 }
 
-/** The card's history: approve and request-changes reviews the forge described fully, newest first. */
+/** The card's history: approve and request-changes reviews, none dismissed, the forge described fully, newest first. */
 function history(reviews: readonly Review[], headSha: string): ReviewCardReview[] {
   const out: ReviewCardReview[] = [];
   for (const r of [...reviews].sort((a, b) => b.id - a.id)) {

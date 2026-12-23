@@ -463,6 +463,15 @@ export class GitHubEmulator {
     ]);
   }
 
+  /** GitHub's `PUT .../reviews/{id}/dismissals`: only the state changes; the original one is not kept on the review. */
+  dismissReview(repo: Repo, n: number, id: number): void {
+    const r = this.repoOf(repo)
+      .reviews.get(n)
+      ?.find((x) => x.id === id);
+    if (!r) throw new Error('no such review');
+    r.state = 'DISMISSED';
+  }
+
   /** `completedAt` defaults to now for a completed run; `appId` to GitHub Actions' (S-L6). Returns its ID. */
   addCheckRun(
     repo: Repo,

@@ -45,6 +45,7 @@ forgeContract('FakeForge', async () => {
     arrangeReview: async (n, r) => {
       forge.addReview(repo, n, r);
     },
+    arrangeDismissal: async (n, id) => forge.dismissReview(repo, n, id),
     arrangeDraft: async (n, draft) => {
       forge.setDraft(repo, n, draft);
     },

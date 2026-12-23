@@ -436,6 +436,17 @@ export class FakeForge implements Forge {
     return review;
   }
 
+  /** Dismisses review `id` in place, as GitHub does: its ID, author, commit and body stay. */
+  dismissReview(repo: Repo, n: number, id: number): void {
+    const review = this.state(repo)
+      .reviews.get(n)
+      ?.find((r) => r.id === id);
+    if (review?.state !== 'approved' && review?.state !== 'changes_requested') {
+      throw new Error('no approve or request-changes review to dismiss');
+    }
+    review.state = 'dismissed';
+  }
+
   /** Sets a check run (CI) on a commit. */
   setCheck(repo: Repo, sha: string, name: string, status: ForgeCheckStatus): void {
     const s = this.state(repo);
@@ -789,6 +800,7 @@ export class FakeForge implements Forge {
     }
     const rules = s.rules.get(s.defaultBranch) ?? OPEN_RULES;
     if (rules.requiresPR) {
+      // A dismissed review stays its author's latest: it neither approves nor blocks.
       const latest = new Map<number, Review>();
       for (const rv of s.reviews.get(n) ?? []) if (rv.state !== 'commented') latest.set(rv.authorId, rv);
       const approvers = [...latest.values()].filter(
@@ -817,7 +829,7 @@ export class FakeForge implements Forge {
     return { sha };
   }
 
-  /** The owner's latest non-comment review of `n` is `approved`, on `headSha`. */
+  /** The owner's latest non-comment review of `n` is `approved` (not dismissed since), on `headSha`. */
   private ownerApprovedHead(s: RepoState, n: number, headSha: string): boolean {
     let latest: Review | undefined;
     for (const rv of s.reviews.get(n) ?? []) {

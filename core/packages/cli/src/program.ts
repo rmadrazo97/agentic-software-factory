@@ -80,6 +80,7 @@ import { vmToolchainSyncCommand } from './commands/vm.js';
 import { type Connection, connect, withPersonDecisions } from './connect.js';
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT, type ExitCode } from './errors.js';
+import { signedInHere } from './person.js';
 import { line } from './render.js';
 import { createTopDown } from './topdown.js';
 
@@ -341,6 +342,16 @@ export function buildProgram(
     }
     return conn;
   };
+  /**
+   * `kill` and `pause`: a stop never fails or waits because of GitHub. With a GitHub sign-in kept on
+   * this computer they go on the door token alone: no refresh, no keychain read, and in the service no
+   * token check and no role read. That token may already stop everything, so this grants nothing; the
+   * run log names the owner's door, not the person. With none kept, as every other command.
+   */
+  const stopApi = async (): Promise<Connection> => {
+    if (conn === null && (await signedInHere(deps))) conn = td.connection(await connect(deps, { anonymous: true }));
+    return api();
+  };
   const run =
     <A extends unknown[]>(fn: (...args: A) => Promise<ExitCode>) =>
     async (...args: A): Promise<void> => {
@@ -549,14 +560,14 @@ export function buildProgram(
     .option('--all', 'pause and end the live step')
     .action(
       run(async (key: string | undefined, o: { all?: boolean; app?: string }) =>
-        killCommand(deps, (await api()).client, key, o),
+        killCommand(deps, (await stopApi()).client, key, o),
       ),
     );
 
   program
     .command('pause')
     .description('Stop starting runs (a live step runs on)')
-    .action(run(async () => pauseCommand(deps, (await api()).client)));
+    .action(run(async () => pauseCommand(deps, (await stopApi()).client)));
 
   program
     .command('resume')

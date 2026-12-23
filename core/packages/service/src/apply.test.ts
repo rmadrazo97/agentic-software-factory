@@ -523,6 +523,15 @@ describe('GH-107: the config pack view carries packs.core git and path', () => {
     expect(ConfigViewSchema.parse(on).remoteMcp).toEqual({ text: false, write: true });
   });
 
+  it('GitHub sign-in F1: access.fromGitHub served only while the applied policy turns it on; no key otherwise', async () => {
+    expect(Object.hasOwn(await viewOf(null), 'access')).toBe(false);
+    expect(Object.hasOwn(await viewOf(null, {}, { decisionDoors: ['cli'] }), 'access')).toBe(false);
+    // The other `access` switch alone does not turn it on.
+    expect(Object.hasOwn(await viewOf(null, {}, { access: { remoteDecisions: true } }), 'access')).toBe(false);
+    const on = await viewOf(null, {}, { decisionDoors: ['cli'], access: { fromGitHub: true, remoteDecisions: true } });
+    expect(ConfigViewSchema.parse(on).access).toEqual({ fromGitHub: true });
+  });
+
   it('no applied pack: null, as before', async () => {
     expect((await viewOf(null)).pack).toBeNull();
   });

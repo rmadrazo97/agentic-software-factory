@@ -865,6 +865,8 @@ export async function buildConfigView(
           },
         }
       : {}),
+    // GitHub sign-in F1: `access.fromGitHub`, served only while it is on. Absent, as before: off.
+    ...(cfg?.policy?.access?.fromGitHub === true ? { access: { fromGitHub: true } } : {}),
     // GH-115 part 1: the effective decision doors and where they come from (default or policy).
     decisionDoors: {
       doors: decisionDoorsOf(cfg),

@@ -108,7 +108,7 @@ describe('checks', () => {
 
 describe('reviews', () => {
   const base = { id: 80, user: { id: 1001 }, commit_id: 'a'.repeat(40), body: 'Here is the body for the review.' };
-  it('maps states; dismissed reads as commented; drafts and ghosts are dropped', () => {
+  it('maps states; dismissed is its own state; drafts and ghosts are dropped', () => {
     expect(mapReview({ ...base, state: 'APPROVED' })).toEqual({
       id: 80,
       authorId: 1001,
@@ -118,7 +118,13 @@ describe('reviews', () => {
     });
     expect(mapReview({ ...base, state: 'CHANGES_REQUESTED' })?.state).toBe('changes_requested');
     expect(mapReview({ ...base, state: 'COMMENTED' })?.state).toBe('commented');
-    expect(mapReview({ ...base, state: 'DISMISSED' })?.state).toBe('commented');
+    expect(mapReview({ ...base, state: 'DISMISSED' })).toEqual({
+      id: 80,
+      authorId: 1001,
+      state: 'dismissed',
+      commitSha: 'a'.repeat(40),
+      body: 'Here is the body for the review.',
+    });
     expect(mapReview({ ...base, state: 'PENDING' })).toBeNull();
     expect(mapReview({ ...base, state: 'APPROVED', user: null })).toBeNull();
     expect(mapReview({ ...base, state: 'APPROVED', commit_id: null, body: null })).toMatchObject({
