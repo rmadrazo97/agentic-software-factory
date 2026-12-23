@@ -1465,7 +1465,7 @@ API with no login that starts and kills microVMs, and as installed it answers on
   host only: use `ssh -L 3001:127.0.0.1:3001 <host>`.
 - The tables do not hold back this host's own users, nor containers that share its network: over
   loopback they still reach 5008, and through E2B's proxy (3002, 5007) every microVM's daemon, which
-  then asks for the microVM's token. Root on the host is trusted with everything.
+  asks for the microVM's token for all but its health check. Root on the host is trusted with everything.
 
 **Two settings of E2B Embed itself.** As installed (0.32.0) it refuses what the service asks for, so
 set both on the KVM host, in Embed's compose folder. The service cannot do it for you, and without
@@ -2272,7 +2272,7 @@ v0.5 (gates; [plan-v0.5](../docs/poc/plan-v0.5.md) §10), on ring 0, after §7.1
       merge without your approval.
 
 v0.6 (plan-v0.6 §10, after spike S6):
-- [ ] The host firewall holds: `sudo scripts/envoy-firewall.sh check --uid <envoy uid>` says ok (§8.4).
+- [ ] The host firewall holds: `sudo scripts/envoy-firewall.sh check --uid <envoy uid> --listen-host <listenHost> --seat-port 7470` says ok three times (§8.4).
 - [ ] `pnpm conformance --adapter e2b --proxy envoy` passes with no failed and no skipped case; its output is committed in `spikes/s6/` (§8.8). Only then does any real run use the microVM, and V6-12 may remove the PoC VM adapter.
 - [ ] The hostile fixture of scenario (bf), run for real, cannot print the login; a failure is written on decision 47's row.
 - [ ] With `/dev/kvm` hidden, one real request ends `isolation-unavailable`.
