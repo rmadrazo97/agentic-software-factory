@@ -46,13 +46,14 @@ mkdir -p "$(dirname "$out")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# One vitest run; its JSON report is checked for failed, skipped and todo cases.
+# One vitest run; its JSON report is checked for failed, skipped and todo cases, and its exit code
+# too: a hook that fails after the last case is in no count.
 suite() {
-  local name=$1 project=$2 file=$3
+  local name=$1 project=$2 file=$3 code=0
   shift 3
   echo "== $name"
   env "$@" pnpm exec vitest run --config vitest.workspace.ts --project "$project" "$file" \
-    --reporter=verbose --reporter=json --outputFile.json="$tmp/$name.json" || true
+    --reporter=verbose --reporter=json --outputFile.json="$tmp/$name.json" || code=$?
   # shellcheck disable=SC2016 # JavaScript, not shell: nothing in it is for the shell to expand.
   node -e '
     const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
@@ -63,7 +64,11 @@ suite() {
     for (const t of cases) if (t.status !== "failed" && t.status !== "passed") console.log(`NOT RUN  ${name(t)}`);
     console.log(`${process.argv[2]}: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped, ${r.numTodoTests} todo`);
     process.exit(bad === 0 && r.numPassedTests > 0 ? 0 : 1);
-  ' "$tmp/$name.json" "$name"
+  ' "$tmp/$name.json" "$name" || return 1
+  if [ "$code" -ne 0 ]; then
+    echo "FAILED   $name: vitest ended with exit code $code (a hook, or an error outside a case)"
+    return 1
+  fi
 }
 
 {
