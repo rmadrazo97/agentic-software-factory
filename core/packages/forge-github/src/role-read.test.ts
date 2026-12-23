@@ -4,14 +4,14 @@ import { generateKeyPairSync } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { GitHubForge, ROLE_READ_TIMEOUT_MS } from './forge.js';
+import { GitHubForge, ROLE_READ_AGAIN_MS, ROLE_READ_TIMEOUT_MS } from './forge.js';
 
 const REPO = { owner: 'owner', name: 'app' };
 const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
   type: 'pkcs1',
   format: 'pem',
 }) as string;
-/** Well under two time limits: a retry or a second wait would pass it. */
+/** Well under two time limits: a second wait would pass it. */
 const SOON_MS = ROLE_READ_TIMEOUT_MS + 2_000;
 
 type Step = 'token' | 'user' | 'permission' | 'collaborator';
@@ -162,9 +162,69 @@ describe('role reads against a GitHub that hangs', () => {
     expect(unhandled).toEqual([]);
   }, 20_000);
 
-  it('one try: a passing 502 or a rate limit is not waited out', async () => {
+  /** The first `n` user reads answer 502, then `then`. */
+  const failing = (n: number, then: 'hang' | null = null) => {
+    let left = n;
+    trouble = (step) => (step !== 'user' ? null : left-- > 0 ? 502 : then);
+  };
+  const users = () => asked.filter((p) => p.startsWith('/user/')).length;
+
+  it('one passing 502 is tried once more, after a wait; two make the role unreadable', async () => {
+    const f = forge();
+    failing(1);
+    const one = await ended(f.permission(REPO, 1));
+    expect(one.how).toEqual(READER);
+    expect(one.ms).toBeGreaterThan(ROLE_READ_AGAIN_MS - 50);
+    expect(users()).toBe(2);
+    asked = [];
+    failing(2);
+    expect((await ended(f.permission(REPO, 1))).how).toBe('unavailable');
+    expect(users()).toBe(2);
+    // The same for a connection cut before an answer.
+    asked = [];
+    let cut = true;
+    trouble = (step) => {
+      if (step !== 'user' || !cut) return null;
+      cut = false;
+      for (const res of open) res.destroy();
+      return 'hang';
+    };
+    expect((await ended(f.permission(REPO, 1))).how).toEqual(READER);
+    expect(users()).toBe(2);
+    await nothingOpen();
+  }, 20_000);
+
+  it('a hang after a first 502 ends within the one limit', async () => {
+    const f = forge();
+    expect(await f.permission(REPO, 1)).toEqual(READER);
+    failing(1, 'hang');
+    const r = await ended(f.permission(REPO, 1));
+    expect(r.how).toBe('unavailable');
+    // A limit of its own for the second try would take one wait more.
+    expect(r.ms).toBeLessThan(ROLE_READ_TIMEOUT_MS + ROLE_READ_AGAIN_MS - 100);
+    await nothingOpen();
+  }, 20_000);
+
+  it('no place is held between the two tries: another client’s call goes first', async () => {
+    const f = forge();
+    const other = forge();
+    expect(await f.permission(REPO, 1)).toEqual(READER);
+    await other.collaborators(REPO);
+    asked = [];
+    failing(10);
+    const reads = Array.from({ length: 10 }, (_, i) => f.permission(REPO, 100 + i));
+    await expect.poll(() => users() === 10 && open.size === 0, { interval: 10 }).toBe(true);
+    await other.collaborators(REPO);
+    for (const r of await Promise.all(reads)) expect(r).toEqual(READER);
+    const at = asked.findIndex((p) => p.includes('/collaborators?'));
+    expect(asked.slice(0, at).filter((p) => p.startsWith('/user/')).length).toBe(10);
+    expect(users()).toBe(20);
+    await nothingOpen();
+  }, 20_000);
+
+  it('a 4xx or a rate limit is not tried again', async () => {
     for (const [status, code] of [
-      [502, 'unavailable'],
+      [403, 'unavailable'],
       [429, 'rate-limited'],
     ] as const) {
       const f = forge();

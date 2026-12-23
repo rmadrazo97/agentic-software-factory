@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   BranchRules,
   ClosedPr,
@@ -132,20 +133,36 @@ function isReviewTokenShape(t: unknown): t is string {
 /** How long one request of a role read (`permission`) may take, its wait for a turn included. */
 export const ROLE_READ_TIMEOUT_MS = 4_000;
 
+/** How long a role read waits before its second try (as Octokit's retry plugin before its first). */
+export const ROLE_READ_AGAIN_MS = 1_000;
+
 /**
- * One request of a role read, tried once and ended after `ROLE_READ_TIMEOUT_MS`. Octokit sends at most
- * ten calls at a time for the whole process and a retry keeps its place, so role reads left hanging
- * would stop every other call. The signal ends the request, which gives its place back; one still
- * waiting for a place ends as soon as it gets it. The race is for the caller, who may be waiting for
- * a token the signal does not reach.
+ * One request of a role read, ended after `ROLE_READ_TIMEOUT_MS`. Octokit sends at most ten calls at a
+ * time for the whole process and its own retry keeps its place, so role reads left hanging would stop
+ * every other call. The signal ends the request, which gives its place back; one still waiting for a
+ * place ends as soon as it gets it. The race is for the caller, who may be waiting for a token the
+ * signal does not reach.
+ *
+ * `again`: a quick 5xx or network failure is tried once more within the same limit, as a new request
+ * that holds no place in between. Never after a timeout, a 4xx or a rate limit.
  */
-async function roleRead<T>(send: (request: ReadRequest) => Promise<T>): Promise<T> {
+async function roleRead<T>(send: (request: ReadRequest) => Promise<T>, again: boolean): Promise<T> {
   const signal = AbortSignal.timeout(ROLE_READ_TIMEOUT_MS);
   const late = new Promise<never>((_, reject) => {
     const end = () => reject(new ForgeError('unavailable', 'GitHub: the role read took too long'));
     signal.addEventListener('abort', end, { once: true });
   });
-  return Promise.race([send({ signal, retries: 0 }), late]);
+  const tries = async (): Promise<T> => {
+    try {
+      return await send({ signal, retries: 0 });
+    } catch (e) {
+      // Octokit gives a network failure the status 500.
+      if (!again || signal.aborted || (statusOf(e) ?? 0) < 500) throw e;
+    }
+    await delay(ROLE_READ_AGAIN_MS, undefined, { signal });
+    return send({ signal, retries: 0 });
+  };
+  return Promise.race([tries(), late]);
 }
 
 /** Console reviews (RV-4): how long one call with a person's review token may take before it is dropped. */
@@ -206,6 +223,11 @@ export class GitHubForge implements Forge {
   /** Read-only unless the call names a write class (review m5). */
   private kit(r: Repo, cls: TokenClass = 'read'): Kit {
     return this.auth.repoKit(checkRepo(r), cls);
+  }
+
+  /** `roleRead`, with its second try unless the adapter runs with no retries. */
+  private roleRead<T>(send: (request: ReadRequest) => Promise<T>): Promise<T> {
+    return roleRead(send, this.o.retries > 0);
   }
 
   private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -1420,7 +1442,7 @@ export class GitHubForge implements Forge {
     const kit = this.kit(r);
     let login: unknown;
     try {
-      const data = await roleRead((request) =>
+      const data = await this.roleRead((request) =>
         this.conditional.one<{ id?: unknown; login?: unknown }>(
           kit,
           'GET user',
@@ -1438,7 +1460,7 @@ export class GitHubForge implements Forge {
     if (!isPersonLogin(login)) throw malformed('user');
     let data: { permission?: unknown; user?: { id?: unknown; permissions?: unknown } | null };
     try {
-      data = await roleRead((request) =>
+      data = await this.roleRead((request) =>
         this.conditional.one<typeof data>(
           kit,
           'GET permission',
@@ -1466,7 +1488,7 @@ export class GitHubForge implements Forge {
    */
   private async isCollaborator(kit: Kit, r: Repo, login: string): Promise<boolean> {
     try {
-      const { status } = await roleRead((request) =>
+      const { status } = await this.roleRead((request) =>
         kit.request('GET /repos/{owner}/{repo}/collaborators/{username}', {
           owner: r.owner,
           repo: r.name,
