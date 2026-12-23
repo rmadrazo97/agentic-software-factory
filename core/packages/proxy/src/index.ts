@@ -34,6 +34,8 @@ export {
 export {
   checkHostFirewallTable,
   checkSandboxFirewallTable,
+  checkSandboxGuardTable,
+  E2B_HOST_PORTS,
   type GuardResult,
   HOST_FIREWALL_TABLE,
   type HostFirewall,
@@ -46,12 +48,18 @@ export {
   parsePortRange,
   probeHostFirewall,
   renderNft,
+  renderSandboxGuardNft,
   renderSandboxNft,
   resolversFromResolvConf,
   SANDBOX_FIREWALL_TABLE,
+  SANDBOX_GUARD_TABLE,
   type SandboxFirewall,
   type SandboxFirewallInput,
+  type SandboxGuard,
+  type SandboxGuardInput,
   sandboxFirewall,
+  sandboxGuard,
+  sandboxGuardTableProblems,
   sandboxTableProblems,
 } from './host-firewall.js';
 export { hostProblem, isPublicIPv4, normaliseHost, splitAuthority } from './hosts.js';

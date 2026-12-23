@@ -217,9 +217,18 @@ export function sandboxContract(
     it('list works per run and overall', creates(3), async () => {
       const a = run();
       const b = run();
-      const h1 = await sb.create(a, step(), await opts());
-      const h2 = await sb.create(a, step(), await opts());
-      const h3 = await sb.create(b, step(), await opts());
+      // Each on its own: a slow one must not hide in the time the other two leave.
+      const took: number[] = [];
+      const create = async (r: string) => {
+        const options = await opts();
+        const from = performance.now();
+        const h = await sb.create(r, step(), options);
+        took.push(performance.now() - from);
+        return h;
+      };
+      const h1 = await create(a);
+      const h2 = await create(a);
+      const h3 = await create(b);
       expect((await sb.list(a)).map((h) => h.id).sort()).toEqual([h1.id, h2.id].sort());
       expect((await sb.list(b)).map((h) => h.id)).toEqual([h3.id]);
       const all = (await sb.list()).map((h) => h.id);
@@ -228,6 +237,8 @@ export function sandboxContract(
       expect((await sb.list(a))[0]).toMatchObject({ runId: a });
       await Promise.all([h1, h2, h3].map((h) => sb.destroy(h)));
       expect(await sb.list(a)).toEqual([]);
+      if (o.createLimitMs !== undefined)
+        expect(Math.max(...took), 'the slowest create, in ms').toBeLessThan(o.createLimitMs);
     });
 
     it('putFiles keeps a symlink a link and refuses an escaping path', creates(1), async () => {

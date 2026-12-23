@@ -14,12 +14,15 @@
 #   sandbox options: --listen-host <deploy.proxy.listenHost> --seat-port <deploy.proxy.seatPort>
 #                    [--sandbox-if <E2B's NETWORK_VETH_PREFIX, default e2b->]
 #
-# A host that runs microVMs needs the sandbox options too: they add a second table, for what comes
-# in from a microVM. E2B allows a microVM the address `listenHost`, not a port, so without it a
-# microVM whose own firewall is not up yet reaches the seat listener and E2B's control plane there.
+# A host that runs microVMs needs the sandbox options too: they add two tables. `asf_sandbox_in` is
+# for what comes in from a microVM: E2B allows it the address `listenHost`, not a port, so without
+# the table a microVM whose own firewall is not up yet reaches the seat listener and E2B's control
+# plane there. `asf_sandbox_guard` is for who reaches a microVM and E2B: only root on this host opens
+# connections into a microVM, only this host reaches E2B's ports, and no IPv6 passes either way.
 #
-# `install` replaces the table (idempotent). Re-install when the resolvers change. Needs the
-# workspace built (`pnpm run build`): the rules come from packages/proxy/dist.
+# `install` replaces the tables (idempotent) in the running kernel only: a reboot or a flushed
+# ruleset loses them all, so install again. Re-install when the resolvers change. Needs the workspace
+# built (`pnpm run build`): the rules come from packages/proxy/dist.
 set -euo pipefail
 
 core_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -77,6 +80,7 @@ render() {
     const p = await import(pathToFileURL(dist).href);
     const ports = p.parsePortRange(readFileSync(range, "utf8"));
     process.stdout.write(p.renderSandboxNft(p.sandboxFirewall({ listenHost, seatPort: Number(seatPort), ports, interfacePrefix })));
+    process.stdout.write(p.renderSandboxGuardNft(p.sandboxGuard({ interfacePrefix })));
   ' "$dist" "$listen_host" "$seat_port" "$sandbox_if" "$port_range"
 }
 
@@ -92,7 +96,7 @@ case $cmd in
     printf '%s\n' "$rules" | nft -f -
     echo "envoy-firewall: installed for uid $uid"
     if [ -n "$listen_host" ]; then
-      echo "envoy-firewall: installed for microVMs ($sandbox_if*) towards $listen_host"
+      echo "envoy-firewall: installed for microVMs ($sandbox_if*) towards $listen_host, and around them"
     else
       echo "envoy-firewall: note: $no_sandbox_table"
     fi
@@ -129,7 +133,10 @@ case $cmd in
       const t = await p.checkSandboxFirewallTable({ listenHost, seatPort: Number(seatPort), ports, interfacePrefix });
       if (!t.ok) { console.error("envoy-firewall: the microVM table is not the generated one: " + t.reason); process.exit(1); }
       console.log("envoy-firewall: ok: a microVM reaches " + listenHost + " on TCP " + ports.first + "-" + ports.last + " only");
-      // The table matches by name: a wrong prefix would match nothing and look fine.
+      const g = await p.checkSandboxGuardTable({ interfacePrefix });
+      if (!g.ok) { console.error("envoy-firewall: the table around the microVMs is not the generated one: " + g.reason); process.exit(1); }
+      console.log("envoy-firewall: ok: only root on this host reaches a microVM, and only this host reaches the ports of E2B");
+      // The tables match by name: a wrong prefix would match nothing and look fine.
       if (!Object.keys(networkInterfaces()).some((n) => n.startsWith(interfacePrefix)))
         console.log("envoy-firewall: note: no interface is named " + interfacePrefix + "* now; is E2B running, and is this its prefix?");
     ' "$dist" "$listen_host" "$seat_port" "$sandbox_if" "$port_range"
