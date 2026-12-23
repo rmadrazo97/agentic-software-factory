@@ -10,6 +10,7 @@
 import { ownerActor } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Caller } from '../context.js';
+import { acceptedForAutoMerge } from './auto-accept.js';
 import {
   cliPerson,
   closeDecisionWorld,
@@ -98,13 +99,12 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
     });
   });
 
-  it('on, CLI: read and triage are refused role-too-low, no role role-none; the row carries access; nothing changes', async () => {
+  it('on, CLI: read is refused role-too-low on adjust, no role role-none; the row carries access; nothing changes', async () => {
     // SA-7 (gap 3): a person the factory already knows is named on their refusal rows.
     const holder = await opaque(HOLDER.id);
     await withRoles(async () => {
       for (const [role, rule, access] of [
         ['read', 'role-too-low', 'read'],
-        ['triage', 'role-too-low', 'triage'],
         [null, 'role-none', 'none'],
       ] as const) {
         holderRole(role);
@@ -344,6 +344,25 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
         (r) => r.event === 'brief.accepted',
       );
       expect(accepted).toMatchObject({ actor: `person:${await opaque(HOLDER.id)}@cli` });
+    });
+  });
+
+  it('decision 103, on, CLI: triage accepts a plan, counts for no auto-merge, and cannot cancel', async () => {
+    await withRoles(async () => {
+      holderRole('triage');
+      const d = await drafted(w);
+      const e = await refusal(w.http.call('cancel', { key: d.key }, cliAs(HOLDER)));
+      expect(e.rule).toBe('role-too-low');
+      const { runId } = await w.http.call(
+        'accept',
+        { key: d.key, confirmKey: d.key, version: d.brief.version, sha256: d.brief.sha256, userToken: HOLDER_TOKEN },
+        caller(),
+      );
+      expect(await w.db.store.getAcceptedBrief(d.item.id)).toMatchObject({ acceptedBy: HOLDER.id });
+      const run = await w.db.store.getActiveRun(d.item.id);
+      if (!run) throw new Error('no run');
+      expect(run.id).toBe(runId);
+      expect(await acceptedForAutoMerge(w.t.ctx, run)).toBe(false);
     });
   });
 

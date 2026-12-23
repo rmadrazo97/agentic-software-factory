@@ -66,8 +66,9 @@ const apps = (role: GitHubRole) => ({ scope: 'apps', role }) as const;
 const factory = (role: GitHubRole) => ({ scope: 'factory', role }) as const;
 
 /**
- * The role each action needs (§5.5). Reads are `read`; asking for work is `triage`; deciding
- * (accept, adjust, cancel, answer, retry, close, stop one item) is `write`; pausing, resuming and
+ * The role each action needs (§5.5). Reads are `read`; asking for work and approving its plan
+ * (accept, adjust) are `triage`, so someone with no right to push can approve a plan (decision 103);
+ * the other decisions (cancel, answer, retry, close, stop one item) are `write`; pausing, resuming and
  * killing one app is `maintain`; undo, takeover and stopping everything are `admin`. Choices the
  * section leaves open:
  * - `close` closes an agent-raised item, never a person's own request, so it is a decision (`write`).
@@ -86,7 +87,7 @@ const factory = (role: GitHubRole) => ({ scope: 'factory', role }) as const;
  *   `accessDecisions` show only the apps (their people, their decisions) the person reads
  *   (`rowsByApp`); `accessChecks` carries public App and door facts, no app's rows.
  * - `approve` and `requestChanges` (reviews from the console) are decisions, so `write` on the
- *   item's app, as `accept`; the review card is that app's `read`.
+ *   item's app: they lead to a merge, which `accept` never does. The review card is that app's `read`.
  * - `kill {app}` and `resume {app}` also pass for the control repository's `admin` and `maintain`, so
  *   an emergency on one app never needs the wider `kill {all}`.
  * - The chat-link actions are `person`: they link an account, and every action after them is checked.
@@ -103,9 +104,10 @@ export const ACTION_ROLES = {
   whoami: person,
   // Asking for work.
   request: app('triage'),
+  // Approving a plan (decision 103). `run/level.ts` holds a run's requester to `accept`'s role too.
+  accept: app('triage'),
+  adjust: app('triage'),
   // Deciding.
-  accept: app('write'),
-  adjust: app('write'),
   cancel: app('write'),
   answer: app('write'),
   retry: app('write'),

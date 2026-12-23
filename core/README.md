@@ -735,8 +735,8 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 |---|---|---|
 | none | nothing | nothing |
 | read | see the app's items, runs, history and context | see `config`, `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
-| triage | + ask for work (`request`) | as read |
-| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` (today `accept`, `adjust`, `answer` and `retry` only on items the owner asked for, below) | + `settings propose`, `onboard` a repo you admin |
+| triage | + ask for work (`request`) and approve its plan (`accept`, `adjust`) | as read |
+| write | + `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
 | maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots; `replay` also needs maintain on every app it re-runs |
 | admin | + takeover (`factory start` on a run), `undo` | + `kill --all`, and stop, takeover and undo on any app |
 
@@ -764,8 +764,8 @@ As merged today, some rows are not wired yet:
   paragraph above.
 - `accept`, `adjust`, `answer` and `retry` still need an item you (the owner) asked for. So a request
   filed by anyone but you cannot be accepted by anyone, you included.
-- A run starts and keeps going only while the person it is for holds write on the app's repo, read
-  at each step. Without write it parks as `waiting (level)`. That includes your own runs, so GitHub
+- A run starts and keeps going only while the person it is for holds triage on the app's repo, read
+  at each step. Without it the run parks as `waiting (level)`. That includes your own runs, so GitHub
   must answer.
 
 **Your steps, once per factory:**

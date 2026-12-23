@@ -34,7 +34,9 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
   it('reads, triage, decisions, maintain and admin follow the table of §5.5', () => {
     expect(roleNeedFor('status')).toEqual({ scope: 'apps', role: 'read' });
     expect(roleNeedFor('request')).toEqual({ scope: 'app', role: 'triage' });
-    for (const a of ['accept', 'adjust', 'cancel', 'answer', 'retry', 'close'] as const) {
+    // Decision 103: approving a plan needs no right to push.
+    for (const a of ['accept', 'adjust'] as const) expect(roleNeedFor(a)).toEqual({ scope: 'app', role: 'triage' });
+    for (const a of ['cancel', 'answer', 'retry', 'close'] as const) {
       expect(roleNeedFor(a)).toEqual({ scope: 'app', role: 'write' });
     }
     expect(roleNeedFor('pause')).toEqual({ scope: 'factory', role: 'maintain' });
@@ -77,6 +79,16 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
       expect(roleMeets(roleNeedFor(a), { factoryRole: 'write' })).toBe(false);
       expect(roleMeets(roleNeedFor(a), { factoryRole: 'maintain' })).toBe(true);
     }
+  });
+
+  it('a triage collaborator asks for work and approves its plan, and can neither merge nor stop it', () => {
+    const t = { appRole: 'triage', factoryRole: null } as const;
+    for (const a of ['request', 'accept', 'adjust'] as const) expect(roleMeets(roleNeedFor(a), t)).toBe(true);
+    for (const a of ['approve', 'requestChanges', 'cancel', 'answer', 'retry', 'close', 'undo', 'takeover'] as const) {
+      expect([a, roleMeets(roleNeedFor(a), t)]).toEqual([a, false]);
+    }
+    expect(roleMeets(roleNeedFor('kill', { key: 'ASF-1' }), t)).toBe(false);
+    expect(roleMeets(roleNeedFor('accept'), { appRole: 'read' })).toBe(false);
   });
 
   it('a write collaborator decides on their app but cannot undo, take over, pause or stop everything', () => {
@@ -130,7 +142,7 @@ describe('GitHub roles (sign-in plan item 3, §5.5)', () => {
 
   it('every team chat decision route counts as a catalogue action', () => {
     expect(Object.keys(CHAT_DECISION_ROLE_AS).sort()).toEqual([...TEAM_CHAT_DECISION_NAMES].sort());
-    expect(roleNeedFor(CHAT_DECISION_ROLE_AS.confirm)).toEqual({ scope: 'app', role: 'write' });
+    expect(roleNeedFor(CHAT_DECISION_ROLE_AS.confirm)).toEqual({ scope: 'app', role: 'triage' });
     expect(roleNeedFor(CHAT_DECISION_ROLE_AS.decisionDoor)).toEqual({ scope: 'person' });
   });
 
