@@ -737,7 +737,7 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 | GitHub role | On an app's repo | On the control repo (the whole factory) |
 |---|---|---|
 | none | nothing | nothing |
-| read | see the app's items, runs, history and context | see `config`, `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
+| read | see the app's items, runs, history and context | see `config` (on the console anyone signed in sees it), `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
 | triage | + ask for work (`request`) and approve its plan (`accept`, `adjust`) | as read |
 | write | + `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
 | maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots; `replay` also needs maintain on every app it re-runs |
@@ -804,9 +804,7 @@ As merged today, some rows are not wired yet:
 6. Restart the console so it reads the secret file (it reads it once at start).
 7. **Last, and not yet:** merge `access.fromGitHub: true` in the control repo's policy. Do not merge
    it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
-   Among them: the console still reads without a person; the console does not show a person's roles;
-   every console decision is `bad-nonce` until the console sends the
-   person's token on `status` (plan item 16); nobody has checked that the factory App's
+   Among them: the console does not show a person's roles; nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
    Before you merge it, check each repo's collaborators: everyone with triage on an app's repo can
    then approve that app's plans, everyone with write can decide on its items, and every writer on

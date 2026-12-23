@@ -598,6 +598,11 @@ export interface AppliedSettings {
   extraUsageOffConfirmedAt?: string;
   /** `workerDefaults.harness.auth.secretName`: set on a key route. */
   harnessAuthSecretName?: string;
+  /**
+   * `access.fromGitHub` of that version, stored only while it is on (`apply.ts` `storedSettings`). Not
+   * a start setting: the merge and `restart-needed` pass over it.
+   */
+  accessFromGitHub?: true;
 }
 
 /** Why the host file and the applied code half do not make a service config (start refuses). */
@@ -652,6 +657,7 @@ const APPLIED_KEYS = new Set([
   'harnessDigests',
   'extraUsageOffConfirmedAt',
   'harnessAuthSecretName',
+  'accessFromGitHub',
 ]);
 /** The runner's `x-asf.sandbox` keys (§7.1 row 11); `e2bUrl` and the key are the host's. */
 const SANDBOX_CODE_KEYS = ['adapter', 'templateId', 'templateDigest', 'maxConcurrent', 'mirrors'] as const;
