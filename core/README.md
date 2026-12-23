@@ -764,8 +764,8 @@ As merged today, some rows are not wired yet:
 - `takeover`, `undo`, `replay`, onboarding items, items with no requester (agent, tracker and gated
   items) and the MCP door stay yours alone for these actions. Merging such an item is the **Merge**
   paragraph above.
-- `accept`, `adjust`, `answer` and `retry` still need an item you (the owner) asked for. So a request
-  filed by anyone but you cannot be accepted by anyone, you included.
+- Every door stores your forge ID on a request, so the owner checks in `accept`, `adjust`, `answer`
+  and `retry` pass whoever filed it.
 - A run starts and keeps going only while the person it is for holds triage on the app's repo, read
   at each step. Without it the run parks as `waiting (level)`. That includes your own runs, so GitHub
   must answer.
@@ -806,7 +806,8 @@ As merged today, some rows are not wired yet:
    person's token on `status` (plan item 16); nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
    Before you merge it, check each repo's collaborators: everyone with triage on an app's repo can
-   then approve that app's plans, everyone with write can decide on its items, and every writer on the control repo can request,
+   then approve that app's plans, everyone with write can decide on its items, and every writer on
+   the control repo can request,
    retry, close and onboard on any app.
 
 **What a person does.**

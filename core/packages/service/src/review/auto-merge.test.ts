@@ -283,11 +283,11 @@ d('decision 68: the auto-merge switch', () => {
 
       it('an unreadable role merges nothing', async () => {
         const run = await planned('write', 'accept');
-        h.forge.failReads(new Set(['permission']));
+        // An answer that names no role GitHub has is unreadable, never a role.
+        h.forge.setAccess(h.repo, PERSON, { permission: 'write', roleName: 'unknown' as never });
         await tick();
         expect(h.forge.merges).toEqual([]);
-        expect((await refusedWith(run.id)).refusals).toEqual(['not-accepted', 'data-unavailable']);
-        h.forge.failReads(new Set());
+        expect((await refusedWith(run.id)).refusals).toEqual(['data-unavailable', 'not-accepted']);
       });
     });
 

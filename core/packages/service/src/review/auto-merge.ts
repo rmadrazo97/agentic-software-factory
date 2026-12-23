@@ -137,7 +137,8 @@ export async function tryAutoMerge(
   if (config.policy.access?.fromGitHub === true) {
     const plan = await planWriters(ctx, run, repo);
     if (plan !== 'writers') {
-      const why = ['not-accepted', ...(plan === 'unreadable' ? (['data-unavailable'] as const) : [])] as const;
+      // In `AUTO_MERGE_REFUSALS` order: the row's schema refuses any other.
+      const why: AutoMergeRefusal[] = plan === 'unreadable' ? ['data-unavailable', 'not-accepted'] : ['not-accepted'];
       await logRefused(ctx, run, pr.headSha, why, notBuiltAutoMergeReport(), logOnce, mode);
       if (plan === 'non-writer') await cannotAct('plan-by-non-writer');
       return 'refused';
