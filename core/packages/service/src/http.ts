@@ -555,8 +555,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
 
   /**
    * The person a call's user token names: the verified user, null (no token: the owner's door
-   * token), or a refusal. A forge outage on a stop action falls back to the owner's token (stopping
-   * never waits on the forge); on any other action it refuses `unavailable`.
+   * token), or a refusal. On a stop action, a forge outage or a token the forge refuses (revoked,
+   * expired) falls back to the owner's door token, which may stop everything by itself: stopping
+   * never waits on the forge or on a sign-in. Any other action, and every action on the console door
+   * (its token is no person's credential), refuses: `unavailable`, or `unauthorized` for the token.
    */
   async function userOf(token: string | undefined, name: HttpActionName, door: HttpDoor): Promise<VerifiedUser | null> {
     if (token === undefined) return null;
@@ -573,13 +575,13 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     } catch (e) {
       if (e instanceof ApiError) throw e;
       const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
-      if (code === 'bad-token')
-        throw new ApiError('unauthorized', 'the user token was refused; sign in again', 'user-token');
       // The console door (2026-12-16): the console's token is no person's credential: no fallback.
       if (STOP_ACTIONS.includes(name) && door !== 'console') {
-        o.log.warn('http.user_unverified_stop', { action: name });
+        o.log.warn(code === 'bad-token' ? 'http.user_refused_stop' : 'http.user_unverified_stop', { action: name });
         return null;
       }
+      if (code === 'bad-token')
+        throw new ApiError('unauthorized', 'the user token was refused; sign in again', 'user-token');
       throw new ApiError('unavailable', 'the forge could not verify the user token; nothing was done');
     }
   }
