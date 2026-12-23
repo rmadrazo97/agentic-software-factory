@@ -134,6 +134,87 @@ export function renderNft(fw: HostFirewall): string {
   ].join('\n');
 }
 
+// ---- what a microVM may reach on this host ----
+
+export const SANDBOX_FIREWALL_TABLE = 'asf_sandbox_in';
+
+export interface SandboxFirewallInput {
+  /** The one address E2B lets every microVM reach (`DeployConfig.proxy.listenHost`). */
+  listenHost: string;
+  /** The seat listener's port there (`DeployConfig.proxy.seatPort`): never a microVM's. */
+  seatPort: number;
+  /** Ports a run's sandbox listener gets (`EnvoyRunner` takes what the kernel hands out). */
+  ports: { first: number; last: number };
+  /** How E2B names its microVMs' interfaces on this host (`NETWORK_VETH_PREFIX`). Default `e2b-`. */
+  interfacePrefix?: string;
+}
+
+/**
+ * E2B allows a microVM an address, not a port, so until the template's own firewall is up (and if
+ * that ever fails) everything else on `listenHost` is one connection away: the seat listener,
+ * E2B's control plane, any service bound to every address. This table closes that from the host's
+ * side: what comes in on a microVM's interface for `listenHost` may only be TCP to a port a run's
+ * proxy can have. It does not tell one run's proxy from another's; the VM's own firewall does.
+ *
+ * Matched by interface, since a sender address is the microVM's to choose, and before address
+ * translation (priority -150), since E2B redirects its microVMs' TCP to a proxy of its own on this
+ * host and the address asked for is gone after that.
+ */
+export interface SandboxFirewall {
+  table: string;
+  listenHost: string;
+  seatPort: number;
+  ports: { first: number; last: number };
+  interfaces: string;
+}
+
+const PREFIX_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,9}$/;
+
+/** The rule set for the microVMs' side. Pure. */
+export function sandboxFirewall(input: SandboxFirewallInput): SandboxFirewall {
+  const problems: string[] = [];
+  const prefix = input.interfacePrefix ?? 'e2b-';
+  if (isIP(input.listenHost) !== 4) problems.push('listenHost');
+  if (!isPort(input.seatPort)) problems.push('seatPort');
+  const { first, last } = input.ports;
+  if (!isPort(first) || !isPort(last) || first < 1024 || first > last) problems.push('ports');
+  if (!PREFIX_RE.test(prefix)) problems.push('interfacePrefix');
+  if (problems.length > 0) throw new HostFirewallRefused(problems);
+  return {
+    table: SANDBOX_FIREWALL_TABLE,
+    listenHost: input.listenHost,
+    seatPort: input.seatPort,
+    ports: { first, last },
+    interfaces: `${prefix}*`,
+  };
+}
+
+/** The table as an `nft -f` file: deletes and recreates its own table only. */
+export function renderSandboxNft(fw: SandboxFirewall): string {
+  const from = `iifname "${fw.interfaces}" ip daddr ${fw.listenHost}`;
+  return [
+    `table inet ${fw.table}`,
+    `delete table inet ${fw.table}`,
+    `table inet ${fw.table} {`,
+    '  chain sandbox_in {',
+    '    type filter hook prerouting priority -150; policy accept;',
+    `    ${from} ct state established,related accept  # replies, as to the host's own connections to a microVM`,
+    `    ${from} tcp dport ${fw.seatPort} drop  # the seat listener`,
+    `    ${from} tcp dport ${fw.ports.first}-${fw.ports.last} accept  # the runs' proxies`,
+    `    ${from} drop  # everything else on that address: E2B's control plane, the service, any protocol`,
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/** The ports the kernel hands out (`net.ipv4.ip_local_port_range`), as `EnvoyRunner` gets them. */
+export function parsePortRange(text: string): { first: number; last: number } {
+  const m = /^\s*(\d{1,5})\s+(\d{1,5})\s*$/.exec(text);
+  if (!m) throw new HostFirewallRefused(['ip_local_port_range']);
+  return { first: Number(m[1]), last: Number(m[2]) };
+}
+
 /** The IPv4 `nameserver` lines of a resolv.conf (what Envoy's resolver reads). */
 export function resolversFromResolvConf(text: string): string[] {
   const out: string[] = [];
@@ -197,6 +278,7 @@ function ruleSignature(expr: unknown): string {
     if ('counter' in e) continue;
     if ('accept' in e) parts.push('accept');
     else if ('reject' in e) parts.push('reject');
+    else if ('drop' in e) parts.push('drop');
     else if (isObj(e.match)) parts.push(matchSignature(e.match));
     else parts.push('?');
   }
@@ -208,6 +290,7 @@ function matchSignature(m: Obj): string {
   if (!isObj(left)) return '?';
   const meta = isObj(left.meta) ? left.meta.key : undefined;
   if (meta === 'skuid' && op === '==' && typeof right === 'number') return `uid=${right}`;
+  if (meta === 'iifname' && op === '==' && typeof right === 'string') return `iif=${right}`;
   if (meta === 'nfproto' && op === '==' && right === 'ipv6') return 'nfproto=ipv6';
   if (isObj(left.ct) && left.ct.key === 'state') {
     const states = Array.isArray(right) ? right : [right];
@@ -238,6 +321,8 @@ function matchSignature(m: Obj): string {
     }
     if ((protocol === 'udp' || protocol === 'tcp') && field === 'dport' && op === '==' && typeof right === 'number')
       return `${protocol}.dport=${right}`;
+    if (protocol === 'tcp' && field === 'dport' && op === '==' && isObj(right) && Array.isArray(right.range))
+      return `tcp.dport=${right.range.join('-')}`;
   }
   return '?';
 }
@@ -249,21 +334,53 @@ function matchSignature(m: Obj): string {
  * ignored. A stale table (old resolvers, a range missing) or an extra accept is a problem.
  */
 export function nftTableProblems(listing: unknown, expected: HostFirewall): string[] {
+  return tableProblems(listing, {
+    table: expected.table,
+    chain: 'envoy_out',
+    hook: 'output',
+    prio: 0,
+    rules: expected.rules.map((r) => expectedSignature(expected.uid, r)),
+  });
+}
+
+/** The same check for the microVMs' table. */
+export function sandboxTableProblems(listing: unknown, fw: SandboxFirewall): string[] {
+  const from = `iif=${fw.interfaces} daddr=${fw.listenHost}`;
+  return tableProblems(listing, {
+    table: fw.table,
+    chain: 'sandbox_in',
+    hook: 'prerouting',
+    prio: -150,
+    rules: [
+      `${from} ct=established,related accept`,
+      `${from} tcp.dport=${fw.seatPort} drop`,
+      `${from} tcp.dport=${fw.ports.first}-${fw.ports.last} accept`,
+      `${from} drop`,
+    ],
+  });
+}
+
+function tableProblems(
+  listing: unknown,
+  expected: { table: string; chain: string; hook: string; prio: number; rules: string[] },
+): string[] {
   const items = isObj(listing) && Array.isArray(listing.nftables) ? listing.nftables : null;
   if (!items) return ['the listing is not nft JSON'];
   const chains = items.filter(
     (i): i is { chain: Obj } => isObj(i) && isObj(i.chain) && i.chain.table === expected.table,
   );
-  const chain = chains.find((c) => c.chain.name === 'envoy_out');
+  const chain = chains.find((c) => c.chain.name === expected.chain);
   const problems: string[] = [];
-  if (!chain) return [`no chain envoy_out in table ${expected.table}`];
-  if (chain.chain.hook !== 'output' || chain.chain.type !== 'filter')
-    problems.push('envoy_out is not an output filter');
+  if (!chain) return [`no chain ${expected.chain} in table ${expected.table}`];
+  if (chain.chain.hook !== expected.hook || chain.chain.type !== 'filter')
+    problems.push(`${expected.chain} is not an ${expected.hook} filter`);
+  if (chain.chain.prio !== undefined && chain.chain.prio !== expected.prio)
+    problems.push(`${expected.chain} runs at another priority`);
   if (chains.length !== 1) problems.push('the table has other chains');
   const live = items
     .filter((i): i is { rule: Obj } => isObj(i) && isObj(i.rule) && i.rule.table === expected.table)
     .map((i) => ruleSignature(i.rule.expr));
-  const want = expected.rules.map((r) => expectedSignature(expected.uid, r));
+  const want = expected.rules;
   if (live.length !== want.length) problems.push(`${live.length} rules listed, ${want.length} generated`);
   for (let i = 0; i < Math.max(live.length, want.length); i += 1) {
     if (live[i] !== want[i]) {
@@ -283,8 +400,25 @@ export async function checkHostFirewallTable(
   o: { nft?: string; timeoutMs?: number } = {},
 ): Promise<GuardResult> {
   const expected = hostFirewall(input);
+  return checkTable(expected.table, (listing) => nftTableProblems(listing, expected), o);
+}
+
+/** The same for the microVMs' table. */
+export function checkSandboxFirewallTable(
+  input: SandboxFirewallInput,
+  o: { nft?: string; timeoutMs?: number } = {},
+): Promise<GuardResult> {
+  const expected = sandboxFirewall(input);
+  return checkTable(expected.table, (listing) => sandboxTableProblems(listing, expected), o);
+}
+
+async function checkTable(
+  table: string,
+  problemsOf: (listing: unknown) => string[],
+  o: { nft?: string; timeoutMs?: number },
+): Promise<GuardResult> {
   const out = await new Promise<{ code: number | null; text: string }>((resolve) => {
-    const child = spawn(o.nft ?? 'nft', ['-j', 'list', 'table', 'inet', expected.table], {
+    const child = spawn(o.nft ?? 'nft', ['-j', 'list', 'table', 'inet', table], {
       env: { PATH: process.env.PATH ?? '/usr/sbin:/usr/bin:/sbin:/bin' },
       stdio: ['ignore', 'pipe', 'ignore'],
     });
@@ -302,14 +436,14 @@ export async function checkHostFirewallTable(
       resolve({ code, text });
     });
   });
-  if (out.code !== 0) return { ok: false, reason: `nft cannot list table inet ${expected.table}` };
+  if (out.code !== 0) return { ok: false, reason: `nft cannot list table inet ${table}` };
   let listing: unknown;
   try {
     listing = JSON.parse(out.text);
   } catch {
     return { ok: false, reason: 'nft printed no JSON' };
   }
-  const problems = nftTableProblems(listing, expected);
+  const problems = problemsOf(listing);
   return problems.length === 0 ? { ok: true } : { ok: false, reason: problems.join('; ') };
 }
 

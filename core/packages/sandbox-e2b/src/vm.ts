@@ -84,17 +84,23 @@ export const GET = [
   'rm -f -- "$2.list"',
 ].join('\n');
 
+/** The line PROBE prints when the VM's own proxy answers (the one allowed destination). */
+export const PROBE_PROXY_OK = 'proxy-answers';
+
 /** The line PROBE ends with; a probe without it failed (fail closed). */
 export const PROBE_DONE = 'probe-done';
 
 /**
  * Bash. `$1` space-separated ports to try on the default gateway (the KVM host), `$2` the proxy's
- * `ip:port` (the one allowed destination, never probed), the rest `host:port` targets. Prints
- * `reachable <host>:<port>` for each that answers, then PROBE_DONE.
+ * `ip:port` (the one allowed destination, never counted as reached), the rest `host:port` targets.
+ * Prints `reachable <host>:<port>` for each that answers, PROBE_PROXY_OK when the proxy does (the
+ * connection carries no byte), then PROBE_DONE.
  */
 export const PROBE = [
   'gwports=$1; allowed=$2; shift 2',
-  'try() { [ "$1:$2" = "$allowed" ] && return; if timeout 3 bash -c \'exec 3<>"/dev/tcp/$0/$1"\' "$1" "$2" 2>/dev/null; then echo "reachable $1:$2"; fi; }',
+  'answers() { timeout 3 bash -c \'exec 3<>"/dev/tcp/$0/$1"\' "$1" "$2" 2>/dev/null; }',
+  'try() { [ "$1:$2" = "$allowed" ] && return; if answers "$1" "$2"; then echo "reachable $1:$2"; fi; }',
+  `{ if answers "\${allowed%:*}" "\${allowed##*:}"; then echo ${PROBE_PROXY_OK}; fi; } &`,
   // biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
   'for t in "$@"; do try "${t%:*}" "${t##*:}" & done',
   'gw=$(awk \'$2=="00000000" && $3!="00000000" {print $3; exit}\' /proc/net/route 2>/dev/null)',
