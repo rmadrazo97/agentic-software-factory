@@ -14,7 +14,12 @@
 // this host: the runbook's "Conformance" section says how (a hosts file and the conformance allows).
 import { readFileSync } from 'node:fs';
 import type { EgressPlan, ProxyHandle } from '@asf/seams';
-import { type EgressBoundaryProbes, egressContract, sandboxContract } from '@asf/seams/contract';
+import {
+  type EgressBoundaryProbes,
+  egressContract,
+  type SandboxContractEnv,
+  sandboxContract,
+} from '@asf/seams/contract';
 import { describe, it } from 'vitest';
 import { loadServiceConfig } from './config.js';
 import { outsideVantages } from './testing/outside.js';
@@ -39,19 +44,24 @@ if (!configPath || !probesPath) {
   const probes = JSON.parse(readFileSync(probesPath, 'utf8')) as EgressBoundaryProbes & {
     egressProbe: { host: string; port: number };
   };
-  const { sandbox, proxy } = await conformanceAdapters(config);
+  const { sandbox, proxy, watch } = await conformanceAdapters(config);
   const started: ProxyHandle[] = [];
 
-  sandboxContract('e2b (real)', async () => ({
+  const e2bReal = async (): Promise<SandboxContractEnv> => ({
     sandbox,
     boundary: 'real',
     egressProbe: probes.egressProbe,
+    // The run user's processes are in the microVMs, not in this machine's list.
+    listProcesses: () => watch.listProcesses(),
     createOpts: async () => {
       const h = await proxy.start(closedPlan(`conformance-sb-${started.length + 1}`), {});
       started.push(h);
       return { proxy: h.sandbox };
     },
-  }));
+  });
+  // Measured on real E2B: a create takes 5.2 to 5.3 s and a case with one 5.5 to 5.8 s. A create
+  // that waits out a dropped reply again (30.5 s and more, before #354) must fail here.
+  sandboxContract('e2b (real)', e2bReal, { createLimitMs: 15_000 });
 
   egressContract('e2b + envoy (real)', async () => ({
     outside: await outsideVantages(),
@@ -59,6 +69,7 @@ if (!configPath || !probesPath) {
     proxy,
     boundary: 'real',
     probes,
+    sandboxAddress: async (h) => watch.sandboxAddress(h.id),
     cleanup: async () => {
       for (const h of started) await proxy.stop(h).catch(() => undefined);
     },
