@@ -141,9 +141,7 @@ d('sign-in plan item 11: the poller counts ruleset-valid approvals', { timeout: 
       expect((await named(run.id, 'review.received')).map((e) => e.data)).toEqual([
         { reviewId: approved.id, state: 'commented', commitSha: run.headSha, onHead: true },
       ]);
-      // With no commit, a review in any other state is still dropped.
       h.forge.addReview(h.repo, n, { ...by, state: 'approved' });
-      h.forge.addReview(h.repo, n, { ...by, state: 'changes_requested' }).commitSha = '';
       await tick();
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
     },

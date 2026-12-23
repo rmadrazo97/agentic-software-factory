@@ -12,6 +12,7 @@ import {
   fixCountsOf,
   fixFits,
   MAX_FIX_STEPS,
+  readableReviews,
   reviewAction,
   verifyStatus,
 } from './rules.js';
@@ -186,6 +187,14 @@ describe('reviewAction', () => {
       review: { id: 2 },
     });
     expect(act([r(1, OWNER, 'changes_requested'), r(2, OWNER, 'approved')], [1])).toMatchObject({ kind: 'merge' });
+  });
+  it('with no readable commit only a dismissed review stays; with no readable author, none does', () => {
+    const states = ['approved', 'changes_requested', 'commented', 'dismissed'] as const;
+    const kept = (authorId: number, commitSha: string) =>
+      readableReviews(states.map((s, i) => r(i + 1, authorId, s, commitSha))).map((x) => x.state);
+    expect(kept(OWNER, HEAD)).toEqual(states);
+    expect(kept(OWNER, '')).toEqual(['dismissed']);
+    expect(kept(0, HEAD)).toEqual([]);
   });
   it('a dismissed review is no decision, and an earlier one of the owner’s does not come back', () => {
     const none = { kind: 'none', why: 'no-owner-review' };
