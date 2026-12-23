@@ -48,7 +48,7 @@ S
       -c "UPDATE public.default_limits SET max_length_hours = 24" \
       -c "UPDATE public.project_limits SET max_length_hours = 24"
     ;;
-  up) time docker compose up -d --wait --quiet-pull ;;
+  up) time docker compose --progress quiet up -d --wait --quiet-pull ;;
   logs)
     docker compose ps -a --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' || true
     docker compose logs --no-color --tail 60 preflight host-setup fetch-artifacts base-template orchestrator 2>&1 |

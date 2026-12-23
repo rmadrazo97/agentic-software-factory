@@ -37,7 +37,14 @@ export const body = (templateID, ip, timeout = 3600) => ({
 });
 
 export async function create(templateID, ip, timeout) {
-  const r = await api('POST', '/sandboxes', body(templateID, ip, timeout));
+  let r = await api('POST', '/sandboxes', body(templateID, ip, timeout));
+  const t0 = now();
+  while (r.status === 503 && now() - t0 < 180_000) {
+    await new Promise((q) => setTimeout(q, 3000));
+    r = await api('POST', '/sandboxes', body(templateID, ip, timeout));
+  }
+  if (now() - t0 > 3000)
+    console.log(`(create answered 503 for ${Math.round((now() - t0) / 1000)} s, then ${r.status})`);
   if (r.status !== 201) throw new Error(`create: HTTP ${r.status} ${r.json?.message ?? ''}`);
   return {
     id: r.json.sandboxID,

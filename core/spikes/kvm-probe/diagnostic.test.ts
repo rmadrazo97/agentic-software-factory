@@ -1,7 +1,9 @@
 // Probe only, NOT a conformance run: the unmodified `sandboxContract` and `egressContract`, the
 // product's `E2bSandbox` and `EnvoyRunner` as service.yaml configures them, and three things the
 // shipped conformance test does not give: envd's address (`envdUrl`), the run user's processes read
-// inside the microVMs (`listProcesses`), and a microVM's address on the host (`sandboxAddress`).
+// inside the microVMs (`listProcesses`), and a microVM's address on the host (`sandboxAddress`). And
+// one mirror in the closed plan, because without one EnvoyRunner hands out an empty CA and the
+// adapter refuses every create (`bad-proxy`).
 import { readFileSync } from 'node:fs';
 import {
   type E2bClient,
@@ -66,7 +68,7 @@ sandboxContract('e2b (diagnostic)', async () => ({
     const h = await proxy.start(
       {
         runId: `diag-sb-${started.length + 1}`,
-        sandbox: { mirrors: [], tunnels: [], open: false, inject: [] },
+        sandbox: { mirrors: ['mirror.contract.example'], tunnels: [], open: false, inject: [] },
         seat: null,
       },
       {},

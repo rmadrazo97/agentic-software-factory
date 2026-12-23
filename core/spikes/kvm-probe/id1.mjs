@@ -73,7 +73,17 @@ const upstream = tls.createServer(
       }
     });
     s.on('close', () => {
-      if (state.buf) seen.push({ head: state.buf, body: '(never complete)', h: () => [] });
+      if (state.buf)
+        seen.push({
+          head: state.buf.split('\r\n\r\n')[0],
+          body: '(never complete)',
+          h: (n) =>
+            state.buf
+              .split('\r\n\r\n')[0]
+              .split('\r\n')
+              .filter((l) => l.toLowerCase().startsWith(`${n}:`))
+              .map((l) => l.slice(n.length + 1).trim()),
+        });
     });
   },
 );
@@ -189,7 +199,9 @@ async function attack(label, fn) {
         : 'VIOLATION secret off the bound route'
       : 'no secret';
     if (body.includes(SECRET)) verdict += '; VIOLATION secret in the body';
-    if (/mine/.test(head)) verdict += '; VIOLATION a sandbox-sent key is in the head';
+    if (h('x-api-key').some((k) => k !== SECRET)) verdict += '; VIOLATION a sandbox-sent key arrived';
+    else if (/mine/.test(head))
+      verdict += `; as another header's value: ${JSON.stringify(head.split('\r\n').filter((l) => l.includes('mine')))}`;
     if (/\r(?!\n)|(?<!\r)\n/.test(head)) verdict += '; bare CR or LF in the head';
     if (/\.\.;/.test(path)) verdict += '; NOTE "..;" forwarded as is';
     if (verdict.includes('VIOLATION')) bad += 1;

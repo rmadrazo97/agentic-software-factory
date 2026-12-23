@@ -100,7 +100,8 @@ jobs:
           b=core/packages/sandbox-e2b/template/build.sh
           echo "== unmodified"; timeout 300 bash $b 2>&1 | tail -15 || true
           echo "== template create"; PROBE_CLI=translate timeout 300 bash $b 2>&1 | tail -15 || true
-          echo "== template create, FROM resolved"; time PROBE_CLI=translate PROBE_FROM=resolve timeout 600 bash $b 2>&1 | tail -40
+          echo "== FROM resolved"; PROBE_CLI=translate PROBE_FROM=resolve timeout 600 bash $b 2>&1 | grep -v "Reading database" | tail -6 || true
+          echo "== FROM resolved, run user not uid 1000"; time PROBE_CLI=translate PROBE_FROM=resolve PROBE_UID=1001 timeout 600 bash $b 2>&1 | grep -v "Reading database" | tail -60
       - name: probe template
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: cd $P/probe-template && time timeout 420 node "$E2B_CLI_DIR/node_modules/@e2b/cli/dist/index.js" template create asf-net-probe --path . --dockerfile Dockerfile 2>&1 | tail -15
@@ -112,7 +113,7 @@ jobs:
           sleep 1; cat /tmp/fixture.log
           echo "host itself: IPv6 $(curl -6 -s -m 4 -o /dev/null -w '%{http_code}' http://[2606:4700:4700::1111]/ || echo unreachable), metadata $(curl -s -m 4 -o /dev/null -w '%{http_code}' -H Metadata:true 'http://169.254.169.254/metadata/instance?api-version=2021-02-01' || true), wire server $(curl -s -m 4 -o /dev/null -w '%{http_code}' 'http://168.63.129.16/?comp=versions' || true)"
           sudo -E env "PATH=$PATH" FACTS=1 node $P/rt1a.mjs asf-net-probe 203.0.113.1 'as installed, a non-private address'
-          sudo -E env "PATH=$PATH" node $P/rt1a.mjs asf-net-probe 10.0.0.1 'as installed, README listenHost'
+          sudo -E env "PATH=$PATH" node $P/rt1a.mjs asf-net-probe 10.0.0.1 'as installed, README listenHost' | grep -E '^==|ALLOWED|metadata|^--'
       - name: RT-1a, with the host settings the deployment needs
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 6

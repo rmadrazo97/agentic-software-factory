@@ -9,6 +9,7 @@ const t = await templateByName(name);
 console.log(`\n==== RT-1a [${label}] allowOut=${allowed} template build status ${t.buildStatus}`);
 
 if (process.env.FACTS) {
+  await kill((await create(t.templateID, allowed)).id); // waits until the node takes creates
   for (const s of [14_400, 3600]) {
     const r = await api('POST', '/sandboxes', body(t.templateID, allowed, s));
     console.log(`create with timeout ${s}: HTTP ${r.status} ${r.status === 201 ? '' : r.json?.message}`);
@@ -94,6 +95,11 @@ try {
     (await sh(a.conn, 'ip -br addr; ip route; ip -6 route; cat /etc/resolv.conf; ping -c1 -W2 1.1.1.1 | tail -2')).out,
   );
   await go('from the microVM, as root, no in-VM firewall', '');
+  const mm = await sh(
+    a.conn,
+    `T=$(curl -s -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-metadata-token-ttl-seconds: 60'); curl -s -m 3 -H "X-metadata-token: $T" -H 'Accept: application/json' http://169.254.169.254/ | python3 -c 'import json,sys; print("keys at 169.254.169.254:", sorted(json.load(sys.stdin)))'`,
+  );
+  console.log(mm.out.trim());
   const net = await sh(
     a.conn,
     `set -e; ip netns add n1; ip link add v0 type veth peer name v1; ip link set v1 netns n1; ip addr add 172.31.99.1/24 dev v0; ip link set v0 up
@@ -107,6 +113,13 @@ try {
     console.log(
       `host -> second microVM ${bAddr}:${p}:`,
       host(`timeout 4 curl -s -o /dev/null -w '%{http_code}' http://${bAddr}:${p}/health 2>&1 || echo " curl exit $?"`),
+    );
+  for (const p of [8000, 49983])
+    console.log(
+      `a container on the default Docker bridge -> second microVM port ${p}:`,
+      host(
+        `docker run --rm debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c timeout 6 bash -c 'exec 3<>/dev/tcp/${bAddr}/${p}; printf "GET / HTTP/1.0\\r\\n\\r\\n" >&3; head -c 15 <&3' 2>&1 | tail -1 || true`,
+      ),
     );
   console.log(
     'client-proxy -> port 8000 without the traffic token:',
