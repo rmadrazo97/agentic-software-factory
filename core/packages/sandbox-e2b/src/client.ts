@@ -95,6 +95,8 @@ export class E2bApiError extends Error {
   constructor(
     readonly status: number,
     readonly op: string,
+    /** The one cause read from an answer: E2B's own lifetime limit is below what was asked. */
+    readonly reason?: 'lifetime-limit',
   ) {
     // Fixed text: no response body, URL or header ever enters an error.
     super(status === 0 ? `e2b ${op}: transport failure` : `e2b ${op}: HTTP ${status}`);

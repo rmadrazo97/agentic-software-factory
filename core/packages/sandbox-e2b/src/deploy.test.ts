@@ -233,4 +233,49 @@ describe('createE2bSandbox', () => {
       expect(s.method).not.toBe('POST');
     }
   });
+
+  it('envdUrl: every microVM command goes there, the API key does not; a bad URL is refused', async () => {
+    const apiKeyPath = join(dir, 'key2');
+    await writeFile(apiKeyPath, TEST_API_KEY, { mode: 0o600 });
+    const seen: { url: string; key: string | null; id: string | null }[] = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const h = new Headers(init?.headers);
+      seen.push({ url, key: h.get('x-api-key'), id: h.get('e2b-sandbox-id') });
+      // As Embed answers: no domain. The microVM's daemon then fails, which ends the create.
+      if (init?.method === 'POST' && url.endsWith('/sandboxes'))
+        return new Response(JSON.stringify({ sandboxID: 'i1', envdAccessToken: 'tok', domain: null }), { status: 201 });
+      if (url.includes(':3002')) return new Response('', { status: 502 });
+      return new Response(JSON.stringify(url.includes('/templates') ? [TEST_TEMPLATE] : []), { status: 200 });
+    };
+    const sandbox = { ...DEPLOY.sandbox, apiKeyPath, envdUrl: 'http://127.0.0.1:3002/' };
+    const sb = await createE2bSandbox({ ...DEPLOY, sandbox }, { fetch: fakeFetch, checkKvm: async () => true });
+    const proxy = { url: 'http://10.0.2.2:40001', caPem: TEST_CA_PEM };
+    await expect(sb?.create('r-1', 's-1', { proxy })).rejects.toMatchObject({ code: 'transport' });
+    const envd = seen.filter((s) => s.url.includes(':3002'));
+    expect(envd.map((s) => s.url)).toEqual(['http://127.0.0.1:3002/process.Process/Start']);
+    expect(envd[0]).toMatchObject({ key: null, id: 'i1' });
+    for (const bad of ['http://u:p@127.0.0.1:3002', 'ftp://127.0.0.1', 'http://127.0.0.1:3002/?a=1', 'x'])
+      await expect(createE2bSandbox({ ...DEPLOY, sandbox: { ...sandbox, envdUrl: bad } })).rejects.toThrow(
+        /deploy\.sandbox\.envdUrl/,
+      );
+  });
+});
+
+describe('E2B’s own lifetime limit', () => {
+  it('is told from any other 400 by its text, and the text goes no further', async () => {
+    const create = (message: string) =>
+      new HttpE2bClient({
+        apiUrl: 'http://127.0.0.1:1',
+        fetch: async () => new Response(JSON.stringify({ code: 400, message }), { status: 400 }),
+      })
+        .createSandbox({} as never)
+        .catch((e: unknown) => e as { status: number; reason?: string; message: string });
+    expect(await create('Timeout cannot be greater than 1 hours')).toMatchObject({
+      status: 400,
+      reason: 'lifetime-limit',
+      message: 'e2b create sandbox: HTTP 400',
+    });
+    expect(await create('Invalid template: Timeout cannot be greater')).toMatchObject({ reason: undefined });
+  });
 });

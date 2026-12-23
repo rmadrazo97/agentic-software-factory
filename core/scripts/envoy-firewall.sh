@@ -8,9 +8,15 @@
 # and checks them. Until they are in place `EnvoyRunner` refuses every start (`unguarded`), so no
 # run starts.
 #
-#   scripts/envoy-firewall.sh print   --uid <envoy uid> [--resolv-conf <file>]
-#   scripts/envoy-firewall.sh install --uid <envoy uid> [--resolv-conf <file>]   # root: nft -f -
-#   scripts/envoy-firewall.sh check   --uid <envoy uid> [--gid <gid>] [--resolv-conf <file>]  # root
+#   scripts/envoy-firewall.sh print   --uid <envoy uid> [--resolv-conf <file>] [sandbox options]
+#   scripts/envoy-firewall.sh install --uid <envoy uid> [--resolv-conf <file>] [sandbox options]   # root: nft -f -
+#   scripts/envoy-firewall.sh check   --uid <envoy uid> [--gid <gid>] [--resolv-conf <file>] [sandbox options]  # root
+#   sandbox options: --listen-host <deploy.proxy.listenHost> --seat-port <deploy.proxy.seatPort>
+#                    [--sandbox-if <E2B's NETWORK_VETH_PREFIX, default e2b->]
+#
+# A host that runs microVMs needs the sandbox options too: they add a second table, for what comes
+# in from a microVM. E2B allows a microVM the address `listenHost`, not a port, so without it a
+# microVM whose own firewall is not up yet reaches the seat listener and E2B's control plane there.
 #
 # `install` replaces the table (idempotent). Re-install when the resolvers change. Needs the
 # workspace built (`pnpm run build`): the rules come from packages/proxy/dist.
@@ -20,7 +26,7 @@ core_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dist="$core_dir/packages/proxy/dist/index.js"
 
 die() { echo "envoy-firewall: $*" >&2; exit 1; }
-usage() { sed -n '11,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '11,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 cmd=$1
@@ -28,17 +34,28 @@ shift
 uid=''
 gid=''
 resolv=/etc/resolv.conf
+listen_host=''
+seat_port=''
+sandbox_if=e2b-
 while [ $# -gt 0 ]; do
   case $1 in
     --uid) uid=${2:-}; shift 2 ;;
     --gid) gid=${2:-}; shift 2 ;;
     --resolv-conf) resolv=${2:-}; shift 2 ;;
+    --listen-host) listen_host=${2:-}; shift 2 ;;
+    --seat-port) seat_port=${2:-}; shift 2 ;;
+    --sandbox-if) sandbox_if=${2:-}; shift 2 ;;
     *) usage ;;
   esac
 done
 [[ $uid =~ ^[1-9][0-9]{0,9}$ ]] || die "--uid must be Envoy's own uid (never 0)"
 [ -z "$gid" ] || [[ $gid =~ ^[1-9][0-9]{0,9}$ ]] || die "--gid must be a positive number"
 [ -n "$gid" ] || gid=$uid
+if [ -n "$listen_host$seat_port" ]; then
+  [ -n "$listen_host" ] && [ -n "$seat_port" ] || die "--listen-host and --seat-port go together"
+fi
+no_sandbox_table="the microVMs' side is not covered (--listen-host and --seat-port; core/README.md, 8.4)"
+port_range=/proc/sys/net/ipv4/ip_local_port_range
 [ -f "$dist" ] || die "packages/proxy is not built (run pnpm run build)"
 command -v node >/dev/null 2>&1 || die "node is required"
 
@@ -52,6 +69,15 @@ render() {
     const resolvers = p.resolversFromResolvConf(readFileSync(resolvPath, "utf8"));
     process.stdout.write(p.renderNft(p.hostFirewall({ uid: Number(uid), resolvers })));
   ' "$dist" "$uid" "$resolv"
+  [ -n "$listen_host" ] || return 0
+  node --input-type=module -e '
+    const [dist, listenHost, seatPort, interfacePrefix, range] = process.argv.slice(1);
+    const { readFileSync } = await import("node:fs");
+    const { pathToFileURL } = await import("node:url");
+    const p = await import(pathToFileURL(dist).href);
+    const ports = p.parsePortRange(readFileSync(range, "utf8"));
+    process.stdout.write(p.renderSandboxNft(p.sandboxFirewall({ listenHost, seatPort: Number(seatPort), ports, interfacePrefix })));
+  ' "$dist" "$listen_host" "$seat_port" "$sandbox_if" "$port_range"
 }
 
 case $cmd in
@@ -65,6 +91,11 @@ case $cmd in
     rules=$(render)
     printf '%s\n' "$rules" | nft -f -
     echo "envoy-firewall: installed for uid $uid"
+    if [ -n "$listen_host" ]; then
+      echo "envoy-firewall: installed for microVMs ($sandbox_if*) towards $listen_host"
+    else
+      echo "envoy-firewall: note: $no_sandbox_table"
+    fi
     ;;
   check)
     [ "$(id -u)" -eq 0 ] || die "check needs root (it connects as uid $uid)"
@@ -84,6 +115,24 @@ case $cmd in
       if (!t.ok) { console.error("envoy-firewall: the table is not the generated one: " + t.reason); process.exit(1); }
       console.log("envoy-firewall: ok: uid " + uid + " cannot reach this host; the table is the generated one");
     ' "$dist" "$uid" "$gid" "$resolv"
+    if [ -z "$listen_host" ]; then
+      echo "envoy-firewall: note: $no_sandbox_table"
+      exit 0
+    fi
+    node --input-type=module -e '
+      const [dist, listenHost, seatPort, interfacePrefix, range] = process.argv.slice(1);
+      const { readFileSync } = await import("node:fs");
+      const { networkInterfaces } = await import("node:os");
+      const { pathToFileURL } = await import("node:url");
+      const p = await import(pathToFileURL(dist).href);
+      const ports = p.parsePortRange(readFileSync(range, "utf8"));
+      const t = await p.checkSandboxFirewallTable({ listenHost, seatPort: Number(seatPort), ports, interfacePrefix });
+      if (!t.ok) { console.error("envoy-firewall: the microVM table is not the generated one: " + t.reason); process.exit(1); }
+      console.log("envoy-firewall: ok: a microVM reaches " + listenHost + " on TCP " + ports.first + "-" + ports.last + " only");
+      // The table matches by name: a wrong prefix would match nothing and look fine.
+      if (!Object.keys(networkInterfaces()).some((n) => n.startsWith(interfacePrefix)))
+        console.log("envoy-firewall: note: no interface is named " + interfacePrefix + "* now; is E2B running, and is this its prefix?");
+    ' "$dist" "$listen_host" "$seat_port" "$sandbox_if" "$port_range"
     ;;
   *) usage ;;
 esac

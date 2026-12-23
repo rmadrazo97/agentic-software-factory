@@ -1,5 +1,5 @@
 // @asf/sandbox-e2b: the `Sandbox` seam on E2B Embed microVMs (plan-v0.6 §3.2). Imports seams only.
-export { E2B_ADAPTER, E2B_DELIVERS, E2bSandbox, type E2bSandboxOptions } from './adapter.js';
+export { E2B_ADAPTER, E2B_CREATE_RULES, E2B_DELIVERS, E2bSandbox, type E2bSandboxOptions } from './adapter.js';
 export { buildCreateRequest, CREATE_REQUEST_KEYS, checkProxy, kvmUsable, unexpectedCreateKeys } from './checks.js';
 export {
   E2bApiError,
