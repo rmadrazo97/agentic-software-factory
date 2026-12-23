@@ -458,7 +458,7 @@
     },
     "area": {
       "title": "Area",
-      "description": "For these paths, ship/build replace the level's teams. apps omitted means every app.",
+      "description": "For these paths, maxTier: full-review puts every change under full review. ship and build are refused: nothing reads an area's own teams. apps omitted means every app.",
       "type": "object",
       "additionalProperties": false,
       "required": ["paths"],
