@@ -486,7 +486,12 @@ export interface FailureAnnotation {
   message: string;
 }
 
-export type ReviewState = 'approved' | 'changes_requested' | 'commented';
+/**
+ * `dismissed`: an approval or a request for changes that was withdrawn. The forge keeps the review (its
+ * ID and commit) but not which of the two it was. It is still its author's latest decision, so the
+ * author has none that stands: an earlier review of theirs does not come back (as GitHub counts).
+ */
+export type ReviewState = 'approved' | 'changes_requested' | 'commented' | 'dismissed';
 
 export interface Review {
   id: number;

@@ -216,7 +216,7 @@ export async function roundOf(
   };
 }
 
-/** The card's history: approve and request-changes reviews the forge described fully, newest first. */
+/** The card's history: approve and request-changes reviews, none dismissed, the forge described fully, newest first. */
 function history(reviews: readonly Review[], headSha: string): ReviewCardReview[] {
   const out: ReviewCardReview[] = [];
   for (const r of [...reviews].sort((a, b) => b.id - a.id)) {

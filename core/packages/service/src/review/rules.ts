@@ -142,7 +142,8 @@ export type ReviewAction =
 /**
  * What the owner's reviews ask for. Only the configured owner's reviews count (invariant 1): a
  * review by anyone else starts nothing. The owner's latest approve or request-changes review
- * decides: an approval counts only on the head; a request for changes starts one fix step once.
+ * decides: an approval counts only on the head; a request for changes starts one fix step once. When
+ * that latest review was dismissed, none stands: an earlier one does not count again (as GitHub counts).
  */
 export function reviewAction(i: {
   reviews: readonly Review[];
@@ -155,7 +156,7 @@ export function reviewAction(i: {
     .filter((r) => r.authorId === i.ownerId && r.state !== 'commented')
     .sort((a, b) => a.id - b.id);
   const latest = owners[owners.length - 1];
-  if (!latest) return { kind: 'none', why: 'no-owner-review' };
+  if (!latest || latest.state === 'dismissed') return { kind: 'none', why: 'no-owner-review' };
   if (latest.state === 'approved') {
     return latest.commitSha === i.headSha ? { kind: 'merge', review: latest } : { kind: 'none', why: 'not-head' };
   }

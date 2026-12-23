@@ -29,9 +29,9 @@ export function keyFromBranch(branch: string): string | null {
 /**
  * A pull request's states. The first is where it stands (draft, in review, changes requested,
  * approved on the head); then flags (checks red, base conflict). Only a review's latest word per
- * reviewer counts; an approval counts only on the current head. The service's own `factory/*`
- * statuses (review slot, verify) are not checks here (v0.2 §3.2 step 4): a pending slot or a
- * failing review brief never reads as red CI.
+ * reviewer counts (none when it was dismissed); an approval counts only on the current head. The
+ * service's own `factory/*` statuses (review slot, verify) are not checks here (v0.2 §3.2 step 4): a
+ * pending slot or a failing review brief never reads as red CI.
  */
 export function sessionStates(
   pr: Pick<Pr, 'draft' | 'headSha' | 'mergeable' | 'authorId'>,

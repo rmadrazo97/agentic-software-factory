@@ -173,6 +173,14 @@ describe('decision 68: the branch rules on the head', () => {
     expect(met({}, [review(1, 77, 'changes_requested'), review(2, 77, 'commented')])).toBe(false);
   });
 
+  it('a dismissed review neither approves nor requests, and an earlier one does not come back', () => {
+    expect(met({}, [review(1, 77, 'dismissed')])).toBe(true);
+    expect(met({ approvals: 1 }, [review(1, 77, 'dismissed')])).toBe(false);
+    expect(met({ approvals: 1 }, [review(1, 77, 'approved'), review(2, 77, 'dismissed')])).toBe(false);
+    expect(met({}, [review(1, 77, 'changes_requested'), review(2, 77, 'dismissed')])).toBe(true);
+    expect(met({}, [review(1, 77, 'changes_requested'), review(2, 78, 'dismissed')])).toBe(false);
+  });
+
   it('approvals count distinct people on this head, never the author', () => {
     expect(met({ approvals: 1 }, [])).toBe(false);
     expect(met({ approvals: 1 }, [review(1, 77, 'approved', OTHER)])).toBe(false);

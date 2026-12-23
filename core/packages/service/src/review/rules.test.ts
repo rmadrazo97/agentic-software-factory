@@ -187,6 +187,20 @@ describe('reviewAction', () => {
     });
     expect(act([r(1, OWNER, 'changes_requested'), r(2, OWNER, 'approved')], [1])).toMatchObject({ kind: 'merge' });
   });
+  it('a dismissed review is no decision, and an earlier one of the owner’s does not come back', () => {
+    const none = { kind: 'none', why: 'no-owner-review' };
+    expect(act([r(1, OWNER, 'dismissed')])).toEqual(none);
+    // Approved, then asked for changes, and that was dismissed: the approval does not merge.
+    expect(act([r(1, OWNER, 'approved'), r(2, OWNER, 'dismissed')])).toEqual(none);
+    // Asked for changes, then approved, and that was dismissed: no fix, and nothing merges.
+    expect(act([r(1, OWNER, 'changes_requested'), r(2, OWNER, 'dismissed')])).toEqual(none);
+    expect(act([r(1, OWNER, 'approved'), r(2, OWNER, 'dismissed'), r(3, OWNER, 'commented')])).toEqual(none);
+    // An older review dismissed, or a new decision after it: the latest one stands.
+    expect(act([r(1, OWNER, 'dismissed'), r(2, OWNER, 'approved')])).toMatchObject({ kind: 'merge' });
+    expect(act([r(1, OWNER, 'dismissed'), r(2, OWNER, 'changes_requested')])).toMatchObject({ kind: 'fix' });
+    // Another person's dismissed review does not touch the owner's.
+    expect(act([r(1, OWNER, 'approved'), r(2, 777, 'dismissed')])).toMatchObject({ kind: 'merge' });
+  });
 });
 
 describe('mergeTitle', () => {

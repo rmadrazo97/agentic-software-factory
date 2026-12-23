@@ -12,6 +12,7 @@
 import {
   type EffectiveConfig,
   type LogEntryInput,
+  type LogEventData,
   personActor,
   type Run,
   ShaSchema,
@@ -22,7 +23,7 @@ import type { Publisher, ServiceContext } from '../context.js';
 // AU-17: lessons from the owner's change requests and declined pull requests.
 import { recordChangeRequests, recordDeclined } from '../learn/record.js';
 import { reviewAgentPhase } from './agent.js';
-import { type PersonAction, personAction } from './approvals.js';
+import { latestByAuthor, type PersonAction, personAction } from './approvals.js';
 import { tryAutoMerge } from './auto-merge.js';
 import { conflictFixOn, conflictPhase } from './conflict.js'; // AU-12
 import { startFix } from './fix.js';
@@ -221,10 +222,13 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   );
   const handled = await receivedReviews(ctx, f.run.id);
   const fresh: LogEntryInput[] = [];
+  const deciding = new Set(latestByAuthor(reviews).map((r) => r.authorId));
   for (const r of reviews) {
-    // An approval dismissed since reads `commented`: one more row says that it no longer stands.
-    const withdrawn = handled.get(r.id) === 'approved' && r.state !== 'approved';
-    if (!handled.has(r.id) || withdrawn) fresh.push(await receivedRow(ctx, f.run, r, f.pr.headSha));
+    // An approval stands no longer once it, or a later review of its author, is dismissed (an earlier one
+    // does not count again): it is recorded as dismissed, with one more row if it was recorded before.
+    const now: Review = r.state === 'approved' && !deciding.has(r.authorId) ? { ...r, state: 'dismissed' } : r;
+    const withdrawn = handled.get(r.id) === 'approved' && now.state !== 'approved';
+    if (!handled.has(r.id) || withdrawn) fresh.push(await receivedRow(ctx, f.run, now, f.pr.headSha));
   }
   // Plan item 11: with `access.fromGitHub` on, any person whose GitHub role and the ruleset count.
   const action = rolesOnIn(f.config)
@@ -337,6 +341,7 @@ function notingApproval(ctx: ServiceContext, f: HeadFacts): ServiceContext {
 /**
  * The `review.received` row. v0.8 (3.5, call 4, C7; correctness review 6): the reviewer is stored as
  * an opaque ID (`person:<id>`, made on first use), never the forge ID, so `forget` reaches it.
+ * A dismissed review is recorded as `commented`: the log has no state of its own for one.
  */
 async function receivedRow(ctx: ServiceContext, run: Run, r: Review, headSha: string): Promise<LogEntryInput> {
   const { id } = await ctx.store.personId(r.authorId);
@@ -344,10 +349,17 @@ async function receivedRow(ctx: ServiceContext, run: Run, r: Review, headSha: st
     ...runRow(run),
     actor: personActor(id),
     event: 'review.received',
-    data: { reviewId: r.id, state: r.state, commitSha: r.commitSha, onHead: r.commitSha === headSha },
+    data: {
+      reviewId: r.id,
+      state: r.state === 'dismissed' ? 'commented' : r.state,
+      commitSha: r.commitSha,
+      onHead: r.commitSha === headSha,
+    },
     decision: 'info',
   };
 }
+
+type ReceivedState = LogEventData<'review.received'>['state'];
 
 /**
  * The reviews this run has already recorded (and so acted on), as last recorded, in log order: a `fix.lost` row
@@ -356,8 +368,8 @@ async function receivedRow(ctx: ServiceContext, run: Run, r: Review, headSha: st
 export async function receivedReviews(
   ctx: Pick<ServiceContext, 'store'>,
   runId: string,
-): Promise<Map<number, Review['state']>> {
-  const ids = new Map<number, Review['state']>();
+): Promise<Map<number, ReceivedState>> {
+  const ids = new Map<number, ReceivedState>();
   let afterId: number | undefined;
   for (;;) {
     const page = await ctx.store.listLog({ runId, ...(afterId !== undefined ? { afterId } : {}), limit: 1000 });

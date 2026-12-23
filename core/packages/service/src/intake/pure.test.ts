@@ -207,6 +207,10 @@ describe('session rows', () => {
     // The latest word per reviewer counts; comments and the author's own reviews do not.
     expect(sessionStates(pr, [review(1, 2, 'changes_requested'), review(2, 2, 'approved')], [])).toEqual(['approved']);
     expect(sessionStates(pr, [review(1, 2, 'approved'), review(2, 2, 'commented')], [])).toEqual(['approved']);
+    // Dismissed: no word of theirs is left, and an earlier one does not come back.
+    for (const s of ['approved', 'changes_requested'] as const) {
+      expect(sessionStates(pr, [review(1, 2, s), review(2, 2, 'dismissed')], [])).toEqual(['in_review']);
+    }
     expect(sessionStates(pr, [review(1, 1, 'approved')], [])).toEqual(['in_review']);
   });
 

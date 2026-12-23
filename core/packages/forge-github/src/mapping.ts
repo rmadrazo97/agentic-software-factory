@@ -166,8 +166,9 @@ export function httpsUrl(v: unknown): string | null {
 }
 
 /**
- * `DISMISSED` counts as `commented` (it neither approves nor blocks any more); `PENDING` (a draft
- * only its author sees) and reviews by a deleted user are dropped.
+ * `DISMISSED` keeps its own state: it neither approves nor blocks any more, and as its author's latest
+ * decision it keeps an earlier review of theirs from counting again. GitHub does not say on the review
+ * what it was. `PENDING` (a draft only its author sees) and reviews by a deleted user are dropped.
  */
 export function mapReview(r: ReviewLike): Review | null {
   if (!r.user || !Number.isInteger(r.user.id)) return null;
@@ -180,8 +181,10 @@ export function mapReview(r: ReviewLike): Review | null {
       state = 'changes_requested';
       break;
     case 'COMMENTED':
-    case 'DISMISSED':
       state = 'commented';
+      break;
+    case 'DISMISSED':
+      state = 'dismissed';
       break;
     default:
       return null;

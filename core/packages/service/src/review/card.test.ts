@@ -228,6 +228,20 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
       expect(old).toMatchObject({ onHead: false, headSha: base, note: 'looks fine' });
     });
 
+    it('a dismissed review is not in the history, and leaves its author no approval of the head', async () => {
+      const { run, item } = await inReview();
+      const n = run.prNumber as number;
+      const head = run.headSha as string;
+      approve(n, owner, head, 'first');
+      approve(n, owner, head, 'second');
+      expect((await card(item.key, owner)).mine).toBe('approved-on-head');
+      const second = (await h.forge.reviews(h.repo, n)).at(-1)?.id as number;
+      h.forge.dismissReview(h.repo, n, second);
+      const c = await card(item.key, owner);
+      expect(c.mine).toBeNull();
+      expect(c.reviews.map((r) => r.note)).toEqual(['first']);
+    });
+
     it('no card for an unknown key, or an item with no pull request in review', async () => {
       await expect(reviewCard(h.ctx, WITH_APP, { key: 'GH-99999' }, owner)).rejects.toMatchObject({
         code: 'not-found',
