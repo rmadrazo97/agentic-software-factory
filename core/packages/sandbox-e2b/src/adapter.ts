@@ -8,6 +8,7 @@
 // host, the metadata address and public addresses, or `create` refuses (`host-reachable`).
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   EXEC_STDERR_CAP_BYTES,
   EXEC_STDOUT_CAP_BYTES,
@@ -35,7 +36,14 @@ import {
   relSegments,
   validPort,
 } from './checks.js';
-import { E2bApiError, type E2bClient, type E2bOwnerTag, type EnvdConn, type VmUser } from './client.js';
+import {
+  E2bApiError,
+  type E2bClient,
+  type E2bCreated,
+  type E2bOwnerTag,
+  type EnvdConn,
+  type VmUser,
+} from './client.js';
 import {
   COLLECT,
   DEFAULT_HOST_PROBE_PORTS,
@@ -46,6 +54,7 @@ import {
   LOCKDOWN_BIN,
   PROBE,
   PROBE_DONE,
+  PROBE_PROXY_OK,
   PUT,
   PUT_EXIT,
   SCRIPT_ENV,
@@ -62,6 +71,22 @@ export const E2B_DELIVERS = { isolation: 'vm', egress: 'package-mirrors' } as co
 
 export const E2B_ADAPTER = 'e2b';
 
+/**
+ * Refusals of this adapter that name a host setting, beside the seam's `SANDBOX_CREATE_RULES`.
+ * `factory status` shows them as the VM probe's rule (core/README.md §8.2).
+ */
+export const E2B_CREATE_RULES = {
+  /** E2B's own lifetime limit (1 h as installed) is below the lifetime asked for. */
+  lifetimeLimit: 'e2b-lifetime-limit',
+  /** The microVM cannot reach its proxy: E2B blocks private addresses it was not told to allow. */
+  proxyUnreachable: 'e2b-proxy-unreachable',
+  /** The lockdown found a way from the run user to root still open. */
+  guestRoot: 'e2b-guest-root',
+} as const;
+
+/** `asf-lockdown`'s exit code when its own check of the VM fails. */
+const LOCKDOWN_REFUSED = 4;
+
 export interface E2bSandboxOptions {
   client: E2bClient;
   /** The template every sandbox starts from (built from `template/`). */
@@ -70,6 +95,11 @@ export interface E2bSandboxOptions {
   templateDigest: string;
   /** Seconds E2B keeps a sandbox alive on its own: the backstop when `destroy` never comes. Default 4 h. */
   lifetimeS?: number;
+  /**
+   * How long `create` waits, in all, while E2B answers 503 (no room for a microVM yet). Default
+   * 60 s. The step's clock already runs, so what is waited here is taken from its command.
+   */
+  capacityWaitMs?: number;
   /** Default: `kvmUsable('/dev/kvm')`. */
   checkKvm?: () => Promise<boolean>;
   /** `host:port` targets the in-VM probe must fail to reach. Default `DEFAULT_PROBES`. */
@@ -121,6 +151,7 @@ export class E2bSandbox implements Sandbox {
   private readonly checkKvm: () => Promise<boolean>;
   private readonly execGraceMs: number;
   private readonly opTimeoutMs: number;
+  private readonly capacityWaitMs: number;
   private readonly hostProbePorts: readonly number[];
   private readonly owner: E2bOwnerTag;
 
@@ -135,6 +166,7 @@ export class E2bSandbox implements Sandbox {
     this.checkKvm = o.checkKvm ?? (() => kvmUsable());
     this.execGraceMs = o.execGraceMs ?? 15_000;
     this.opTimeoutMs = o.opTimeoutMs ?? 120_000;
+    this.capacityWaitMs = o.capacityWaitMs ?? 60_000;
   }
 
   delivers(): { isolation: 'vm'; egress: 'package-mirrors' } {
@@ -168,23 +200,7 @@ export class E2bSandbox implements Sandbox {
     if (t) refusals.push(t);
     if (refusals.length > 0 || 'refusal' in proxy) throw new SandboxRefused(refusals);
 
-    let created: Awaited<ReturnType<E2bClient['createSandbox']>>;
-    try {
-      created = await this.client.createSandbox(
-        buildCreateRequest({
-          templateId: this.o.templateId,
-          lifetimeS: this.lifetimeS,
-          runId,
-          stepId,
-          proxy: proxy.target,
-          owner: this.owner,
-        }),
-      );
-    } catch (err) {
-      // A create that timed out may still have made a VM: find it by metadata and kill it.
-      await this.killByMetadata(runId, stepId);
-      throw toSandboxError(err, 'sandbox create failed');
-    }
+    const created = await this.createVm(runId, stepId, proxy.target);
     const handle: SandboxHandle = { id: created.sandboxID, runId, stepId };
     if (!ID_RE.test(created.sandboxID)) {
       await this.client.killSandbox(created.sandboxID).catch(() => {});
@@ -199,18 +215,27 @@ export class E2bSandbox implements Sandbox {
     this.live.set(handle.id, live);
     try {
       await this.lockdown(live, proxy.target);
-      const reached = await this.probe(live, proxy.target);
-      if (reached !== null && reached.length > 0) {
+      const probed = await this.probe(live, proxy.target);
+      if (probed !== null && probed.reached.length > 0) {
         throw new SandboxRefused([
           {
             rule: SANDBOX_CREATE_RULES.hostReachable,
-            message: `the microVM reached ${reached.length} destination(s) outside its proxy`,
+            message: `the microVM reached ${probed.reached.length} destination(s) outside its proxy`,
           },
         ]);
       }
-      if (reached === null) {
+      if (probed === null) {
         throw new SandboxRefused([
           { rule: SANDBOX_CREATE_RULES.hostReachable, message: 'the in-VM network probe did not finish' },
+        ]);
+      }
+      if (!probed.proxy) {
+        throw new SandboxRefused([
+          {
+            rule: E2B_CREATE_RULES.proxyUnreachable,
+            message:
+              'the microVM cannot reach its proxy: E2B blocks private addresses until ALLOW_SANDBOX_INTERNAL_CIDRS names deploy.proxy.listenHost as a /32 (core/README.md §8.2)',
+          },
         ]);
       }
       const mk = await this.script(live, '/bin/sh', [
@@ -222,10 +247,66 @@ export class E2bSandbox implements Sandbox {
       ]);
       if (mk.exitCode !== 0) throw new SandboxError('internal', 'step folder setup failed');
     } catch (err) {
-      await this.destroy(handle).catch(() => {});
+      await this.destroyFailed(handle);
       throw err instanceof SandboxRefused ? err : toSandboxError(err, 'sandbox setup failed');
     }
     return handle;
+  }
+
+  /**
+   * One microVM of this step. A 503 (no room yet) is asked again for up to `capacityWaitMs`, and
+   * only once this step is seen to hold no microVM: an answer of 503 does not prove none was made.
+   */
+  private async createVm(runId: string, stepId: string, proxy: ProxyTarget): Promise<E2bCreated> {
+    const req = buildCreateRequest({
+      templateId: this.o.templateId,
+      lifetimeS: this.lifetimeS,
+      runId,
+      stepId,
+      proxy,
+      owner: this.owner,
+    });
+    const until = Date.now() + this.capacityWaitMs;
+    for (let tries = 1, pause = 1_000; ; tries += 1, pause = Math.min(pause * 2, 8_000)) {
+      let created: E2bCreated;
+      try {
+        created = await this.client.createSandbox(req);
+      } catch (err) {
+        // A create that failed or timed out may still have made a VM: find it by metadata and kill it.
+        const none = await this.killByMetadata(runId, stepId);
+        if (err instanceof E2bApiError && err.reason === 'lifetime-limit') {
+          throw new SandboxRefused([
+            {
+              rule: E2B_CREATE_RULES.lifetimeLimit,
+              message: `E2B refuses a microVM lifetime of ${this.lifetimeS} s: raise its max_length_hours (core/README.md §8.2)`,
+            },
+          ]);
+        }
+        const full = err instanceof E2bApiError && err.status === 503;
+        if (!full || !none || Date.now() + pause > until) throw toSandboxError(err, 'sandbox create failed');
+        await sleep(pause);
+        continue;
+      }
+      // One made by an earlier try may show up only now.
+      if (tries > 1 && !(await this.killByMetadata(runId, stepId, created.sandboxID))) {
+        await this.client.killSandbox(created.sandboxID).catch(() => {});
+        throw new SandboxError('transport', 'could not confirm that the step holds one microVM');
+      }
+      return created;
+    }
+  }
+
+  /** Ends a microVM whose setup failed; tried again, since nothing else would before the reaper. */
+  private async destroyFailed(h: SandboxHandle): Promise<void> {
+    for (let i = 0; i < 3; i += 1) {
+      if (i > 0) await sleep(1_000);
+      try {
+        await this.destroy(h);
+        return;
+      } catch {
+        // Still listed by its metadata: the reaper ends it.
+      }
+    }
   }
 
   /** The template's root-only lockdown: CA, no resolver, firewall to the proxy's address and port. */
@@ -238,11 +319,22 @@ export class E2bSandbox implements Sandbox {
       user: 'root',
       limitMs: this.opTimeoutMs,
     });
-    if (r.exitCode !== 0) throw new SandboxError('internal', 'in-VM lockdown failed');
+    if (r.exitCode === LOCKDOWN_REFUSED) {
+      throw new SandboxRefused([
+        {
+          rule: E2B_CREATE_RULES.guestRoot,
+          message: 'the microVM leaves its run user a way to root: rebuild the template',
+        },
+      ]);
+    }
+    if (r.exitCode !== 0) throw new SandboxError('internal', `in-VM lockdown failed (exit ${r.exitCode ?? 'none'})`);
   }
 
-  /** Destinations the VM reached that it must not; null when the probe did not finish (refused too). */
-  private async probe(live: Live, proxy: ProxyTarget): Promise<string[] | null> {
+  /**
+   * Destinations the VM reached that it must not, and whether its proxy answers; null when the
+   * probe did not finish (refused too).
+   */
+  private async probe(live: Live, proxy: ProxyTarget): Promise<{ reached: string[]; proxy: boolean } | null> {
     const ports = this.hostProbePorts;
     const targets = (this.o.probes ?? DEFAULT_PROBES).map((p) => `${p.host}:${p.port}`);
     for (const p of ports) if (p !== proxy.port) targets.push(`${proxy.ip}:${p}`);
@@ -250,7 +342,7 @@ export class E2bSandbox implements Sandbox {
     const r = await this.script(live, '/bin/bash', ['-c', PROBE, 'asf', ports.join(' '), allowed, ...targets]);
     const lines = r.stdout.split('\n').filter(Boolean);
     if (r.exitCode !== 0 || lines[lines.length - 1] !== PROBE_DONE) return null;
-    return lines.filter((l) => l.startsWith('reachable '));
+    return { reached: lines.filter((l) => l.startsWith('reachable ')), proxy: lines.includes(PROBE_PROXY_OK) };
   }
 
   private get(h: SandboxHandle): Live {
@@ -405,17 +497,24 @@ export class E2bSandbox implements Sandbox {
       .filter((x) => ID_RE.test(x.id) && ID_RE.test(x.runId) && ID_RE.test(x.stepId));
   }
 
-  private async killByMetadata(runId: string, stepId: string): Promise<void> {
+  /** Kills this step's microVMs but `keep`; true only when none of them is left for sure. */
+  private async killByMetadata(runId: string, stepId: string, keep?: string): Promise<boolean> {
+    let none = true;
     try {
       const found = await this.client.listSandboxes({ asf: this.owner, asfRunId: runId, asfStepId: stepId });
       for (const s of found) {
+        if (s.sandboxID === keep) continue;
         if (s.metadata.asf === this.owner && s.metadata.asfRunId === runId && s.metadata.asfStepId === stepId) {
-          await this.client.killSandbox(s.sandboxID).catch(() => {});
+          await this.client.killSandbox(s.sandboxID).catch(() => {
+            none = false;
+          });
         }
       }
     } catch {
       // The reaper lists by metadata too.
+      return false;
     }
+    return none;
   }
 
   /** Kills every run-user process (the seam's per-exec invariant) and removes transfer files. */
