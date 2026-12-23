@@ -420,8 +420,8 @@ export const HostConfigSchema = z
     mirrorRoot: absPath.optional(),
     /** GH-115: no door use names the console's token in §7.3, so its path stays a host key (§16). */
     consoleApiTokenPath: absPath.optional(),
-    /** Row 11: the E2B control plane's URL (the rest of `sandbox` is the runner's `x-asf.sandbox`). */
-    sandbox: z.object({ e2bUrl: sandboxShape.shape.e2bUrl }).strict().optional(),
+    /** Row 11: the E2B control plane's URL and envd's (the rest of `sandbox` is the runner's `x-asf.sandbox`). */
+    sandbox: z.object({ e2bUrl: sandboxShape.shape.e2bUrl, envdUrl: sandboxShape.shape.envdUrl }).strict().optional(),
     /** Row 12: the run proxy's local facts (`envoyDigest` is code). */
     proxy: proxyShape.omit({ envoyDigest: true }).strict().optional(),
     seatBox: DeploySchema.shape.seatBox.unwrap().optional(),
@@ -596,7 +596,7 @@ const DEPLOY_KEY_HOMES: Readonly<Record<string, MovedKey | null>> = {
   clientWork: code(10, 'factory.yaml x-asf.deployment.clientWork'),
   sandbox: code(
     11,
-    'runners/<name>.yaml x-asf.sandbox (e2bUrl: host.yaml sandbox.e2bUrl; the key: a use: sandbox binding)',
+    'runners/<name>.yaml x-asf.sandbox (e2bUrl, envdUrl: host.yaml sandbox; the key: a use: sandbox binding)',
   ),
   proxy: host(12, 'host.yaml proxy (envoyDigest: factory.yaml x-asf.deployment.proxy.envoyDigest)'),
   seatBox: null,

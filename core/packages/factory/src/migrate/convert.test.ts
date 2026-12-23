@@ -723,6 +723,14 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     ]);
   });
 
+  it('both E2B URLs go to host.yaml and neither stays in the runner', () => {
+    const urls = { e2bUrl: 'http://10.0.0.5:3000', envdUrl: 'http://10.0.0.5:3002' };
+    const code = { adapter: 'e2b', templateId: 'tpl', templateDigest: 'b1', maxConcurrent: 1, mirrors: [] };
+    const r = convert(tree(), { service: service({ deploy: { sandbox: { ...code, ...urls }, proxy: null } }) });
+    expect(r.host.sandbox).toEqual(urls);
+    expect(((r.tree.runners.sandbox as Obj)['x-asf'] as Obj).sandbox).toEqual(code);
+  });
+
   it('the runner names the local VM in local mode and the E2B template in cloud mode', () => {
     const img = (deploy: Obj) => {
       const runner = convert(tree(), { service: service({ deploy }) }).tree.runners.sandbox as Obj;

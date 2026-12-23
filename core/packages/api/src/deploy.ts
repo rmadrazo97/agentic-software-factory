@@ -428,7 +428,7 @@ const absPath = z
   .refine((p) => isAbsolute(p) && normalize(p) === p && !p.includes('\0'), 'must be a normalised absolute path');
 
 /**
- * v0.6: `deploy.sandbox.e2bUrl`, the E2B Embed control plane: http(s), no credentials, query or
+ * v0.6: `deploy.sandbox.e2bUrl`, the E2B Embed control plane (and `envdUrl`): http(s), no credentials, query or
  * fragment (the key, when Embed needs one, is in the 0600 file `apiKeyPath`, never in the URL).
  */
 export function checkE2bUrl(raw: string): string | null {
@@ -488,6 +488,15 @@ export const DeploySchema = z
             const why = checkE2bUrl(u);
             if (why) c.addIssue({ code: 'custom', message: why });
           }),
+        // Where a microVM's own daemon (envd) answers when Embed has no wildcard domain; same rules.
+        envdUrl: z
+          .string()
+          .max(2048)
+          .superRefine((u, c) => {
+            const why = checkE2bUrl(u);
+            if (why) c.addIssue({ code: 'custom', message: why });
+          })
+          .optional(),
         templateId: z.string().regex(TEMPLATE_RE),
         templateDigest: z.string().regex(TEMPLATE_RE),
         // Spike RT-2: one microVM per service today (the sandbox slot holds it).
