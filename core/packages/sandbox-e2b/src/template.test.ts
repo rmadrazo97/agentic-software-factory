@@ -136,6 +136,16 @@ describe('template/asf-lockdown', () => {
     expect(body).toContain('rm -f /etc/resolv.conf');
     expect(body).toContain('update-ca-certificates');
   });
+  it('starts connection tracking first, with replies of envd’s port only, and flushes that before the drop', () => {
+    // Without it the kernel calls envd's answer on its open connection NEW and drops it for 28 s.
+    const early = body.slice(0, body.indexOf('"$t" -F'));
+    expect(early.match(/^iptables -I .*$/gm)).toEqual([
+      'iptables -I INPUT -p tcp --dport "$envd_port" -m conntrack --ctstate ESTABLISHED -j ACCEPT',
+      'iptables -I OUTPUT -p tcp --sport "$envd_port" -m conntrack --ctstate ESTABLISHED -j ACCEPT',
+    ]);
+    expect(early.indexOf('iptables -I')).toBeLessThan(early.indexOf('update-ca-certificates'));
+    expect(body.slice(early.length)).not.toMatch(/iptables -I/);
+  });
   it('passes shellcheck (when installed)', () => {
     try {
       execFileSync('shellcheck', ['--version'], { stdio: 'ignore' });
