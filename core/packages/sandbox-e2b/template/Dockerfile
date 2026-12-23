@@ -17,7 +17,7 @@ ARG HARNESS_VERSION=
 
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    bash ca-certificates coreutils git gawk iptables procps tar \
+    bash ca-certificates coreutils git gawk iptables libcap2-bin procps tar \
   && rm -rf /var/lib/apt/lists/*
 
 # Not uid 1000: E2B has made its own user `user`, which gets 1000, before these steps run.
