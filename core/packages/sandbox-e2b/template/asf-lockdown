@@ -98,6 +98,14 @@ chown -R root:root /usr/local
 find / -xdev \( -path /home/asf -o -type d -perm -1000 \) -prune -o ! -type l -perm /022 -exec chmod go-w {} + || true
 chmod 0700 "$self"
 find / -xdev -type f -perm /6000 -exec chmod ug-s {} + || true
+# A file capability gives a program one of root's rights without any setuid bit. getcap prints a
+# line per file that has one, the path first, then ` cap_…` (or ` =…` for all of them).
+caps=$(find / -xdev -type f -exec getcap {} +) || true
+while IFS= read -r line; do
+  file=${line%% cap_*}
+  file=${file%% =*}
+  [ -z "$file" ] || setcap -r "$file" || true
+done <<<"$caps"
 
 # The check reads the VM, not the commands above: any of them may have done nothing.
 run_user=asf
@@ -112,6 +120,9 @@ awk -F: '$2 !~ /^[!*]/ { f = 1 } END { exit f }' /etc/shadow || bad+=("an accoun
 awk -F: '$2 != "x" { f = 1 } END { exit f }' /etc/passwd || bad+=("an account has no shadow password")
 [ ! -e /etc/sudoers ] && [ ! -e /etc/sudoers.d ] || bad+=("sudo is configured")
 [ -z "$(find / -xdev -type f -perm /6000 -print -quit)" ] || bad+=("a setuid or setgid file is left")
+# No getcap, or a search that failed, is no answer: refused too.
+caps=$(find / -xdev -ignore_readdir_race -type f -exec getcap {} +) || caps="${caps:-the search failed (no getcap?)}"
+[ -z "$caps" ] || bad+=("a file capability is left: $caps")
 [ "$(stat -c '%U:%G:%a' "$self")" = root:root:700 ] || bad+=("$self is not root's alone")
 # What root runs or trusts here is root's: its PATH, the harness and the policy it runs under.
 owner=$(find /usr/local /usr/sbin /usr/bin /sbin/ /bin/ /opt/asf /etc/claude-code -xdev ! -user root -print) ||
