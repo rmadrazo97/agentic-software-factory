@@ -9,9 +9,13 @@ import {
   hostFirewall,
   NON_PUBLIC_V4,
   nftTableProblems,
+  parsePortRange,
   probeHostFirewall,
   renderNft,
+  renderSandboxNft,
   resolversFromResolvConf,
+  sandboxFirewall,
+  sandboxTableProblems,
 } from './host-firewall.js';
 import { isPublicIPv4 } from './hosts.js';
 import { seededRandom } from './testing/random-plan.js';
@@ -310,4 +314,71 @@ process.stdout.write(JSON.stringify({ whole, otherResolvers, partial, none }));
       await rm(dir, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+describe('sandboxFirewall (what a microVM may reach on listenHost)', () => {
+  const input = { listenHost: '10.0.0.1', seatPort: 7470, ports: { first: 32768, last: 60999 } };
+  const fw = sandboxFirewall(input);
+
+  it('from a microVM interface: replies, never the seat port, the proxies’ ports, then nothing', () => {
+    const rules = renderSandboxNft(fw)
+      .split('\n')
+      .filter((l) => l.includes('iifname'))
+      .map((l) => l.trim().replace(/ {2}#.*$/, ''));
+    const from = 'iifname "e2b-*" ip daddr 10.0.0.1';
+    expect(rules).toEqual([
+      `${from} ct state established,related accept`,
+      `${from} tcp dport 7470 drop`,
+      `${from} tcp dport 32768-60999 accept`,
+      `${from} drop`,
+    ]);
+  });
+
+  it('refuses what would match nothing or too much', () => {
+    for (const bad of [
+      { listenHost: '::1' },
+      { seatPort: 0 },
+      { ports: { first: 1, last: 60999 } },
+      { ports: { first: 60999, last: 32768 } },
+      { interfacePrefix: '' },
+      { interfacePrefix: '"; accept' },
+    ])
+      expect(() => sandboxFirewall({ ...input, ...bad }), JSON.stringify(bad)).toThrow(HostFirewallRefused);
+    expect(parsePortRange('32768\t60999\n')).toEqual(input.ports);
+    expect(() => parsePortRange('')).toThrow(HostFirewallRefused);
+  });
+
+  const listed = (o: { iif?: string; seat?: number; prio?: number; skipLast?: boolean } = {}) => {
+    const m = (left: unknown, right: unknown, op = '==') => ({ match: { op, left, right } });
+    const from = [
+      m({ meta: { key: 'iifname' } }, o.iif ?? 'e2b-*'),
+      m({ payload: { protocol: 'ip', field: 'daddr' } }, '10.0.0.1'),
+    ];
+    const dport = { payload: { protocol: 'tcp', field: 'dport' } };
+    const rules = [
+      [...from, m({ ct: { key: 'state' } }, ['established', 'related'], 'in'), { accept: null }],
+      [...from, m(dport, o.seat ?? 7470), { drop: null }],
+      [...from, m(dport, { range: [32768, 60999] }), { accept: null }],
+      ...(o.skipLast ? [] : [[...from, { counter: { packets: 1, bytes: 60 } }, { drop: null }]]),
+    ];
+    const at = { family: 'inet', table: 'asf_sandbox_in' };
+    const chain = { ...at, name: 'sandbox_in', type: 'filter', hook: 'prerouting', prio: o.prio ?? -150 };
+    return { nftables: [{ chain }, ...rules.map((expr) => ({ rule: { ...at, chain: 'sandbox_in', expr } }))] };
+  };
+
+  it('the check: the generated table matches; another prefix, port or priority, or no last drop, does not', () => {
+    expect(sandboxTableProblems(listed(), fw)).toEqual([]);
+    for (const o of [{ iif: 'veth-*' }, { seat: 7471 }, { prio: 0 }, { skipLast: true }])
+      expect(sandboxTableProblems(listed(o), fw), JSON.stringify(o)).not.toEqual([]);
+  });
+
+  it.skipIf(!canNetns)('in the kernel (root, nft): installs, and nft lists it back as the check expects', () => {
+    const r = spawnSync('unshare', ['-n', 'sh', '-c', 'nft -f - && nft -j list table inet asf_sandbox_in'], {
+      input: renderSandboxNft(fw),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sandboxTableProblems(JSON.parse(r.stdout), fw)).toEqual([]);
+  });
 });

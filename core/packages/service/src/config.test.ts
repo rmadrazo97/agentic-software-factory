@@ -357,6 +357,11 @@ describe('v0.6: deploy (the sandbox adapter, the run proxy, the seat box)', () =
     expect(fieldsOf({ ...DEPLOY, sandbox: { ...sb, e2bUrl: 'file:///etc/passwd' } })).toContain(
       'deploy.sandbox.e2bUrl',
     );
+    // `envdUrl`: optional, the same rules (a microVM's access token goes there).
+    const envdUrl = 'http://127.0.0.1:3002';
+    expect(parse({ ...DEPLOY, sandbox: { ...sb, envdUrl } }).deploy?.sandbox?.envdUrl).toBe(envdUrl);
+    for (const bad of ['http://k:secret@127.0.0.1:3002', 'http://127.0.0.1:3002/?id=1', 'file:///etc/passwd', ''])
+      expect(fieldsOf({ ...DEPLOY, sandbox: { ...sb, envdUrl: bad } }), bad).toContain('deploy.sandbox.envdUrl');
     for (const m of ['10.0.0.5', '*.npmjs.org', 'npmjs.org:443', 'localhost', 'Registry.npmjs.org'])
       expect(fieldsOf({ ...DEPLOY, sandbox: { ...sb, mirrors: [m] } })).toEqual(['deploy.sandbox.mirrors.0']);
     expect(fieldsOf({ ...DEPLOY, sandbox: { ...sb, injection: 'on' } })).toEqual(['deploy.sandbox']);

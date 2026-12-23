@@ -115,6 +115,8 @@ const PORTS_FILE = 'ports.json';
 const DEFAULT_PORT_QUARANTINE_MS = (4 * 3600 + 15 * 60) * 1000;
 /** How many fresh ports a start tries before it gives up. */
 const PORT_TRIES = 64;
+/** Whom the CA of a run without read hosts may vouch for (RFC 2606: `.invalid` never resolves). */
+const NO_READ_HOST = 'no-read-host.invalid';
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 /** Runs remembered after they end (denial counts for a late `collect`; a late `onExit`). */
 const KEPT_AFTER_EXIT = 64;
@@ -282,13 +284,13 @@ export class EnvoyRunner implements ProxySeam {
     const sandboxPort = await this.claimSandboxPort(host);
     const seatPort = plan.seat ? this.opts.seatPort || (await this.seatPortBeside(host, sandboxPort)) : null;
 
-    // The per-sandbox CA, only when a read host needs TLS ended.
+    // Every run gets its own CA: the sandbox refuses a proxy without exactly one certificate. Only
+    // read hosts have their TLS ended, so without one the leaf is dropped, no file is written, and
+    // the CA is constrained to a name nobody can hold: it vouches for nothing.
     const readHosts = [...new Set([...plan.sandbox.mirrors, ...plan.sandbox.inject.map((r) => r.host)])];
-    let caPem = '';
+    const ca = await makeSandboxCa(readHosts.length > 0 ? readHosts : [NO_READ_HOST]);
     const owned: string[] = [runDir];
     if (readHosts.length > 0) {
-      const ca = await makeSandboxCa(readHosts);
-      caPem = ca.caPem;
       await mkdir(join(runDir, 'sds'), { mode: 0o700 });
       await chmod(join(runDir, 'sds'), 0o700);
       owned.push(join(runDir, 'sds'));
@@ -315,7 +317,7 @@ export class EnvoyRunner implements ProxySeam {
     const handle: ProxyHandle = {
       id,
       runId: plan.runId,
-      sandbox: { url: `http://${host}:${sandboxPort}`, caPem } satisfies ProxySpec,
+      sandbox: { url: `http://${host}:${sandboxPort}`, caPem: ca.caPem } satisfies ProxySpec,
       seat: seatPort === null ? null : { url: `http://${host}:${seatPort}`, caPem: '' },
     };
     await writeFile(join(runDir, 'handle.json'), `${JSON.stringify(handle)}\n`, { mode: 0o600 });

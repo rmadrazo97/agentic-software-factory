@@ -253,6 +253,7 @@ export function mergeForParity(
   if (settings.sandbox) {
     const sb: Obj = { ...structuredClone(settings.sandbox) };
     if (host.sandbox) sb.e2bUrl = host.sandbox.e2bUrl;
+    if (host.sandbox?.envdUrl) sb.envdUrl = host.sandbox.envdUrl;
     put(sb, 'apiKeyPath', fileOf(FIXED_SECRET_NAMES.e2bApiKey.name));
     d.sandbox = sb;
   }

@@ -171,8 +171,8 @@ describe('plan-ofs §6.3: the zod schemas copied into @asf/api deploy.ts match t
     );
   });
 
-  it('runner x-asf.sandbox is the settings half of DeploySchema.sandbox (e2bUrl and apiKeyPath go to the host)', () => {
-    const sandboxSchema = DeploySchema.shape.sandbox.unwrap().omit({ e2bUrl: true, apiKeyPath: true });
+  it('runner x-asf.sandbox is the settings half of DeploySchema.sandbox (e2bUrl, envdUrl and apiKeyPath go to the host)', () => {
+    const sandboxSchema = DeploySchema.shape.sandbox.unwrap().omit({ e2bUrl: true, envdUrl: true, apiKeyPath: true });
     const sb = {
       adapter: 'e2b',
       templateId: 'asf-runner',
@@ -191,6 +191,7 @@ describe('plan-ofs §6.3: the zod schemas copied into @asf/api deploy.ts match t
       { ...sb, templateId: 'has space' },
       { ...sb, adapter: 'docker' },
       { ...sb, e2bUrl: 'http://127.0.0.1:3000' },
+      { ...sb, envdUrl: 'http://127.0.0.1:3002' },
     ];
     sameVerdict(
       'runner.x-asf.schema.json',
