@@ -14,7 +14,12 @@
 // this host: the runbook's "Conformance" section says how (a hosts file and the conformance allows).
 import { readFileSync } from 'node:fs';
 import type { EgressPlan, ProxyHandle } from '@asf/seams';
-import { type EgressBoundaryProbes, egressContract, sandboxContract } from '@asf/seams/contract';
+import {
+  type EgressBoundaryProbes,
+  egressContract,
+  type SandboxContractEnv,
+  sandboxContract,
+} from '@asf/seams/contract';
 import { describe, it } from 'vitest';
 import { loadServiceConfig } from './config.js';
 import { conformanceAdapters } from './wiring.js';
@@ -41,7 +46,7 @@ if (!configPath || !probesPath) {
   const { sandbox, proxy } = await conformanceAdapters(config);
   const started: ProxyHandle[] = [];
 
-  sandboxContract('e2b (real)', async () => ({
+  const e2bReal = async (): Promise<SandboxContractEnv> => ({
     sandbox,
     boundary: 'real',
     egressProbe: probes.egressProbe,
@@ -50,7 +55,10 @@ if (!configPath || !probesPath) {
       started.push(h);
       return { proxy: h.sandbox };
     },
-  }));
+  });
+  // Measured on real E2B: a create takes 5.2 to 5.3 s and a case with one 5.5 to 5.8 s. A create
+  // that waits out a dropped reply again (30.5 s and more, before #354) must fail here.
+  sandboxContract('e2b (real)', e2bReal, { createLimitMs: 15_000 });
 
   egressContract('e2b + envoy (real)', async () => ({
     sandbox,
