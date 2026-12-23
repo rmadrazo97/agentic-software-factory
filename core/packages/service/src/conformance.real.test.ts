@@ -43,13 +43,15 @@ if (!configPath || !probesPath) {
   const probes = JSON.parse(readFileSync(probesPath, 'utf8')) as EgressBoundaryProbes & {
     egressProbe: { host: string; port: number };
   };
-  const { sandbox, proxy } = await conformanceAdapters(config);
+  const { sandbox, proxy, watch } = await conformanceAdapters(config);
   const started: ProxyHandle[] = [];
 
   const e2bReal = async (): Promise<SandboxContractEnv> => ({
     sandbox,
     boundary: 'real',
     egressProbe: probes.egressProbe,
+    // The run user's processes are in the microVMs, not in this machine's list.
+    listProcesses: () => watch.listProcesses(),
     createOpts: async () => {
       const h = await proxy.start(closedPlan(`conformance-sb-${started.length + 1}`), {});
       started.push(h);
@@ -65,6 +67,7 @@ if (!configPath || !probesPath) {
     proxy,
     boundary: 'real',
     probes,
+    sandboxAddress: async (h) => watch.sandboxAddress(h.id),
     cleanup: async () => {
       for (const h of started) await proxy.stop(h).catch(() => undefined);
     },
