@@ -49,12 +49,19 @@ export type AllowanceLog = (event: string, fields: Record<string, string | numbe
 interface Account {
   /** Nothing is asked before this time (ms). */
   pausedUntil: number;
+  /** No role read is asked for before this time (ms): one met a short limit. Other calls are. */
+  rolesPausedUntil: number;
   limited: boolean;
   countedFrom: number;
   paid: number;
   free: number;
   remaining: number | null;
   paidBy: Map<string, number>;
+}
+
+/** A role read is the one kind of call sent with no retries through this hook (`forge.ts` `roleRead`). */
+function isRoleRead(o: RequestOptions): boolean {
+  return (o as { request?: { retries?: unknown } }).request?.retries === 0;
 }
 
 /** `GET repos/issues/events` for `/repos/acme/app/issues/7/events?per_page=100`. */
@@ -86,7 +93,7 @@ export class GitHubAllowance {
     const as = owner === null ? 'app' : 'installation';
     return async (request, options) => {
       const a = this.account(key);
-      if (this.now() < a.pausedUntil) {
+      if (this.now() < (isRoleRead(options) ? Math.max(a.pausedUntil, a.rolesPausedUntil) : a.pausedUntil)) {
         // Shaped as GitHub's own 429, so both adapters map it to `rate-limited`.
         throw Object.assign(new Error('GitHub: the allowance is used up'), { status: 429 });
       }
@@ -108,6 +115,7 @@ export class GitHubAllowance {
     if (!a) {
       a = {
         pausedUntil: 0,
+        rolesPausedUntil: 0,
         limited: false,
         countedFrom: this.now(),
         paid: 0,
@@ -134,11 +142,16 @@ export class GitHubAllowance {
     // The last answer before the limit names it too: the next call would be refused.
     else if (remaining === 0 && reset !== null) until = reset * 1000;
     // No time named, or one already past here (this clock is ahead of GitHub's).
-    if (refused && (until === null || until <= now)) until = now + PAUSE_UNNAMED_MS;
+    const past = until !== null && until <= now;
+    if (refused && (until === null || past)) until = now + PAUSE_UNNAMED_MS;
     // The client waits a short limit out before any other call's refusal gets here. A role read is not
-    // held back, so its refusal does at once: it must not stop the installation's other calls.
+    // held back, so its refusal does at once: it stops the role reads that follow, never other calls.
+    // A time already past stops nothing: the next role read may well be answered.
     const short = until !== null && until - now <= SHORT_LIMIT_S * 1000;
-    if (refused && short && (o as { request?: { retries?: unknown } }).request?.retries === 0) return;
+    if (refused && short && isRoleRead(o)) {
+      if (!past) a.rolesPausedUntil = Math.max(a.rolesPausedUntil, until as number);
+      return;
+    }
     if (until !== null && until > now) {
       a.pausedUntil = Math.max(a.pausedUntil, Math.min(until, now + PAUSE_MAX_MS));
       if (!a.limited) this.log('forge.limit_reached', { as, until: new Date(a.pausedUntil).toISOString() });

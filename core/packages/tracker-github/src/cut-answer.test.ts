@@ -20,9 +20,12 @@ describe('a tracker answer cut mid-body', () => {
   let server: Server;
   /** The last part of the paths whose answers are cut. */
   let cut: string[];
+  /** App tokens left to cut. */
+  let cutTokens: number;
 
   beforeEach(async () => {
     cut = [];
+    cutTokens = 0;
     server = createServer((req, res) => {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const url = new URL(req.url ?? '', base);
@@ -30,8 +33,14 @@ describe('a tracker answer cut mid-body', () => {
       const send = (status: number, body: unknown) => void res.writeHead(status, json).end(JSON.stringify(body));
       if (url.pathname.endsWith('/installation')) return send(200, { id: 7, permissions: { issues: 'read' } });
       if (url.pathname.endsWith('/access_tokens')) {
-        return send(201, { token: 'ghs_fake', expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+        const token = { token: 'ghs_fake', expires_at: new Date(Date.now() + 3_600_000).toISOString() };
+        if (cutTokens === 0) return send(201, token);
+        cutTokens -= 1;
+        const whole = JSON.stringify(token);
+        res.writeHead(201, { ...json, 'content-length': String(whole.length) });
+        return void res.write(whole.slice(0, 20), () => res.destroy());
       }
+      expect(req.headers.authorization).toBe('token ghs_fake');
       const issue = {
         id: 70,
         number: 7,
@@ -93,6 +102,15 @@ describe('a tracker answer cut mid-body', () => {
     for (let i = 0; i < 2; i += 1) await expect(read(t)).rejects.toMatchObject({ code: 'unavailable' });
     cut = [];
     for (let i = 0; i < 2; i += 1) expect(await read(t)).toEqual(whole);
+  });
+
+  it('a cut App token fails that call alone: the next one gets a new token, and no error holds any of it', async () => {
+    const t = tracker();
+    cutTokens = 1;
+    const e = await t.acceptSignals('GH-7').catch((x: unknown) => x);
+    expect(e).toMatchObject({ name: 'TrackerError', code: 'unavailable' });
+    expect(`${(e as Error).stack} ${JSON.stringify(e)}`).not.toContain('ghs');
+    expect(await t.acceptSignals('GH-7')).toHaveLength(1);
   });
 
   it('the label that was taken off is no accept', async () => {

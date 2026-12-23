@@ -12,7 +12,7 @@ import { retry } from '@octokit/plugin-retry';
 import { throttling } from '@octokit/plugin-throttling';
 import { Octokit } from '@octokit/rest';
 import { type RequestHook, SHORT_LIMIT_S } from './allowance.js';
-import { call, codeFor, statusOf, toForgeError } from './errors.js';
+import { CutAnswer, call, codeFor, statusOf, toForgeError } from './errors.js';
 import type { ResolvedOptions } from './options.js';
 
 const GitHubOctokit = Octokit.plugin(retry, throttling);
@@ -55,11 +55,11 @@ export function makeKit(
   // After `before`, so outermost: while the allowance is used up, no token is renewed either.
   if (counted) kit.hook.wrap('request', counted);
   // Octokit hands over a body the network cut as '' (or as the text that did arrive), with status 200
-  // and its ETag. Every body read here is JSON, so that is a failed read, never an answer.
+  // and its ETag. Every body read here is JSON, so that is a failed read, never an answer. A new App
+  // token (a POST answered 201) is one too: auth-app would keep `undefined` as the token for an hour.
   kit.hook.after('request', (res, req) => {
-    if (req.method === 'GET' && res.status === 200 && typeof res.data !== 'object') {
-      throw Object.assign(new Error('GitHub: the answer was cut off'), { status: 500 });
-    }
+    const read = (req.method === 'GET' && res.status === 200) || req.url.endsWith('/access_tokens');
+    if (read && typeof res.data !== 'object') throw new CutAnswer();
   });
   return kit;
 }

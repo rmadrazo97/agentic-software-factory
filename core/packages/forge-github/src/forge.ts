@@ -30,7 +30,7 @@ import { COLLABORATORS_LIMIT, FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTr
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
 import { ConditionalCache, type ConditionalStats, nextLink, type ReadRequest } from './conditional.js';
 import { lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
-import { call, githubMessage, isHttpFailure, isRateLimited, statusOf, toForgeError } from './errors.js';
+import { CutAnswer, call, githubMessage, isHttpFailure, isRateLimited, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
 import {
   type BypassView,
@@ -422,11 +422,17 @@ export class GitHubForge implements Forge {
     const kit = this.kit(r, 'pr');
     const title = cut(i.title, TEXT_LIMITS.title);
     const body = cut(i.body, TEXT_LIMITS.body);
+    // The pull request is open by now, so an answer cut on the way back is asked for once more.
+    const opened = (n: number): Promise<Pr> =>
+      this.getPR(r, n).catch((e) => {
+        if (e instanceof CutAnswer) return this.getPR(r, n);
+        throw e;
+      });
     const update = async (n: number): Promise<Pr> => {
       await call('PATCH pull request', () =>
         kit.rest.pulls.update({ owner: r.owner, repo: r.name, pull_number: n, title, body }),
       );
-      return this.getPR(r, n);
+      return opened(n);
     };
     const existing = await this.findOpenPr(r, i.branch);
     if (existing !== null) return update(existing);
@@ -442,7 +448,7 @@ export class GitHubForge implements Forge {
         draft: false,
         maintainer_can_modify: false,
       });
-      return this.getPR(r, data.number);
+      return opened(data.number);
     } catch (e) {
       // 422 when a pull request for the branch appeared meanwhile: update that one.
       if (statusOf(e) === 422) {
