@@ -20,6 +20,12 @@ interface Page {
   next: string | null;
 }
 
+/** How one read is sent: a signal that ends it, and its own number of retries. */
+export interface ReadRequest {
+  signal: AbortSignal;
+  retries: number;
+}
+
 /** Counts of answered reads, for tests and the operator: `fresh` cost rate limit, `notModified` did not. */
 export interface ConditionalStats {
   fresh: number;
@@ -53,14 +59,17 @@ export class ConditionalCache {
   }
 
   /** One GET of `url`, conditional when its ETag is known. `raw`: rethrow a failure unmapped. */
-  private async get(kit: Kit, what: string, url: string, raw = false): Promise<Page> {
+  private async get(kit: Kit, what: string, url: string, raw = false, request?: ReadRequest): Promise<Page> {
     const cached = this.pages.get(url);
     try {
       const res = await kit.request({
         method: 'GET',
         url,
         headers: cached ? { 'if-none-match': cached.etag } : {},
+        ...(request ? { request } : {}),
       });
+      // Octokit answers a body cut off by the signal as an empty one: never remember that.
+      request?.signal.throwIfAborted();
       this.stats.fresh += 1;
       const etag = typeof res.headers.etag === 'string' ? res.headers.etag : null;
       const page: Page = { etag: etag ?? '', data: res.data, next: nextLink(res.headers.link) };
@@ -81,8 +90,13 @@ export class ConditionalCache {
   }
 
   /** One resource at an already expanded `url`, conditional. `rawErrors`: rethrow failures unmapped. */
-  async oneAt<T>(kit: Kit, what: string, url: string, o: { rawErrors?: boolean } = {}): Promise<T> {
-    return (await this.get(kit, what, url, o.rawErrors === true)).data as T;
+  async oneAt<T>(
+    kit: Kit,
+    what: string,
+    url: string,
+    o: { rawErrors?: boolean; request?: ReadRequest } = {},
+  ): Promise<T> {
+    return (await this.get(kit, what, url, o.rawErrors === true, o.request)).data as T;
   }
 
   /** One resource (`route` with `params`), conditional. `rawErrors`: rethrow failures unmapped. */
@@ -91,7 +105,7 @@ export class ConditionalCache {
     what: string,
     route: string,
     params: Record<string, unknown>,
-    o: { rawErrors?: boolean } = {},
+    o: { rawErrors?: boolean; request?: ReadRequest } = {},
   ): Promise<T> {
     return this.oneAt(kit, what, kit.request.endpoint(route, params).url, o);
   }

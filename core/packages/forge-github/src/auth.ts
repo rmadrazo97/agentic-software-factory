@@ -23,8 +23,12 @@ const noop = (): void => {};
 /** Octokit's default logger writes warnings with request details to stderr; this one is silent. */
 export const SILENT_LOG = { debug: noop, info: noop, warn: noop, error: noop };
 
-/** Rate limits: wait once for a short reset, otherwise fail with `rate-limited` (the poller retries later). */
-function onLimit(retryAfter: number, _options: unknown, _octokit: unknown, retryCount: number): boolean {
+/**
+ * Rate limits: wait once for a short reset, otherwise fail with `rate-limited` (the poller retries
+ * later). A call sent with `request.retries` 0 never waits.
+ */
+function onLimit(retryAfter: number, options: unknown, _octokit: unknown, retryCount: number): boolean {
+  if ((options as { request?: { retries?: unknown } }).request?.retries === 0) return false;
   return retryCount < 1 && retryAfter <= 60;
 }
 

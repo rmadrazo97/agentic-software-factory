@@ -27,7 +27,7 @@ import type {
 } from '@asf/seams';
 import { COLLABORATORS_LIMIT, FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
-import { ConditionalCache, type ConditionalStats, nextLink } from './conditional.js';
+import { ConditionalCache, type ConditionalStats, nextLink, type ReadRequest } from './conditional.js';
 import { lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
 import { call, githubMessage, isHttpFailure, isRateLimited, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
@@ -127,6 +127,25 @@ const TOKEN_RE = /^[A-Za-z0-9_]{8,255}$/;
 /** Console reviews (RV-4): a review token's shape, checked before any call: `ghu_` and sane characters. */
 function isReviewTokenShape(t: unknown): t is string {
   return typeof t === 'string' && TOKEN_RE.test(t) && t.startsWith(REVIEW_TOKEN_PREFIX);
+}
+
+/** How long one request of a role read (`permission`) may take, its wait for a turn included. */
+export const ROLE_READ_TIMEOUT_MS = 4_000;
+
+/**
+ * One request of a role read, tried once and ended after `ROLE_READ_TIMEOUT_MS`. Octokit sends at most
+ * ten calls at a time for the whole process and a retry keeps its place, so role reads left hanging
+ * would stop every other call. The signal ends the request, which gives its place back; one still
+ * waiting for a place ends as soon as it gets it. The race is for the caller, who may be waiting for
+ * a token the signal does not reach.
+ */
+async function roleRead<T>(send: (request: ReadRequest) => Promise<T>): Promise<T> {
+  const signal = AbortSignal.timeout(ROLE_READ_TIMEOUT_MS);
+  const late = new Promise<never>((_, reject) => {
+    const end = () => reject(new ForgeError('unavailable', 'GitHub: the role read took too long'));
+    signal.addEventListener('abort', end, { once: true });
+  });
+  return Promise.race([send({ signal, retries: 0 }), late]);
 }
 
 /** Console reviews (RV-4): how long one call with a person's review token may take before it is dropped. */
@@ -1401,12 +1420,14 @@ export class GitHubForge implements Forge {
     const kit = this.kit(r);
     let login: unknown;
     try {
-      const data = await this.conditional.one<{ id?: unknown; login?: unknown }>(
-        kit,
-        'GET user',
-        'GET /user/{account_id}',
-        { account_id: userId },
-        { rawErrors: true },
+      const data = await roleRead((request) =>
+        this.conditional.one<{ id?: unknown; login?: unknown }>(
+          kit,
+          'GET user',
+          'GET /user/{account_id}',
+          { account_id: userId },
+          { rawErrors: true, request },
+        ),
       );
       if (data.id !== userId) throw malformed('user');
       login = data.login;
@@ -1417,12 +1438,14 @@ export class GitHubForge implements Forge {
     if (!isPersonLogin(login)) throw malformed('user');
     let data: { permission?: unknown; user?: { id?: unknown; permissions?: unknown } | null };
     try {
-      data = await this.conditional.one<typeof data>(
-        kit,
-        'GET permission',
-        'GET /repos/{owner}/{repo}/collaborators/{username}/permission',
-        { owner: r.owner, repo: r.name, username: login },
-        { rawErrors: true },
+      data = await roleRead((request) =>
+        this.conditional.one<typeof data>(
+          kit,
+          'GET permission',
+          'GET /repos/{owner}/{repo}/collaborators/{username}/permission',
+          { owner: r.owner, repo: r.name, username: login as string },
+          { rawErrors: true, request },
+        ),
       );
     } catch (e) {
       // Never `none`: GitHub answers 200 with `none` for a person with no role, and 404 only when the
@@ -1443,11 +1466,14 @@ export class GitHubForge implements Forge {
    */
   private async isCollaborator(kit: Kit, r: Repo, login: string): Promise<boolean> {
     try {
-      const { status } = await kit.request('GET /repos/{owner}/{repo}/collaborators/{username}', {
-        owner: r.owner,
-        repo: r.name,
-        username: login,
-      });
+      const { status } = await roleRead((request) =>
+        kit.request('GET /repos/{owner}/{repo}/collaborators/{username}', {
+          owner: r.owner,
+          repo: r.name,
+          username: login,
+          request,
+        }),
+      );
       return status === 204;
     } catch {
       return false;
