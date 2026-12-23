@@ -77,6 +77,10 @@ export interface ForgeContractEnv {
    * and `write`). Optional: without it only the owner and the unknown user are checked.
    */
   arrangePermission?(userId: number, p: 'write' | 'read' | 'triage' | 'maintain'): Promise<void>;
+  /** Makes `userId` a user of the forge with no role on `repo` (private). Optional: skipped without it. */
+  arrangeStranger?(userId: number): Promise<void>;
+  /** Hides `repo` from the factory, as when its access is taken away. Optional: skipped without it. */
+  arrangeHidden?(hidden: boolean): Promise<void>;
   /**
    * v1.x ASK (spike ASK-S1): scripts `canRead` for `repo`: grant or revoke a user's read access, and
    * take the forge's answer down. Optional: without it the four read-access cases are skipped.
@@ -672,6 +676,23 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         await env.arrangePermission(3302, 'read');
         expect(await f.permission(r, 3301)).toEqual({ permission: 'write', roleName: 'write' });
         expect(await f.permission(r, 3302)).toEqual({ permission: 'read', roleName: 'read' });
+      }
+    });
+
+    it('permission: a person with no role is none; a repository the forge cannot see throws, never none', async () => {
+      if (env.arrangeStranger) {
+        await env.arrangeStranger(3305);
+        expect(await f.permission(r, 3305)).toEqual({ permission: 'none', roleName: null });
+      }
+      if (env.arrangeHidden) {
+        await env.arrangeHidden(true);
+        try {
+          await expect(f.permission(r, env.user.id)).rejects.toBeInstanceOf(ForgeError);
+          await expect(f.permission(r, 3305)).rejects.toBeInstanceOf(ForgeError);
+        } finally {
+          await env.arrangeHidden(false);
+        }
+        expect(isRepoWriter((await f.permission(r, env.user.id)).permission)).toBe(true);
       }
     });
 

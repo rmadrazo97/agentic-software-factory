@@ -49,7 +49,7 @@ import {
   statusCounts,
   withClassicBlocks,
 } from './mapping.js';
-import { checkOrg, checkRepo, isFactoryBranch, isLogin, isSha, isTreePath, isValidBranchName } from './names.js';
+import { checkOrg, checkRepo, isFactoryBranch, isPersonLogin, isSha, isTreePath, isValidBranchName } from './names.js';
 import {
   type GitHubForgeOptions,
   REMOTE_DOOR_TOKEN_PREFIX,
@@ -1414,7 +1414,7 @@ export class GitHubForge implements Forge {
       if (statusOf(e) === 404) return none;
       throw toForgeError(e, 'GET user');
     }
-    if (!isLogin(login)) throw malformed('user');
+    if (!isPersonLogin(login)) throw malformed('user');
     let data: { permission?: unknown; user?: { id?: unknown; permissions?: unknown } | null };
     try {
       data = await this.conditional.one<typeof data>(
@@ -1425,7 +1425,8 @@ export class GitHubForge implements Forge {
         { rawErrors: true },
       );
     } catch (e) {
-      if (statusOf(e) === 404) return none;
+      // Never `none`: GitHub answers 200 with `none` for a person with no role, and 404 only when the
+      // repository cannot be seen (the person was found just above).
       throw toForgeError(e, 'GET permission');
     }
     if (data.user?.id !== userId) throw malformed('permission');
