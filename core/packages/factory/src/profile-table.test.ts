@@ -101,7 +101,7 @@ describe('plan-ofs §6.2 A2: the profile table applied to documents', () => {
   });
 
   it.each([
-    ['ship', ['@acme/marketing']],
+    ['ship', ['@acme/marketing', '@acme/legal']],
     ['build', ['*']],
     ['ship', []],
   ])("refuses an area's own teams (%s: %j): nothing reads them, so they would restrict nobody", (level, teams) => {

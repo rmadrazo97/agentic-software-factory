@@ -190,7 +190,7 @@ const policy = (leaf: string, rule = VERBATIM): ProfileRow => e(`policy.${leaf}`
 const LEVELS_REMOVED = 'removed: read while access.fromGitHub is off; refused with it (guardrail.levels-removed)';
 /** An area's own teams were never read (the legacy tree refuses them too), so a restriction there would do nothing. */
 const AREA_TEAMS =
-  "nothing reads an area's own teams, so they would restrict nobody: delete the field; maxTier: full-review puts the area's paths under full review, and GitHub's repo roles and CODEOWNERS decide who may act on them";
+  "nothing reads an area's own teams, so they would restrict nobody (to guard these paths, set maxTier: full-review);";
 const factoryXAsfRows: ProfileRow[] = [
   e('profile', 'const 1'),
   e('packs.*.git', 'passes packs.allow; agrees with the lock'),
@@ -220,8 +220,8 @@ const factoryXAsfRows: ProfileRow[] = [
   policy('levels.propose[]', LEVELS_REMOVED),
   policy('areas[].apps[]'),
   policy('areas[].paths[]'),
-  r('policy.areas[].ship[]', AREA_TEAMS),
-  r('policy.areas[].build[]', AREA_TEAMS),
+  rs('policy.areas[].ship', AREA_TEAMS),
+  rs('policy.areas[].build', AREA_TEAMS),
   policy('areas[].maxTier'),
   policy('mergeTiers.autoMerge.apps[]'),
   policy('mergeTiers.autoMerge.paths[]'),

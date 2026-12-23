@@ -323,7 +323,7 @@
     },
     "area": {
       "title": "Area",
-      "description": "For these paths, maxTier caps how a change may merge. apps omitted means every app. ship and build are refused: nothing reads an area's own teams.",
+      "description": "For these paths, maxTier: full-review puts every change under full review. apps omitted means every app. ship and build are refused: nothing reads an area's own teams.",
       "type": "object",
       "additionalProperties": false,
       "required": ["paths"],
