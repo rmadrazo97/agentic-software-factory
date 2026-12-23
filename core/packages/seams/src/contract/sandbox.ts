@@ -53,7 +53,16 @@ function byPath(entries: TarEntry[]): Map<string, TarEntry> {
   return new Map(entries.map((e) => [e.path, e]));
 }
 
-export function sandboxContract(name: string, make: () => Promise<SandboxContractEnv>): void {
+/**
+ * `createLimitMs`: what a case without a limit of its own may take, per sandbox it creates, for an
+ * adapter whose real `create` does not fit the suite's `testTimeout`. Absent: that `testTimeout`.
+ */
+export function sandboxContract(
+  name: string,
+  make: () => Promise<SandboxContractEnv>,
+  o: { createLimitMs?: number } = {},
+): void {
+  const creates = (n: number) => (o.createLimitMs === undefined ? {} : { timeout: n * o.createLimitMs });
   describe(`sandboxContract: ${name}`, () => {
     let env: SandboxContractEnv;
     let sb: Sandbox;
@@ -82,7 +91,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       expect(sb.adapter).toMatch(/^[a-z0-9-]+$/);
     });
 
-    it('round trip: put → exec → get', async () => {
+    it('round trip: put → exec → get', creates(1), async () => {
       const h = await fresh({ 'a.txt': 'one\n', 'dir/b.txt': 'b\n' });
       const res = await sb.exec(h, sh('cat a.txt; printf two > a.txt; printf new > c.txt'));
       expect(res).toMatchObject({ exitCode: 0, timedOut: false, stdout: 'one\n' });
@@ -93,14 +102,14 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       await sb.destroy(h);
     });
 
-    it('passes stdin', async () => {
+    it('passes stdin', creates(1), async () => {
       const h = await fresh();
       const res = await sb.exec(h, sh('cat', { stdin: 'hello stdin' }));
       expect(res.stdout).toBe('hello stdin');
       await sb.destroy(h);
     });
 
-    it('exec sees exactly the given environment', async () => {
+    it('exec sees exactly the given environment', creates(1), async () => {
       const h = await fresh();
       const given = { PATH, HOME: '/nonexistent-home', ASF_PROBE: 'x y=z' };
       const res = await sb.exec(h, {
@@ -119,7 +128,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       await sb.destroy(h);
     });
 
-    it('getFiles: untracked files in, .git and ignored files out, symlink as link', async () => {
+    it('getFiles: untracked files in, .git and ignored files out, symlink as link', creates(1), async () => {
       const h = await fresh({ 'a.txt': 'one\n', '.gitignore': 'ignored.txt\nbuild/\n' });
       const res = await sb.exec(
         h,
@@ -192,7 +201,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       expect(await processesMatching(env, marker)).toEqual([]);
     }, 90_000);
 
-    it('destroy is idempotent and leaves no folder', async () => {
+    it('destroy is idempotent and leaves no folder', creates(1), async () => {
       const r = run();
       const h = await sb.create(r, step(), await opts());
       await sb.putFiles(h, tarFromFiles({ 'a.txt': 'x' }), STEP_DIRS.worktree);
@@ -205,7 +214,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       await expect(sb.exec(h, sh('true'))).rejects.toThrow();
     });
 
-    it('list works per run and overall', async () => {
+    it('list works per run and overall', creates(3), async () => {
       const a = run();
       const b = run();
       const h1 = await sb.create(a, step(), await opts());
@@ -221,7 +230,7 @@ export function sandboxContract(name: string, make: () => Promise<SandboxContrac
       expect(await sb.list(a)).toEqual([]);
     });
 
-    it('putFiles keeps a symlink a link and refuses an escaping path', async () => {
+    it('putFiles keeps a symlink a link and refuses an escaping path', creates(1), async () => {
       const h = await sb.create(run(), step(), await opts());
       await sb.putFiles(
         h,
