@@ -36,6 +36,13 @@ export function malformed(what: string): ForgeError {
   return new ForgeError('unavailable', `GitHub: ${what} answer is malformed`);
 }
 
+/** One page of check runs. A body without the list throws: "no checks" would hide a failed one. */
+export function checkRunsOf<T>(data: unknown): T[] {
+  const runs = (data as { check_runs?: unknown } | null)?.check_runs;
+  if (!Array.isArray(runs)) throw malformed('check runs');
+  return runs;
+}
+
 /**
  * Decision 60: GitHub's `permission` field (`admin`, `write`, `read`, `none`; `maintain` and
  * `triage` are folded into `write` and `read` there). Anything else is malformed (fail closed).

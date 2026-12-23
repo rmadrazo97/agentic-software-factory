@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   BranchRules,
   ClosedPr,
@@ -27,7 +28,7 @@ import type {
 } from '@asf/seams';
 import { COLLABORATORS_LIMIT, FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
-import { ConditionalCache, type ConditionalStats, nextLink } from './conditional.js';
+import { ConditionalCache, type ConditionalStats, nextLink, type ReadRequest } from './conditional.js';
 import { lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
 import { call, githubMessage, isHttpFailure, isRateLimited, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
@@ -49,7 +50,7 @@ import {
   statusCounts,
   withClassicBlocks,
 } from './mapping.js';
-import { checkOrg, checkRepo, isFactoryBranch, isLogin, isSha, isTreePath, isValidBranchName } from './names.js';
+import { checkOrg, checkRepo, isFactoryBranch, isPersonLogin, isSha, isTreePath, isValidBranchName } from './names.js';
 import {
   type GitHubForgeOptions,
   REMOTE_DOOR_TOKEN_PREFIX,
@@ -62,6 +63,7 @@ import {
   CODEOWNERS_MAX_BYTES,
   CODEOWNERS_PATHS,
   checkEventOf,
+  checkRunsOf,
   collaboratorsOf,
   EVENT_COMMITS,
   EVENT_PULL_PAGES,
@@ -129,6 +131,41 @@ function isReviewTokenShape(t: unknown): t is string {
   return typeof t === 'string' && TOKEN_RE.test(t) && t.startsWith(REVIEW_TOKEN_PREFIX);
 }
 
+/** How long one request of a role read (`permission`) may take, its wait for a turn included. */
+export const ROLE_READ_TIMEOUT_MS = 4_000;
+
+/** How long a role read waits before its second try (as Octokit's retry plugin before its first). */
+export const ROLE_READ_AGAIN_MS = 1_000;
+
+/**
+ * One request of a role read, ended after `ROLE_READ_TIMEOUT_MS`. Octokit sends at most ten calls at a
+ * time for the whole process and its own retry keeps its place, so role reads left hanging would stop
+ * every other call. The signal ends the request, which gives its place back; one still waiting for a
+ * place ends as soon as it gets it. The race is for the caller, who may be waiting for a token the
+ * signal does not reach.
+ *
+ * `again`: a quick 5xx or network failure is tried once more within the same limit, as a new request
+ * that holds no place in between. Never after a timeout, a 4xx or a rate limit.
+ */
+async function roleRead<T>(send: (request: ReadRequest) => Promise<T>, again: boolean): Promise<T> {
+  const signal = AbortSignal.timeout(ROLE_READ_TIMEOUT_MS);
+  const late = new Promise<never>((_, reject) => {
+    const end = () => reject(new ForgeError('unavailable', 'GitHub: the role read took too long'));
+    signal.addEventListener('abort', end, { once: true });
+  });
+  const tries = async (): Promise<T> => {
+    try {
+      return await send({ signal, retries: 0 });
+    } catch (e) {
+      // Octokit gives a network failure the status 500.
+      if (!again || signal.aborted || (statusOf(e) ?? 0) < 500) throw e;
+    }
+    await delay(ROLE_READ_AGAIN_MS, undefined, { signal });
+    return send({ signal, retries: 0 });
+  };
+  return Promise.race([tries(), late]);
+}
+
 /** Console reviews (RV-4): how long one call with a person's review token may take before it is dropped. */
 const REVIEW_CALL_TIMEOUT_MS = 30_000;
 
@@ -187,6 +224,11 @@ export class GitHubForge implements Forge {
   /** Read-only unless the call names a write class (review m5). */
   private kit(r: Repo, cls: TokenClass = 'read'): Kit {
     return this.auth.repoKit(checkRepo(r), cls);
+  }
+
+  /** `roleRead`, with its second try unless the adapter runs with no retries. */
+  private roleRead<T>(send: (request: ReadRequest) => Promise<T>): Promise<T> {
+    return roleRead(send, this.o.retries > 0);
   }
 
   private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -589,7 +631,7 @@ export class GitHubForge implements Forge {
       'GET check runs',
       'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
       { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 },
-      { items: (d) => ((d as { check_runs?: unknown }).check_runs as never[]) ?? [] },
+      { items: checkRunsOf },
     );
     return runs
       .filter((c) => checkRunCounts(c, { appId: this.o.appId, botLogin: null }))
@@ -1295,7 +1337,7 @@ export class GitHubForge implements Forge {
         'GET check runs',
         'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
         { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 },
-        { items: (d) => ((d as { check_runs?: unknown }).check_runs as never[]) ?? [] },
+        { items: checkRunsOf },
       );
       for (const row of runs) {
         const e = checkEventOf(r, branch, row, since);
@@ -1390,8 +1432,8 @@ export class GitHubForge implements Forge {
    *
    * GitHub sign-in, plan item 5: `roleName` from the same answer's `user.permissions` booleans
    * (`roleOfBooleans`). A public repository answers `pull` for any account (spike §1), so a bare
-   * `read` stands only when `GET /repos/{o}/{r}/collaborators/{login}` answers 204; a 404 or any
-   * failure of that check is `null` and never a throw, so `permission` reads exactly as before.
+   * `read` stands only when `GET /repos/{o}/{r}/collaborators/{login}` answers 204; a 404 is `null`,
+   * and any other answer throws: a check that failed says nothing about the person.
    * A role above `read` needs no check: being public can only make an account look like a reader.
    */
   async permission(r: Repo, userId: number): Promise<RepoAccess> {
@@ -1401,12 +1443,14 @@ export class GitHubForge implements Forge {
     const kit = this.kit(r);
     let login: unknown;
     try {
-      const data = await this.conditional.one<{ id?: unknown; login?: unknown }>(
-        kit,
-        'GET user',
-        'GET /user/{account_id}',
-        { account_id: userId },
-        { rawErrors: true },
+      const data = await this.roleRead((request) =>
+        this.conditional.one<{ id?: unknown; login?: unknown }>(
+          kit,
+          'GET user',
+          'GET /user/{account_id}',
+          { account_id: userId },
+          { rawErrors: true, request },
+        ),
       );
       if (data.id !== userId) throw malformed('user');
       login = data.login;
@@ -1414,18 +1458,21 @@ export class GitHubForge implements Forge {
       if (statusOf(e) === 404) return none;
       throw toForgeError(e, 'GET user');
     }
-    if (!isLogin(login)) throw malformed('user');
+    if (!isPersonLogin(login)) throw malformed('user');
     let data: { permission?: unknown; user?: { id?: unknown; permissions?: unknown } | null };
     try {
-      data = await this.conditional.one<typeof data>(
-        kit,
-        'GET permission',
-        'GET /repos/{owner}/{repo}/collaborators/{username}/permission',
-        { owner: r.owner, repo: r.name, username: login },
-        { rawErrors: true },
+      data = await this.roleRead((request) =>
+        this.conditional.one<typeof data>(
+          kit,
+          'GET permission',
+          'GET /repos/{owner}/{repo}/collaborators/{username}/permission',
+          { owner: r.owner, repo: r.name, username: login as string },
+          { rawErrors: true, request },
+        ),
       );
     } catch (e) {
-      if (statusOf(e) === 404) return none;
+      // Never `none`: GitHub answers 200 with `none` for a person with no role. A 404 is a repository
+      // the App cannot see, or a login that is no user here (gone since the read above, or `Copilot`).
       throw toForgeError(e, 'GET permission');
     }
     if (data.user?.id !== userId) throw malformed('permission');
@@ -1437,19 +1484,24 @@ export class GitHubForge implements Forge {
   }
 
   /**
-   * `GET /repos/{o}/{r}/collaborators/{login}`: true only on 204. A 404 (not a collaborator: on a
-   * public repository, someone who reads only because it is public) and any failure are false.
+   * `GET /repos/{o}/{r}/collaborators/{login}`: true on 204, false on 404 (not a collaborator: on a
+   * public repository, someone who reads only because it is public). Anything else throws.
    */
   private async isCollaborator(kit: Kit, r: Repo, login: string): Promise<boolean> {
     try {
-      const { status } = await kit.request('GET /repos/{owner}/{repo}/collaborators/{username}', {
-        owner: r.owner,
-        repo: r.name,
-        username: login,
-      });
-      return status === 204;
-    } catch {
-      return false;
+      const { status } = await this.roleRead((request) =>
+        kit.request('GET /repos/{owner}/{repo}/collaborators/{username}', {
+          owner: r.owner,
+          repo: r.name,
+          username: login,
+          request,
+        }),
+      );
+      if (status !== 204) throw malformed('collaborator');
+      return true;
+    } catch (e) {
+      if (statusOf(e) === 404) return false;
+      throw toForgeError(e, 'GET collaborator');
     }
   }
 

@@ -646,6 +646,14 @@ export class GitHubEmulator {
     this.repoOf(repo).private = isPrivate;
   }
 
+  /** Repositories the App can no longer see: every call on one answers 404, as GitHub's do. */
+  private readonly hidden = new Set<ERepo>();
+
+  setHidden(repo: Repo, hidden: boolean): void {
+    if (hidden) this.hidden.add(this.repoOf(repo));
+    else this.hidden.delete(this.repoOf(repo));
+  }
+
   /**
    * v0.8 (decision 60): user `userId`'s role on `repo` (`read`, `triage`, `write`, `maintain`,
    * `admin`, `none`; any other string is sent raw). The answer carries the legacy `permission`
@@ -884,7 +892,7 @@ export class GitHubEmulator {
       return [200, { id: e.installationId, account: { id: inst?.accountId }, permissions: inst?.permissions ?? {} }];
     }
     if (!auth || auth.kind === 'jwt') return [401, { message: 'Bad credentials' }];
-    if (!e) return [404, { message: 'Not Found' }];
+    if (!e || this.hidden.has(e)) return [404, { message: 'Not Found' }];
     if (auth.kind === 'installation' && !this.tokenCovers(auth.token, e)) {
       return [403, { message: 'Resource not accessible by integration' }];
     }

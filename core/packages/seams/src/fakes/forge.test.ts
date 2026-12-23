@@ -56,6 +56,8 @@ forgeContract('FakeForge', async () => {
       const permission = p === 'triage' ? 'read' : p === 'maintain' ? 'write' : p;
       forge.setAccess(repo, userId, { permission, roleName: p });
     },
+    arrangeStranger: async () => {},
+    arrangeHidden: async (hidden) => forge.failReads(new Set(hidden ? (['permission'] as const) : [])),
     arrangeReadAccess: {
       grant: async (u) => forge.allowRead(repo, u),
       revoke: async (u) => forge.allowRead(repo, u, false),
