@@ -66,7 +66,8 @@ async function headFacts(ctx: Ctx, run: Run): Promise<HeadFacts> {
         f.tries.push(e.data);
         f.asked ||= e.data.verdict === 'request-changes';
       } else if (e.event === 'review.received') {
-        // As `reviewAction`: only the configured owner's latest review counts. A dismissed one reads `commented`.
+        // As `reviewAction`: only the configured owner's latest review counts. The poller records an
+        // approval that no longer stands (dismissed, or a later review of the owner's was) again as `commented`.
         const who = opaqueIdOfActor(e.actor);
         if (who === null || (await ctx.store.forgeIdOf(who)) !== ctx.config.owner.id) continue;
         if (e.data.state !== 'commented') stands.set(e.data.reviewId, e.data);

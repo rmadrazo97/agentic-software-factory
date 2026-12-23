@@ -721,11 +721,14 @@ OFS tree) is off by default.
   - The aim is that the control repo opens no app, so app data needs a role on that app's repo.
     Not yet: the actions that still use the decision-60 level read it on the control repo (below).
   - A change (decide, run control, a request) reads the role live, and a read may use a 60-second cache.
-  - When GitHub cannot be read, the action is refused. Your `kill` and `pause` from the CLI fall back
-    to the door token after at most 5 s; your stop from the console needs GitHub.
+  - When GitHub cannot be read, the action is refused. `kill` and `pause` from a CLI signed in with
+    the switch on go out on the door token alone: GitHub is not asked, and the log names the owner's
+    door, not the person. With only the older 8-hour `user-token` file, GitHub is asked who you are
+    and then your role, and each check falls back to the door token after at most 5 s. A role that is
+    too low, or none, never refuses the owner's stop there; it does refuse anyone else's. Your stop
+    from the console needs GitHub and the role.
   - `levels` in a policy is refused (`guardrail.levels-removed`).
-  - The CLI is meant to keep its sign-in in the OS keychain and refresh it silently (below). That
-    part is dark today: the CLI cannot see the switch yet, so it reads it as off.
+  - The CLI sees the switch, keeps its sign-in in the OS keychain and refreshes it silently (below).
 
 **Who can do what once it is on.** Each row adds to the row above. On a personal account a
 collaborator is always write and you are admin; read, triage and maintain need an organisation. On a
@@ -757,7 +760,7 @@ merges it (decision 103). That holds only while the switch is on: before you tur
 runs that wait for a merge.
 
 As merged today, some rows are not wired yet:
-- `request`, `retry`, `close`, `onboard`, `settings propose` and `whoami` still use the decision-60
+- `request`, `retry`, `close`, `onboard` and `settings propose` still use the decision-60
   level (§9.8, People), read on the control repo. So a control-repo writer can `request`, `retry`,
   `close` and `onboard` on any app. That level reads GitHub's legacy permission, so on a public
   control repo any signed-in account counts as a reader: it can `request` and read status, needs-you,
@@ -801,8 +804,7 @@ As merged today, some rows are not wired yet:
 6. Restart the console so it reads the secret file (it reads it once at start).
 7. **Last, and not yet:** merge `access.fromGitHub: true` in the control repo's policy. Do not merge
    it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
-   Among them: the console still reads without a person; the CLI and the console cannot see the
-   switch or the roles;
+   Among them: the console still reads without a person; the console does not show a person's roles;
    every console decision is `bad-nonce` until the console sends the
    person's token on `status` (plan item 16); nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
@@ -816,14 +818,14 @@ As merged today, some rows are not wired yet:
   there is nothing to type. After a console restart, click **Sign in with GitHub** again: GitHub
   sends you straight back while you have not revoked the App. **Sign out** revokes that token at
   GitHub.
-- **CLI, today:** `factory login` signs in with the device code and keeps the 8-hour `user-token`
+- **CLI, with the switch off:** `factory login` signs in with the device code and keeps the 8-hour `user-token`
   file. `factory logout` deletes it here but does not revoke it at GitHub, because `factory login`
   and `logout` never read the secret. To revoke it, go to GitHub → Settings → Applications → Authorized GitHub Apps.
-- **CLI, once it can see the switch** (`ConfigView` does not carry `access` yet, so this is built but
-  dark): `factory login` signs in once per computer, with the code copied and the browser opened.
+- **CLI, with the switch on:** `factory login` signs in once per computer, with the code copied and the browser opened.
   The token goes to the OS keychain (`security` on macOS, `secret-tool` on Linux, otherwise a 0600
   file) and refreshes silently. Any command that needs you signs you in on demand at a terminal,
-  never in an agent's shell. `factory whoami` also says where the sign-in is kept.
+  never in an agent's shell. `factory whoami` also says where the sign-in is kept, and your GitHub
+  role on the control repo and on each app where you hold one.
 
 ### 5.9 A normal Claude chat: the remote MCP door
 
@@ -1860,7 +1862,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.config/asf/remote-door-client-secret` | The remote MCP door App's client secret, written once by `factory setup remote-mcp` for the owner to paste into the claude.ai connector (§5.9 step 5), then deleted by the owner; nothing reads it, `factory doctor` warns while it exists | 0600 |
 | `~/.config/asf/review-client-secret` | The review App's client secret, written by `factory setup review` (exact bytes); the console server reads it for the review sign-in, nothing else does | 0600 |
 | `~/.config/asf/review-client-secret.client-id` | The client ID that secret belongs to (not secret) | 0600 |
-| OS keychain, service `asf-factory-signin` | Built, not used yet (the CLI cannot see `access.fromGitHub`): the CLI's sign-in (access and refresh token); `signin-<key>.json` (0600) where there is no keychain | keychain |
+| OS keychain, service `asf-factory-signin` | Used only while `access.fromGitHub` is on: the CLI's sign-in (access and refresh token); `signin-<key>.json` (0600) where there is no keychain | keychain |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |
 | `~/.config/asf/otlp-endpoint` | v0.4: your Langfuse project's OTLP endpoint (`<host>/api/public/otel`); given to the service only | 0600 |
 | `~/.config/asf/otlp-headers` | v0.4: the ingest key as `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Basic …,x-langfuse-ingestion-version=4`); given to the service only, never shown | 0600 |

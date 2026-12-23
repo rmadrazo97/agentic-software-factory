@@ -1398,12 +1398,12 @@ d('review poller', () => {
       Object.assign(h.ctx, { tracker: { keyPrefix: 'GH', comment: async () => undefined } });
       Object.assign(h.ctx.config, { deploy: { tracker: { updates: 'brief', repo: h.repo, keyPrefix: 'GH' } } });
       h.config.current = effectiveConfig(h.repo, (h.config.current as EffectiveConfig).commit, CLASH);
-      // As GitHub with the branch rules: a push dismisses an approval, and the forge then reads it as a comment.
+      // As GitHub with the branch rules: a push dismisses an approval, and the forge then reads it as dismissed.
       const all = h.forge.reviews.bind(h.forge);
       h.forge.reviews = async (repo, n) => {
         const { headSha } = await h.forge.getPR(repo, n);
         return (await all(repo, n)).map((r) =>
-          r.state === 'approved' && r.commitSha !== headSha ? { ...r, state: 'commented' } : r,
+          r.state === 'approved' && r.commitSha !== headSha ? { ...r, state: 'dismissed' } : r,
         );
       };
     });

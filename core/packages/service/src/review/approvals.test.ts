@@ -60,6 +60,26 @@ describe('classify (plan item 11)', () => {
     expect(latestByAuthor([c, a, b])).toEqual([b]);
   });
 
+  it('a dismissed review is no decision, and an earlier one of its author does not come back', () => {
+    const none = { kind: 'none', why: 'no-approval' };
+    const dismissed = () => review(WRITER, 'dismissed');
+    expect(latestByAuthor([review(WRITER, 'approved'), dismissed(), review(WRITER, 'commented')])).toEqual([]);
+    expect(classify({ ...base, reviews: [dismissed()] })).toEqual(none);
+    expect(classify({ ...base, reviews: [review(WRITER, 'approved'), dismissed()] })).toEqual(none);
+    const asked = review(WRITER, 'changes_requested');
+    expect(classify({ ...base, reviews: [asked, dismissed()] })).toEqual(none);
+    expect(classify({ ...base, reviews: [asked, dismissed()], handled: new Set([asked.id]) })).toEqual(none);
+    // Not a hold either, when the role of its author cannot be read.
+    expect(classify({ ...base, roles: new Map(), reviews: [dismissed()] })).toEqual(none);
+    // A new decision after it counts, and another person's stands.
+    const again = [asked, dismissed(), review(WRITER, 'approved')];
+    expect(classify({ ...base, reviews: again })).toMatchObject({ kind: 'approvals' });
+    expect(classify({ ...base, reviews: [review(MAINTAINER, 'approved'), dismissed()] })).toMatchObject({
+      kind: 'approvals',
+      counted: [{ role: 'maintain' }],
+    });
+  });
+
   it("a write person's approval of the head counts; read and none never do", () => {
     expect(classify({ ...base, reviews: [review(WRITER, 'approved')] })).toMatchObject({
       kind: 'approvals',

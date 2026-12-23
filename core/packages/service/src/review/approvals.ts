@@ -5,7 +5,8 @@
 //
 // With the switch on, a review counts only when its author's role on the app's repository, read
 // from GitHub, is write or above (`roleFor`, plan item 6), and each person's latest approve or
-// request-changes review is theirs:
+// request-changes review is theirs. A dismissed review is neither, and a person whose latest decision
+// was dismissed has none: an earlier review of theirs does not count again (as GitHub counts).
 // - A request for changes by such a person starts one fix (once per review). While one stands (its
 //   fix done, not yet withdrawn by an approval), no approval merges: the fail-closed reading,
 //   whatever the ruleset says. A request whose author's role cannot be read holds everything for the
@@ -93,11 +94,15 @@ function approverRole(r: RoleReading | undefined): ApproverRole | null {
   return r.role as ApproverRole;
 }
 
-/** Each author's latest approve or request-changes review, oldest author first. Pure. */
+/**
+ * Each author's latest approve or request-changes review, oldest author first; none for an author
+ * whose latest one was dismissed. Pure.
+ */
 export function latestByAuthor(reviews: readonly Review[]): Review[] {
   const latest = new Map<number, Review>();
   for (const r of [...reviews].sort((a, b) => a.id - b.id)) {
-    if (r.state !== 'commented') latest.set(r.authorId, r);
+    if (r.state === 'dismissed') latest.delete(r.authorId);
+    else if (r.state !== 'commented') latest.set(r.authorId, r);
   }
   return [...latest.values()];
 }
@@ -135,7 +140,7 @@ export function classify(i: {
       }
       continue;
     }
-    if (role === null) continue;
+    if (role === null || r.state !== 'approved') continue;
     if (r.commitSha !== i.headSha) stale = true;
     else approvals.push({ review: r, role });
   }

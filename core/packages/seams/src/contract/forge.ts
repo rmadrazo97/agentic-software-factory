@@ -29,6 +29,8 @@ export interface ForgeContractEnv {
   defaultBranchRules: BranchRules;
   /** Submits a review on PR `n` as another user (the App cannot review as the owner). */
   arrangeReview(n: number, r: { authorId: number; state: ReviewState; commitSha: string; body: string }): Promise<void>;
+  /** Dismisses review `id` of PR `n`. Optional: without it the dismissal case is skipped. */
+  arrangeDismissal?(n: number, id: number): Promise<void>;
   /**
    * v0.2: sets PR `n` to draft or ready, as its author would. Optional: without it the draft
    * case is skipped (the forge seam itself has no draft toggle; the service only reads `draft`).
@@ -271,6 +273,24 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
         expect.objectContaining({ authorId: env.user.id, state: 'changes_requested', commitSha: c1, body: 'fix it' }),
       );
       for (const rv of reviews) expect(Number.isInteger(rv.id)).toBe(true);
+    });
+
+    it('a dismissed review reads `dismissed`, in place; the author’s earlier review keeps its state', async (t) => {
+      if (env.arrangeDismissal === undefined) return t.skip();
+      const { gitDir } = await f.mirror(r);
+      const branch = `factory/ASF-10-${randomUUID()}`;
+      const c1 = await newCommit(gitDir);
+      await f.push(r, gitDir, c1, branch, null);
+      const pr = await f.openOrUpdatePR(r, { branch, title: 'ASF-10: dismissed', body: '' });
+      const by = { authorId: env.user.id, commitSha: c1 };
+      await env.arrangeReview(pr.number, { ...by, state: 'approved', body: 'fine' });
+      await env.arrangeReview(pr.number, { ...by, state: 'changes_requested', body: 'wait' });
+      const before = await f.reviews(r, pr.number);
+      await env.arrangeDismissal(pr.number, before[1]?.id as number);
+      expect(await f.reviews(r, pr.number)).toEqual([before[0], { ...before[1], state: 'dismissed' }]);
+      // The approval does not come back: the merge is refused (the fake's own merge guard may be first).
+      await expect(f.merge(r, pr.number, c1, 'ASF-10: dismissed')).rejects.toThrow();
+      expect((await f.getPR(r, pr.number)).state).toBe('open');
     });
 
     it('v0.3: ownComments returns the App’s own comments in order, never another author’s', async () => {

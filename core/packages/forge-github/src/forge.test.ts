@@ -1110,14 +1110,14 @@ describe('pull requests, checks, reviews, merge', () => {
     expect(pr).toMatchObject({ state: 'merged', mergeSha: (await e.forge.defaultBranch(e.repo)).sha });
   });
 
-  it('reviews: dismissed counts as commented, drafts are dropped', async () => {
+  it('reviews: dismissed keeps its own state, drafts are dropped', async () => {
     const e = await setup();
     const { c, n } = await openPr(e);
     e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'DISMISSED', commitSha: c, body: '' });
     e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'PENDING', commitSha: c, body: 'draft' });
     e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'APPROVED', commitSha: c, body: 'ok' });
     const rows = await e.forge.reviews(e.repo, n);
-    expect(rows.map((r) => r.state)).toEqual(['commented', 'approved']);
+    expect(rows.map((r) => r.state)).toEqual(['dismissed', 'approved']);
     expect(rows[1]).toMatchObject({ authorId: OWNER.id, commitSha: c, body: 'ok' });
   });
 
