@@ -122,6 +122,7 @@ import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
 import { createRoleGate } from './people/role-gate.js';
 import { createRefusalThrottle, recordRoleRefusal } from './people/role-refusal.js';
+import { READ_TOKEN_WAIT_MS, withinWait } from './people/token-checks.js';
 import { whoamiAction } from './people/whoami-roles.js';
 import { type PipelineCtx, readPipeline } from './pipeline/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
@@ -283,6 +284,7 @@ function coreModule(
   now: () => Date,
   every: { applyMs: number; probeMs: number },
   consoleToken: boolean,
+  switchLastOn: boolean,
 ): Module {
   // Start-up applies and probes right after this; the loop repeats each once its interval passes.
   let lastApply = now().getTime();
@@ -290,7 +292,11 @@ function coreModule(
   return {
     name: 'core',
     register(ctx, http) {
-      http.handle('config', (input) => configAction(ctx, mcpUrl(), input, consoleToken));
+      // The remembered switch is the console's to know (its reads must name a person); the CLI's sign-in
+      // and reads stay as they are while nothing is applied.
+      http.handle('config', (input, caller) =>
+        configAction(ctx, mcpUrl(), input, consoleToken, switchLastOn && caller.door === 'console'),
+      );
       // Inbox: who the caller is on this door, and what would pass now (and, with `access.fromGitHub`
       // on, their GitHub roles).
       http.handle('whoami', (input, caller) => whoamiAction(ctx, input, caller));
@@ -313,6 +319,13 @@ function coreModule(
   };
 }
 
+/** An MCP door's token check, as the HTTP doors' reads: GitHub hanging is an outage after a short wait. */
+async function answeredInTime<T>(check: Promise<T>): Promise<T> {
+  const r = await withinWait(check, READ_TOKEN_WAIT_MS);
+  if (r === 'timeout') throw new ForgeError('unavailable', 'GitHub did not answer in time');
+  return r;
+}
+
 /**
  * v0.3 §3.6: the MCP door's owner sessions. With `oauth` in `service.yaml`: tokens checked with
  * `Forge.verifyUserSession` against the owner's ID, the catalogue through the invoker, the
@@ -329,7 +342,7 @@ export function mcpOAuthOptions(
   return {
     verifyUser: async (token) => {
       try {
-        return await adapters.forge.verifyUserSession(token);
+        return await answeredInTime(adapters.forge.verifyUserSession(token));
       } catch (e) {
         // The door reads `unavailable`/`rate-limited` from the code; everything else is a bad token.
         if (e instanceof ForgeError) throw e;
@@ -381,7 +394,7 @@ export function mcpPublicOptions(
       issuer: issuer ?? config.oauth.issuer,
       verifyUser: async (token) => {
         try {
-          return await adapters.forge.verifyUserSession(token, { client: 'remote-door' });
+          return await answeredInTime(adapters.forge.verifyUserSession(token, { client: 'remote-door' }));
         } catch (e) {
           // A ForgeError passes through: `bad-token` only when GitHub refused the token (a 401 or a
           // failed check), `unavailable`/`rate-limited` for an outage or a rate limit (SA-2).
@@ -783,6 +796,9 @@ export async function startService(
       throw new ServiceStartError('modules', e instanceof Error ? e.message : 'modules could not be wired');
     }
 
+    // Nothing is applied between start and the first good read of the control repository, which may be
+    // a whole outage: then the switch is what the last applied configuration stored.
+    const switchLastOn = options.startedWith?.settings?.accessFromGitHub === true;
     const core = coreModule(
       factory,
       health,
@@ -793,6 +809,7 @@ export async function startService(
         probeMs: options.probeEveryMs ?? DEFAULT_PROBE_EVERY_MS,
       },
       consoleApiToken !== null,
+      switchLastOn,
     );
     const modules = orderModules([core, ...parts.modules]);
 
@@ -1019,6 +1036,12 @@ export async function startService(
       },
       authorizeCall: (who, action) => authorizeDoorCall({ people, factory, ownerId: config.owner.id }, who, action),
       rolesOn: () => factory.current()?.policy.access?.fromGitHub === true,
+      // With nothing applied yet, the last applied switch (above).
+      consoleNeedsPerson: () => {
+        const applied = factory.current();
+        if (applied) return applied.policy.access?.fromGitHub === true;
+        return switchLastOn;
+      },
       // Sign-in plan item 8: run control and reads by a verified person read the role table (switch on only).
       roleGate: createRoleGate({
         reader: roleReaderOf(ctx),

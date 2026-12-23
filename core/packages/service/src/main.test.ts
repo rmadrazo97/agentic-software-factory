@@ -15,6 +15,7 @@ import {
   ApiError,
   createApiClient,
   DOOR_HEADER,
+  type EffectiveConfig,
   type HttpActionName,
   OPTIONAL_ACTIONS,
   type Repo,
@@ -25,7 +26,7 @@ import { corePack } from '@asf/pack-core';
 import type { Telemetry } from '@asf/seams';
 import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute, RecordingTelemetry } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseServiceConfig } from './config.js';
 import {
   ACTION_OWNERS,
@@ -194,6 +195,7 @@ describe.skipIf(!baseUrl)('startService', () => {
       raise?: StartOptions['raise'];
       log?: ServiceLogger;
       consoleApiToken?: string;
+      startedWith?: StartOptions['startedWith'];
     } = {},
   ) =>
     startService(
@@ -216,6 +218,7 @@ describe.skipIf(!baseUrl)('startService', () => {
         store,
         log: o.log ?? quiet,
         ...(o.raise ? { raise: o.raise } : {}),
+        ...(o.startedWith ? { startedWith: o.startedWith } : {}),
       },
     );
   const cli = (s: RunningService) => createApiClient({ baseUrl: s.apiUrl, apiToken: TOKEN, door: { kind: 'cli' } });
@@ -252,6 +255,80 @@ describe.skipIf(!baseUrl)('startService', () => {
       body: '{}',
     });
     expect(mcp.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('a restart that cannot read the control repo keeps the last applied `access.fromGitHub` for the console’s unnamed reads', async () => {
+    const consoleApiToken = randomBytes(32).toString('base64url');
+    const rule = async (path: string, token: string) => {
+      const res = await fetch(`${svc?.apiUrl}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: '{}',
+      });
+      return ((await res.json()) as { error?: { rule?: string } }).error?.rule ?? res.status;
+    };
+    const config1 = async (token: string) => {
+      const res = await fetch(`${svc?.apiUrl}/v1/config`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: '{}',
+      });
+      return (await res.json()) as Record<string, unknown>;
+    };
+    // The stubs answer `stub`: the call reached its handler.
+    for (const [settings, unnamed] of [
+      [{ accessFromGitHub: true as const }, 'sign-in-again'],
+      [{}, 'stub'],
+    ] as const) {
+      forge.readProtected = async () => Promise.reject(new Error('down'));
+      svc = await start({ consoleApiToken, startedWith: { format: 'ofs', settings } });
+      expect(svc.ctx.factory.current()).toBeNull();
+      expect(await rule('/v1/status', consoleApiToken)).toBe(unnamed);
+      expect(await rule('/v1/config', consoleApiToken)).toBe(200);
+      // The console learns the last applied switch; the CLI's answer stays as it was.
+      expect((await config1(consoleApiToken)).access).toEqual(unnamed === 'stub' ? undefined : { fromGitHub: true });
+      expect((await config1(TOKEN)).access).toBeUndefined();
+      expect((await config1(consoleApiToken)).runner).toBeNull();
+      expect(await rule('/v1/whoami', consoleApiToken)).toBe(200);
+      expect(await rule('/v1/status', TOKEN)).toBe('stub');
+      // Once a configuration is applied, its own switch decides, whatever the last one said.
+      const factory = svc.ctx.factory;
+      for (const [access, now] of [
+        [{}, 'stub'],
+        [{ access: { fromGitHub: true } }, 'sign-in-again'],
+      ] as const) {
+        factory.current = () => ({ apps: {}, policy: access }) as unknown as EffectiveConfig;
+        expect(await rule('/v1/status', consoleApiToken)).toBe(now);
+      }
+      await svc.stop();
+      svc = null;
+    }
+  });
+
+  it('switch on: the console’s config gives a person with one app’s role, or none, exactly what its key alone gets', async () => {
+    const consoleApiToken = randomBytes(32).toString('base64url');
+    svc = await start({ consoleApiToken });
+    const applied = svc.ctx.factory.current() as EffectiveConfig;
+    svc.ctx.factory.current = () => ({ ...applied, policy: { ...applied.policy, access: { fromGitHub: true } } });
+    forge.addUser('ghu_one_app', { login: 'alice', id: 77 });
+    forge.addUser('ghu_stranger', { login: 'bob', id: 88 });
+    forge.setCollaborator(REPO, { login: 'alice', id: 77 }, 'write');
+    const read = async (userToken?: string) => {
+      const res = await fetch(`${svc?.apiUrl}/v1/config`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${consoleApiToken}`,
+          ...(userToken ? { [USER_TOKEN_HEADER]: userToken } : {}),
+        },
+        body: '{}',
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    const alone = await read();
+    expect(alone).toMatchObject({ status: 200, body: { access: { fromGitHub: true } } });
+    expect(await read('ghu_one_app')).toEqual(alone);
+    expect(await read('ghu_stranger')).toEqual(alone);
   });
 
   it('health reports Postgres, the harness pin and the VM probe', async () => {
@@ -736,6 +813,27 @@ describe.skipIf(!baseUrl)('startService', () => {
       body: '{}',
     });
     expect(r.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('both MCP doors: a token check GitHub hangs on is an outage after 5 s, never a bad token', async () => {
+    const invoker = { call: async () => Promise.reject(new Error('unused')) } as never;
+    const oauth = { issuer: 'https://github.com/login/oauth', clientId: 'Iv23liIDENTITY' };
+    const cfg = config({ identityApp: { clientId: 'Iv23liIDENTITY' }, oauth });
+    const hangs = { verifyUserSession: () => new Promise(() => {}) } as unknown as FakeForge;
+    const doors = [
+      mcpOAuthOptions(cfg, { forge: hangs }, { invoker }, () => {}).verifyUser,
+      mcpPublicOptions(config(PUBLIC_DOOR), { forge: hangs }, () => {}).public?.verifyUser,
+    ];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      for (const verify of doors) {
+        const r = expect(verify?.('ghu_x')).rejects.toMatchObject({ code: 'unavailable' });
+        await vi.advanceTimersByTimeAsync(5_000);
+        await r;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('v0.3: the MCP door options follow service.yaml oauth', () => {
