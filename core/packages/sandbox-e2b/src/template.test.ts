@@ -177,6 +177,7 @@ describe('template/asf-lockdown', () => {
       '-perm /022 -exec chmod go-w',
       'chmod 0700 "$self"',
       '-perm /6000 -exec chmod ug-s',
+      'setcap -r "$file"',
     ]) {
       expect(at(fix), fix).toBeGreaterThan(firewall);
       expect(at(fix), fix).toBeLessThan(check);
@@ -191,6 +192,7 @@ describe('template/asf-lockdown', () => {
       'an account has no shadow password',
       'sudo is configured',
       'a setuid or setgid file is left',
+      'a file capability is left',
       "$self is not root's alone",
       'not owned by root',
       'the run user can write',
