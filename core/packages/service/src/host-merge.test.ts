@@ -84,6 +84,12 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     expect(mergeHostConfig(host(), APPLIED, HOME)).toEqual(legacy);
   });
 
+  it('the stored `access.fromGitHub` changes nothing in the start config', () => {
+    expect(mergeHostConfig(host(), { ...APPLIED, accessFromGitHub: true }, HOME)).toEqual(
+      mergeHostConfig(host(), APPLIED, HOME),
+    );
+  });
+
   it('SA/RV H-1: reviewApp and identityApp.slug go across as service.yaml has them', async () => {
     const apps = {
       identityApp: { clientId: 'Iv23liIDENTITY', slug: 'octo-signin' },
@@ -231,6 +237,11 @@ describe('plan-ofs WP6b: loadStart', () => {
     expect(s.format).toBe('ofs');
     expect(s.applied).toEqual(APPLIED);
     expect(s.config.dailyRunCap).toBe(7);
+    // The stored switch reaches start (`main.ts` `consoleNeedsPerson`) and is no part of the config.
+    const on = { ...APPLIED, accessFromGitHub: true };
+    const t = await loadStart(join(d, 'service.yaml'), fmt('ofs'), HOME, async () => on);
+    expect(t.applied?.accessFromGitHub).toBe(true);
+    expect(t.config).toEqual(s.config);
   });
 
   it('ofs: the stored code half is checked against host.yaml trust now (a dump sink, a trust anchor)', async () => {

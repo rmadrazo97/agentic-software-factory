@@ -109,7 +109,8 @@ jobs:
           # The key of an Embed that lives as long as this runner.
           key=e2b_$(openssl rand -hex 16)
           echo "::add-mask::$key"
-          (umask 077 && printf '%s\n' "$key" >"$E2B_KEY_FILE")
+          install -m 0600 /dev/null "$E2B_KEY_FILE" # a umask alone does not hold under /opt here
+          printf '%s\n' "$key" >"$E2B_KEY_FILE"
 
       - name: E2B Embed
         run: TEAM_API_KEY=$(cat "$E2B_KEY_FILE") scripts/conformance-host/install-embed.sh up "$LISTEN_HOST"
@@ -136,13 +137,15 @@ jobs:
           sudo install -d -m 0700 -o root /opt/conformance/conf
           sudo chown root:root "$E2B_KEY_FILE"
           sudo -E env "PATH=$PATH" node scripts/conformance-host/config.mjs /opt/conformance/conf
+          test "$(sudo stat -c '%U %a' "$E2B_KEY_FILE")" = 'root 600'
           # The Envoy user's table again, now with the suite's stand-in for a public host allowed.
           sudo nft -f /opt/conformance/conf/envoy.nft
           sudo env "PATH=$PATH" sh -c 'nohup node scripts/conformance-host/listeners.mjs "$@" >/tmp/listeners.log 2>&1 &' sh \
-            "$TUNNEL_IP:443" "$PRIVATE_IP:443" "$HOST_IP:7461" "$HOST_IP:5432" "$LISTEN_HOST:5432" "$SEAT_BOX_IP:22" "$SEAT_BOX_IP:5432"
+            "$TUNNEL_IP:443" "$PRIVATE_IP:443" "$HOST_IP:7461" "$HOST_IP:5432" "$LISTEN_HOST:5432" "$SEAT_BOX_IP:5432"
           sleep 2
           cat /tmp/listeners.log
-          test "$(grep -c '^listening' /tmp/listeners.log)" = 7
+          test "$(grep -c '^listening' /tmp/listeners.log)" = 6
+          timeout 5 bash -c "exec 3<>/dev/tcp/$SEAT_BOX_IP/22" # the runner's own sshd stands in here
 
       - name: Proofs
         timeout-minutes: 12

@@ -373,7 +373,8 @@ describe('sandboxFirewall (what a microVM may reach on listenHost)', () => {
   });
 
   it.skipIf(!canNetns)('in the kernel (root, nft): installs, and nft lists it back as the check expects', () => {
-    const r = spawnSync('unshare', ['-n', 'sh', '-c', 'nft -f - && nft -j list table inet asf_sandbox_in'], {
+    // `cat |`: Node's stdin is a socket, which nft does not read.
+    const r = spawnSync('unshare', ['-n', 'sh', '-c', 'cat | nft -f - && nft -j list table inet asf_sandbox_in'], {
       input: renderSandboxNft(fw),
       encoding: 'utf8',
       timeout: 30_000,

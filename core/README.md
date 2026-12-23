@@ -737,7 +737,7 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 | GitHub role | On an app's repo | On the control repo (the whole factory) |
 |---|---|---|
 | none | nothing | nothing |
-| read | see the app's items, runs, history and context | see `config`, `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
+| read | see the app's items, runs, history and context | see `config` (on the console anyone signed in sees it), `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
 | triage | + ask for work (`request`) | as read |
 | write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
 | maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots; `replay` also needs maintain on every app it re-runs |
@@ -802,9 +802,7 @@ As merged today, some rows are not wired yet:
 6. Restart the console so it reads the secret file (it reads it once at start).
 7. **Last, and not yet:** merge `access.fromGitHub: true` in the control repo's policy. Do not merge
    it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
-   Among them: the console still reads without a person; the console does not show a person's roles;
-   every console decision is `bad-nonce` until the console sends the
-   person's token on `status` (plan item 16); nobody has checked that the factory App's
+   Among them: the console does not show a person's roles; nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
    Before you merge it, check each repo's collaborators: everyone with write on an app's repo can
    then decide on that app's items you asked for, and every writer on the control repo can request,
@@ -1635,6 +1633,13 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
    E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
    skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
+   Every case that failed or did not run is named above the counts. It cannot pass yet: Envoy does
+   not carry the model and MCP rules (spikes T-1 and ID-1), so seven `proxyContract` cases do not run.
+
+   To try a change without a KVM host of your own, start `.github/workflows/conformance.yml` by hand
+   (Actions, "conformance"): it builds Embed, the template and the fixture above from pinned parts on
+   a throwaway GitHub runner and runs the same command. It is not this check's pass: that is the run
+   on the deployment's own host.
 4. Then the rest of plan §10 check 2 by hand: the hostile fixture repo of scenario (bf) for real
    (the login must not print), the seat box's one exit (if PoC-4 passed), and one real request
    with `/dev/kvm` hidden ending `isolation-unavailable`. Then checks 3 and 4, and V6-12.
