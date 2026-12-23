@@ -323,7 +323,7 @@
     },
     "area": {
       "title": "Area",
-      "description": "For these paths, ship/build replace the level's teams. apps omitted means every app.",
+      "description": "For these paths, maxTier caps how a change may merge. apps omitted means every app. ship and build are refused: nothing reads an area's own teams.",
       "type": "object",
       "additionalProperties": false,
       "required": ["paths"],

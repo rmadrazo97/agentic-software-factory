@@ -310,7 +310,7 @@ The guardrails. One block now, not several policy files, so nothing combines acr
 | Field | Meaning |
 |---|---|
 | `levels.{ship,build,propose}` | Host teams per permission level. `"*"` means linked organisation members |
-| `areas[]` | `{apps, paths, ship, build, maxTier}`: for these paths, these teams replace the level's teams |
+| `areas[]` | `{apps, paths, maxTier}`: the most a change to these paths may do without a full review. `ship` and `build` are refused: nothing reads an area's own teams |
 | `mergeTiers.autoMerge` | `{apps, paths, maxLines, require, mode}`: what may merge with no human |
 | `mergeTiers.approveMerge` | `{maxLines, require}`: what may merge with one click |
 | `ceilings` | Upper bounds: `tools`, `models`, `egress`, `allowHosts`, `maxTurns`, `maxBudgetUsd`, `timeoutMinutes`, `maxOpenPRs`, `maxRaisedPerDay`, `maxOpenRaised`, `isolation`, `alerts`. Checked, never clamped |

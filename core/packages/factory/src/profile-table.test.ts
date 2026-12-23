@@ -100,6 +100,23 @@ describe('plan-ofs §6.2 A2: the profile table applied to documents', () => {
     ]);
   });
 
+  it.each([
+    ['ship', ['@acme/marketing']],
+    ['build', ['*']],
+    ['ship', []],
+  ])("refuses an area's own teams (%s: %j): nothing reads them, so they would restrict nobody", (level, teams) => {
+    const withArea = (area: object) => ({
+      ...FACTORY,
+      'x-asf': { ...FACTORY['x-asf'], policy: { ...FACTORY['x-asf'].policy, areas: [area] } },
+    });
+    const area = { paths: ['billing/**'], maxTier: 'full-review' };
+    expect(checkProfile('factory.schema.json', withArea(area), 'factory.yaml')).toEqual([]);
+    const found = checkProfile('factory.schema.json', withArea({ ...area, [level]: teams }), 'factory.yaml');
+    expect(found.map((d) => d.code)).toEqual(['unsupported-in-profile']);
+    expect(found[0]?.path).toContain(`policy.areas[].${level}`);
+    expect(`${found[0]?.message} ${found[0]?.fix ?? ''}`).toContain('maxTier: full-review');
+  });
+
   it('refuses a refused leaf even when empty ([] or {})', () => {
     expect(codes(checkProfile('factory.schema.json', { ...FACTORY, mcpServers: {} }, 'factory.yaml'))).toEqual([
       'unsupported-in-profile mcpServers',
