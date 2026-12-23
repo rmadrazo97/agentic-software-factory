@@ -1537,9 +1537,10 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
    sudo scripts/envoy-firewall.sh install --uid 990
    sudo scripts/envoy-firewall.sh check   --uid 990 # "ok: uid 990 cannot reach this host"
    ```
-   Re-install when your resolvers change, and after a reboot (or load it from your nftables
-   service). `check` also compares the installed table with the generated one (same uid, same
-   resolvers): a stale or partial table fails it. The service probes the firewall again before
+   Re-install when your resolvers change. `install` also keeps the tables for the next boot (step 5
+   below); `sudo scripts/envoy-firewall.sh remove` takes
+   all of it away. `check` also compares the installed table with the generated one (same uid, same
+   resolvers): a stale, partial or switched-off (`dormant`) table fails it. The service probes the firewall again before
    every proxy start, so a flushed or reloaded ruleset refuses the next start (`unguarded`):
    `factory status` shows the VM probe failing with `proxy-unguarded`, and no run starts. The
    per-start probe checks this host's addresses only; run `check` after any firewall change.
@@ -1561,14 +1562,56 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
    sudo scripts/envoy-firewall.sh check   --uid 990 --listen-host 10.0.0.1 --seat-port 7470
    ```
    It finds microVMs by interface name, `e2b-*`: pass `--sandbox-if` when you set Embed's
-   `NETWORK_VETH_PREFIX`. **These tables do not survive a reboot**, and neither does Envoy's: the
-   script loads them into the running kernel only. E2B starts again by itself after a reboot, so its
-   ports are open to your network until you run `install` again. Unlike Envoy's table, nothing
-   checks these two before a run (the service has no right to read them), so runs go on without them:
-   run `install` and `check` after every reboot and firewall change, or load what `print` writes from
-   your nftables service. A service of your own that listens on a
+   `NETWORK_VETH_PREFIX`. Unlike Envoy's table, nothing checks these two before a run (the service
+   has no right to read them), so runs go on without them if something flushes them (a reload of
+   your own nftables service, for one): run `check` after every firewall change. A service of your own that listens on a
    port of that range and on every address stays reachable until the microVM's own firewall is up.
-5. Inbound: Envoy's listeners accept any source that can reach `listenHost`. Bind it to an address
+
+   Know also:
+   - The service must run on this host itself: from anywhere else the tables refuse it E2B's API.
+   - Root is trusted here, and that includes root in a container on the host's network
+     (`--network host`): it connects straight into any microVM. Run no such container but E2B's.
+   - A connection into a microVM that was open before you installed the tables stays open. If E2B ran
+     without them, restart it afterwards, which ends every microVM:
+     `cd <your Embed folder> && docker compose restart`.
+   - `install` without the two options never takes these two tables away: on a host that has them it
+     refuses. `remove` takes all three away, and the files of step 5. For one table alone, until the
+     next start of Docker or `install`: `sudo nft delete table inet asf_sandbox_guard` (or
+     `asf_sandbox_in`, `asf_envoy_egress`).
+5. A reboot. Docker starts E2B again by itself, so the tables have to be there first. `install`
+   writes what it loaded to `/etc/asf-host-firewall.nft`, and two files that load it:
+   - the unit `asf-host-firewall.service`, before the network is up. If it fails, the network and ssh
+     come up all the same;
+   - a drop-in for `docker.service`: Docker loads the tables again before each start, and **does not
+     start if that fails**. Neither does E2B then, nor any other container of this host.
+
+   So install Docker first, as `docker.service` (not the snap). Nothing here restarts Docker. `check`
+   fails when a file is missing or changed, the unit is disabled, or a boot would load other rules
+   than the ones in place.
+
+   **Try it once on the real host**, when no run is live. It was tried by
+   rebooting a virtual machine with a stand-in for E2B, never a real host with E2B on it.
+   ```bash
+   fw="--uid 990 --listen-host 10.0.0.1 --seat-port 7470"
+   sudo scripts/envoy-firewall.sh check $fw            # four lines with "ok"
+   # On another machine of the same network, from before the reboot until E2B is up. It prints nothing:
+   while sleep 0.2; do nc -z -w 1 <this host> 5008 && date; done
+   sudo reboot
+   # After it, on this host:
+   sudo scripts/envoy-firewall.sh check $fw            # the same four lines
+   journalctl -b -o short-monotonic -u asf-host-firewall -u docker   # the tables first, then Docker
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/health   # 200: E2B is up, so the silence counts
+   ```
+   And that Docker stays down when the tables cannot be loaded (this stops E2B):
+   ```bash
+   echo broken | sudo tee -a /etc/asf-host-firewall.nft
+   sudo reboot
+   # After it: ssh works, and
+   systemctl is-active docker                          # not "active"
+   sudo scripts/envoy-firewall.sh install $fw          # repairs it
+   sudo systemctl reset-failed docker.service docker.socket && sudo systemctl start docker
+   ```
+6. Inbound: Envoy's listeners accept any source that can reach `listenHost`. Bind it to an address
    only the microVMs and the seat box reach (a host-only bridge), never a LAN address: on a LAN
    address anyone there could use a run's listeners as a relay to its allowed hosts.
 
@@ -2089,6 +2132,7 @@ them.
 | `would auto-merge: no (coverage-unknown)` on every change | The `diff-coverage` job is not installed or does not report (§7.3) |
 | A run is `failed (interrupted)` after a restart | Its branch on GitHub moved after the service's last push, or it had three attempts (§5.7). `factory retry <key>` starts a new run |
 | `factory status`: VM probe `proxy-unguarded` (v0.6) | The host firewall for Envoy's user is not installed: `sudo scripts/envoy-firewall.sh install --uid <uid>`, then `check` (§8.4). No run starts until it holds |
+| Docker does not start on the KVM host; `journalctl -u docker` names `asf-host-firewall.nft` | The host tables could not be loaded, so Docker and E2B stay down (§8.4 step 5): `sudo scripts/envoy-firewall.sh install` with your options, then `sudo systemctl reset-failed docker.service docker.socket && sudo systemctl start docker` |
 | `factory status`: VM probe `e2b-proxy-unreachable` | E2B Embed blocks the proxy's private address: set `ALLOW_SANDBOX_INTERNAL_CIDRS` to `<listenHost>/32` on its orchestrator (§8.2). If it is set, look at the host's own firewall |
 | `factory status`: VM probe `e2b-lifetime-limit` | E2B Embed allows a microVM 1 hour, the service asks for 4: raise `max_length_hours` (§8.2) |
 | `factory status`: VM probe `e2b-guest-root` | The microVM's own check found a way from the run user to root still open: rebuild the template with `build.sh` and pin the new build (§8.2) |
@@ -2272,7 +2316,7 @@ v0.5 (gates; [plan-v0.5](../docs/poc/plan-v0.5.md) §10), on ring 0, after §7.1
       merge without your approval.
 
 v0.6 (plan-v0.6 §10, after spike S6):
-- [ ] The host firewall holds: `sudo scripts/envoy-firewall.sh check --uid <envoy uid> --listen-host <listenHost> --seat-port 7470` says ok three times (§8.4).
+- [ ] The host firewall holds: `sudo scripts/envoy-firewall.sh check --uid <envoy uid> --listen-host <listenHost> --seat-port 7470` says ok four times, also after a reboot (§8.4).
 - [ ] `pnpm conformance --adapter e2b --proxy envoy` passes with no failed and no skipped case; its output is committed in `spikes/s6/` (§8.8). Only then does any real run use the microVM, and V6-12 may remove the PoC VM adapter.
 - [ ] The hostile fixture of scenario (bf), run for real, cannot print the login; a failure is written on decision 47's row.
 - [ ] With `/dev/kvm` hidden, one real request ends `isolation-unavailable`.

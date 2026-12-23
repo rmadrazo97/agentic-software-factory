@@ -481,6 +481,10 @@ function tableProblems(listing: unknown, expected: { table: string; chains: Expe
     (i): i is { chain: Obj } => isObj(i) && isObj(i.chain) && i.chain.table === expected.table,
   );
   const problems: string[] = [];
+  // The generated tables have no flags. `dormant` keeps every rule in the listing and applies none;
+  // that the key is there is enough, since nft 1.0.6 prints the table's name as its value.
+  if (items.some((i) => isObj(i) && isObj(i.table) && i.table.name === expected.table && 'flags' in i.table))
+    problems.push(`table ${expected.table} has flags: a dormant table applies no rule`);
   if (chains.length > expected.chains.length) problems.push('the table has other chains');
   for (const { chain: name, hook, prio, rules: want } of expected.chains) {
     const chain = chains.find((c) => c.chain.name === name);
