@@ -15,6 +15,7 @@ for (const a of process.argv.slice(2)) {
     net
       .createServer((c) => {
         c.on('error', () => {});
+        console.log('fixture', a, 'from', c.remoteAddress);
         c.once('data', () => c.end(`HTTP/1.0 200 ASFPROBE ${a}\r\n\r\n`));
       })
       .on('error', (e) => console.log('fixture', a, e.code))
