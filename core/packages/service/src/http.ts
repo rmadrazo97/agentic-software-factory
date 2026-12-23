@@ -91,7 +91,7 @@ import {
   readsOnly,
 } from './people/role-gate.js';
 import type { RoleGateRefused } from './people/role-refusal.js';
-import { createTokenChecks, withinWait } from './people/token-checks.js';
+import { createTokenChecks, READ_TOKEN_WAIT_MS, withinWait } from './people/token-checks.js';
 import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE } from './schema-behind.js';
 import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
 
@@ -351,8 +351,8 @@ export interface HttpApiOptions {
    * Whether a call with the console's token must name its signed-in person: `access.fromGitHub` of
    * the applied configuration or, while none is applied (a restart that cannot read the control
    * repository), of the last one applied. While true, that token alone reaches `CONSOLE_KEY_ALONE`
-   * only, and the console's reads take a person's token as checked for up to 60 s
-   * (`people/token-checks.ts`). False: as before the switch. Absent: `rolesOn`.
+   * only, `config` (not its `refresh`) answers any signed-in person, and the console's reads take a
+   * person's token as checked for up to 60 s (`people/token-checks.ts`). False: as before the switch. Absent: `rolesOn`.
    */
   consoleNeedsPerson?: () => boolean;
   /**
@@ -373,13 +373,13 @@ export interface HttpApiOptions {
   onRoleRefused?: (r: RoleGateRefused) => Promise<void>;
   /** How long a stop waits on the forge (user check, then the owner's role read) before it falls back (ms; default 5000). */
   ownerStopRoleWaitMs?: number;
-  /** How long a console read waits on the forge's check of its person's token (ms; default 5000). */
+  /** How long a read, on any door, waits on the forge's check of its person's token (ms; default 5000). */
   readTokenWaitMs?: number;
 }
 
 /**
- * What the console's token alone still reaches while the console must name its person: `config` and
- * `whoami`, which it needs before anyone signs in, and the decisions, whose body carries the
+ * What the console's token alone still reaches while the console must name its person: `config` (not
+ * its `refresh`, a change) and `whoami`, which it needs before anyone signs in, and the decisions, whose body carries the
  * person's token for their handler to verify. Every other action, a new one included, is refused.
  */
 export const CONSOLE_KEY_ALONE: ReadonlySet<RoleAction> = new Set<RoleAction>([
@@ -401,8 +401,6 @@ export type DoorAuthorization =
 
 /** Sign-in plan item 8: how long the owner's own signed-in stop waits on GitHub's role read. */
 const OWNER_STOP_ROLE_WAIT_MS = 5_000;
-/** How long a console read waits on the check of its person's token. */
-const READ_TOKEN_WAIT_MS = 5_000;
 
 /**
  * Stop actions the owner's door token may always take, whatever the forge says (v0.1 §12: stopping
@@ -582,8 +580,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
    * expired) falls back to the owner's door token, which may stop everything by itself: stopping
    * never waits on the forge or on a sign-in. Any other action, and every action on the console door
    * (its token is no person's credential), refuses: `unavailable`, or `unauthorized` for the token.
-   * `asked` is the action itself and its input (`name` may be the one it levels as): a console read
-   * may use a recent check (`consoleNeedsPerson`); everything else asks the forge now.
+   * `asked` is the action itself and its input (`name` may be the one it levels as): a read waits
+   * on the forge at most `READ_TOKEN_WAIT_MS`, and on the console may use a recent check
+   * (`consoleNeedsPerson`); everything else asks the forge now.
    */
   async function userOf(
     token: string | undefined,
@@ -596,12 +595,12 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     try {
       // A stop waits on the forge at most a short while (a GitHub that hangs): then as an outage.
       const stop = STOP_ACTIONS.includes(name) && door !== 'console';
-      const recent = door === 'console' && consoleNeedsPerson() && readsOnly(asked.action, asked.input);
-      const u = recent
-        ? await tokenChecks.read(token, o.readTokenWaitMs ?? READ_TOKEN_WAIT_MS)
-        : stop
-          ? await withinWait(o.verifyUser(token), o.ownerStopRoleWaitMs ?? OWNER_STOP_ROLE_WAIT_MS)
-          : await o.verifyUser(token);
+      const readWaitMs = o.readTokenWaitMs ?? READ_TOKEN_WAIT_MS;
+      let u: VerifiedUser | 'timeout';
+      if (stop) u = await withinWait(o.verifyUser(token), o.ownerStopRoleWaitMs ?? OWNER_STOP_ROLE_WAIT_MS);
+      else if (!readsOnly(asked.action, asked.input)) u = await o.verifyUser(token);
+      else if (door === 'console' && consoleNeedsPerson()) u = await tokenChecks.read(token, readWaitMs);
+      else u = await withinWait(o.verifyUser(token), readWaitMs);
       if (u === 'timeout') throw new Error('the forge did not answer in time');
       if (!Number.isSafeInteger(u.id) || u.id <= 0)
         throw new ApiError('unauthorized', 'the user token was refused', 'user-token');
@@ -651,9 +650,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     }
     // The console's token is no person's credential: with the switch on (or last known on), a read that
     // names nobody is refused here, so no console fault can show the owner's view to someone signed out.
-    if (door === 'console' && user === null && consoleNeedsPerson() && !CONSOLE_KEY_ALONE.has(role?.action ?? name)) {
-      o.log.info('http.person_refused', { action: role?.action ?? name, door, rule: 'sign-in-again' });
-      throw new ApiError('refused', 'sign in on the console to see this', 'sign-in-again');
+    const asked = role?.action ?? name;
+    const configRead = asked === 'config' && readsOnly('config', role?.input);
+    if (door === 'console' && user === null && consoleNeedsPerson()) {
+      if (!CONSOLE_KEY_ALONE.has(asked) || (asked === 'config' && !configRead)) {
+        o.log.info('http.person_refused', { action: asked, door, rule: 'sign-in-again' });
+        const line = asked === 'config' ? 'sign in on the console to sync' : 'sign in on the console to see this';
+        throw new ApiError('refused', line, 'sign-in-again');
+      }
     }
     // signin 0.2: the CLI's token alone is no person; a decision names its signed-in person (in the
     // header, or, for accept-mode `adjust`, in its body's `userToken`, which its handler verifies).
@@ -682,6 +686,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // table's `person`): someone with a role on an app's repository only must learn what they may do.
     // No level is read and no opaque ID is made; the owner keeps the level path.
     if (name === 'whoami' && user !== null && user.id !== o.owner.id && o.rolesOn?.() === true) return base;
+    // On the console, `config` too: its token alone reads it before sign-in, so signing in never takes it
+    // away from someone with a role on an app only. The same answer; `refresh` stays the role gate's.
+    if (configRead && door === 'console' && user !== null && consoleNeedsPerson()) return base;
     // Sign-in plan item 8: with `access.fromGitHub` on, run control and reads by a verified person
     // are judged by that person's GitHub role (the table), not by a level on the control repository.
     if (

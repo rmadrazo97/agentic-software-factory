@@ -814,6 +814,8 @@ export async function buildConfigView(
   mcpUrl: string,
   /** Whether the service holds the console door's token (GH-120). */
   consoleToken = false,
+  /** What `access` says while nothing is applied: the last applied switch, for the console (`main.ts`). */
+  switchLastOn = false,
 ): Promise<ConfigView> {
   const state = await ctx.store.getFactoryState();
   const cfg = ctx.factory.current();
@@ -875,7 +877,8 @@ export async function buildConfigView(
         }
       : {}),
     // GitHub sign-in F1: `access.fromGitHub`, served only while it is on. Absent, as before: off.
-    ...(cfg?.policy?.access?.fromGitHub === true ? { access: { fromGitHub: true } } : {}),
+    // With nothing applied yet, the console is told the last applied one (`switchLastOn`).
+    ...((cfg ? cfg.policy?.access?.fromGitHub === true : switchLastOn) ? { access: { fromGitHub: true } } : {}),
     // GH-115 part 1: the effective decision doors and where they come from (default or policy).
     decisionDoors: {
       doors: decisionDoorsOf(cfg),
@@ -966,6 +969,7 @@ export async function configAction(
   mcpUrl: string,
   input: { refresh?: boolean | undefined },
   consoleToken = false,
+  switchLastOn = false,
 ): Promise<ConfigView> {
   if (input.refresh) {
     try {
@@ -974,5 +978,5 @@ export async function configAction(
       throw new ApiError('unavailable', 'the control repo could not be read', 'forge-unavailable');
     }
   }
-  return buildConfigView(ctx, mcpUrl, consoleToken);
+  return buildConfigView(ctx, mcpUrl, consoleToken, switchLastOn);
 }

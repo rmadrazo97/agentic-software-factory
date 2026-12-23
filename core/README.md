@@ -737,7 +737,7 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 | GitHub role | On an app's repo | On the control repo (the whole factory) |
 |---|---|---|
 | none | nothing | nothing |
-| read | see the app's items, runs, history and context | see `config`, `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
+| read | see the app's items, runs, history and context | see `config` (on the console anyone signed in sees it), `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
 | triage | + ask for work (`request`) | as read |
 | write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
 | maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots; `replay` also needs maintain on every app it re-runs |

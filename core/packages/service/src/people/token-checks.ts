@@ -12,6 +12,8 @@ import type { VerifiedUser } from '@asf/api';
 
 /** How long a token GitHub accepted is trusted for reads (as the MCP door's `MCP_USER_CACHE_MS`). */
 export const TOKEN_CHECK_CACHE_MS = 60_000;
+/** How long a read waits on GitHub's check of its person's token, on every door; then `unavailable`. */
+export const READ_TOKEN_WAIT_MS = 5_000;
 /** The most tokens kept; the oldest is dropped (one console serves a few people). */
 export const TOKEN_CHECKS_MAX = 100;
 

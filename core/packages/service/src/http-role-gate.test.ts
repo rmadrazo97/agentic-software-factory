@@ -559,8 +559,32 @@ describe('GitHub sign-in F1: while the switch is on, whoami answers any verified
     expect(r.status).toBe(200);
     expect(r.json.roles).toEqual({ factory: null, apps: [] });
     expect(JSON.stringify(r.json)).not.toMatch(/web|api|acme/);
-    // Only `whoami` opens: what the stranger may read stays the role gate's.
-    expect((await send('config', {}, 'ghu_alice', CONSOLE_TOKEN)).json.error?.rule).toBe('role-none');
+    // On the CLI only `whoami` opens: what the stranger may read stays the role gate's.
+    expect((await send('config', {}, 'ghu_alice')).json.error?.rule).toBe('role-none');
+  });
+
+  it.each([
+    ['a role on one app only', { web: 'write' }],
+    ['no role anywhere', {}],
+    ['roles GitHub cannot read', { control: 'unreadable' }],
+  ] as const)(
+    'switch on, console: config answers a signed-in person with %s; its refresh stays the role gate’s',
+    async (_who, held) => {
+      rolesOn = true;
+      roles = { ...held };
+      await send('config', {}, 'ghu_alice', CONSOLE_TOKEN);
+      expect(calls.map((c) => c.name)).toEqual(['config']);
+      expect(calls[0]?.caller.person).toBeUndefined();
+      expect([roleReads, asked, personsMade]).toEqual([[], [], []]);
+      const r = await send('config', { refresh: true }, 'ghu_alice', CONSOLE_TOKEN);
+      expect(r.json.error?.rule).toMatch(/^role-(none|unreadable)$/);
+      expect(calls).toHaveLength(1);
+    },
+  );
+
+  it('switch off, console: config for a signed-in person is the level check’s, as before', async () => {
+    expect((await send('config', {}, 'ghu_alice', CONSOLE_TOKEN)).json.error?.rule).toBe('not-a-member');
+    expect(asked).toEqual([{ forgeId: ALICE.id, action: 'config' }]);
   });
 
   it('switch on, nobody signed in: both doors’ tokens still reach whoami and config, and no role is read', async () => {

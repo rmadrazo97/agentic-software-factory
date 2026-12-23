@@ -189,6 +189,21 @@ describe('the console door with no signed-in person', () => {
     );
   });
 
+  it('config {refresh} naming no person: refused with the switch on (or last known on), served with it off', async () => {
+    const refresh = () => call(ACTIONS.config.path, { body: { refresh: true } });
+    expect(await refresh()).toMatchObject({ status: 422, error: { code: 'refused', rule: 'sign-in-again' } });
+    rolesOn = false;
+    needsPerson = true;
+    expect((await refresh()).error.rule).toBe('sign-in-again');
+    needsPerson = false;
+    await refresh();
+    expect(handled).toEqual(['config']);
+    rolesOn = true;
+    needsPerson = undefined;
+    await call(ACTIONS.config.path, { body: { refresh: true }, token: TOKEN });
+    expect(handled).toEqual(['config', 'config']);
+  });
+
   it('nothing applied, the switch last known on: refused all the same; last known off: as before', async () => {
     rolesOn = false;
     needsPerson = true;
@@ -267,6 +282,20 @@ describe('the console’s token checks', () => {
     }
     expect(checks).toEqual(['ghu_hang', 'ghu_hang', 'ghu_down', 'ghu_down']);
     expect(handled).toEqual([]);
+  });
+
+  it.each([
+    ['the CLI, switch on', TOKEN, true],
+    ['the CLI, switch off', TOKEN, false],
+    ['the console, switch off', CONSOLE_TOKEN, false],
+  ])('%s: a named read stops waiting on a GitHub that hangs, whoami included', async (_n, token, on) => {
+    rolesOn = on;
+    for (const path of [ACTIONS.status.path, ACTIONS.whoami.path, OPTIONAL_ACTIONS.pipeline.path]) {
+      const r = await call(path, { user: 'ghu_hang', token, body: path.endsWith('pipeline') ? { app: 'web' } : {} });
+      expect(r).toMatchObject({ status: 503, error: { code: 'unavailable' } });
+    }
+    expect(handled).toEqual([]);
+    expect(checks).toHaveLength(3);
   });
 
   it('no token is in an answer or a log line', async () => {
