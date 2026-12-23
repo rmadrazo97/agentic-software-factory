@@ -20,7 +20,8 @@ RUN apt-get update \
     bash ca-certificates coreutils git gawk iptables procps tar \
   && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --home-dir /home/asf --shell /bin/bash --uid 1000 asf \
+# Not uid 1000: E2B has made its own user `user`, which gets 1000, before these steps run.
+RUN useradd --create-home --home-dir /home/asf --shell /bin/bash --uid 2000 --user-group asf \
   && passwd -l asf \
   && chmod 0700 /home/asf
 
@@ -42,6 +43,7 @@ RUN chown -R root:root /etc/claude-code \
   && chmod 0755 /etc/claude-code \
   && chmod 0644 /etc/claude-code/managed-settings.json
 
-# No setuid or setgid binary: the run user has no way back to root inside the VM.
+# No setuid or setgid binary: the run user has no way back to root inside the VM. E2B changes the
+# image again after this step, so asf-lockdown repeats and checks this in every VM.
 RUN find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} + \
   && test -z "$(find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -print -quit)"

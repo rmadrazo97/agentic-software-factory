@@ -28,6 +28,8 @@ describe('template/Dockerfile', () => {
     expect(dockerfile).toMatch(new RegExp(`useradd [^\\n]*--home-dir ${RUN_HOME} [^\\n]*${RUN_USER}`));
     expect(dockerfile).toContain(`passwd -l ${RUN_USER}`);
     expect(code(dockerfile)).not.toMatch(/sudo|docker|usermod -aG/i);
+    // E2B's own `user` takes uid 1000 before these steps run: `useradd --uid 1000` fails the build.
+    expect(dockerfile).toMatch(/useradd [^\n]*--uid 2000 /);
   });
   it('strips setuid and setgid binaries', () => {
     expect(dockerfile).toContain('-perm -4000 -o -perm -2000');
@@ -72,13 +74,19 @@ describe('template/build.sh (v0.7: the harness binary)', () => {
   const run = (env: Record<string, string>) => {
     const bin = mkdtempSync(join(tmpdir(), 'asf-e2b-cli-'));
     // A stand-in `e2b` CLI: records that a build ran, builds nothing.
-    writeFileSync(join(bin, 'e2b'), `#!/bin/sh\necho built >"${bin}/ran"\n`, { mode: 0o755 });
+    writeFileSync(
+      join(bin, 'e2b'),
+      `#!/bin/sh\necho "$@" >"${bin}/ran"\nwhile [ $# -gt 0 ]; do [ "$1" = --path ] && cp "$2/Dockerfile" "${bin}/Dockerfile"; shift; done\n`,
+      { mode: 0o755 },
+    );
     try {
       const r = spawnSync('bash', [join(dir, 'build.sh')], {
         env: { PATH: `${bin}:/usr/bin:/bin`, ...env },
         encoding: 'utf8',
       });
-      return { code: r.status, out: r.stdout, err: r.stderr, built: existsSync(join(bin, 'ran')) };
+      const built = existsSync(join(bin, 'ran'));
+      const read = (f: string) => (built ? readFileSync(join(bin, f), 'utf8') : '');
+      return { code: r.status, out: r.stdout, err: r.stderr, built, args: read('ran'), dockerfile: read('Dockerfile') };
     } finally {
       rmSync(bin, { recursive: true, force: true });
     }
@@ -100,6 +108,14 @@ describe('template/build.sh (v0.7: the harness binary)', () => {
     expect(r.code).toBe(0);
     expect(r.built).toBe(true);
     expect(r.out).toContain(`harness.digests: { "2.1.332": "sha256:${sha}" }`);
+  });
+  it('calls the CLI as it is today, on a Dockerfile with both values written out', () => {
+    // `e2b template build` is gone, and the CLI reads FROM without expanding an ARG.
+    const r = run(good);
+    expect(r.args).toMatch(/^template create asf-step --path \S+ --dockerfile Dockerfile\n$/);
+    expect(r.dockerfile).toContain(`\nFROM ${good.ASF_TEMPLATE_BASE}\n`);
+    expect(r.dockerfile).toContain('COPY harness/claude /opt/asf/harness/2.1.332/claude\n');
+    expect(code(r.dockerfile)).not.toMatch(/^ARG |BASE\}|HARNESS_VERSION\}/m);
   });
   it('a binary whose SHA-256 is not the given one never enters a build', () => {
     const r = run({ ...good, ASF_HARNESS_SHA256: 'f'.repeat(64) });
@@ -135,6 +151,42 @@ describe('template/asf-lockdown', () => {
   it('removes the resolver and installs the CA', () => {
     expect(body).toContain('rm -f /etc/resolv.conf');
     expect(body).toContain('update-ca-certificates');
+  });
+  it('closes the ways to root after the firewall is up, then checks each one and refuses (exit 4)', () => {
+    const at = (s: string) => {
+      const i = body.indexOf(s);
+      expect(i, s).toBeGreaterThan(-1);
+      return i;
+    };
+    const firewall = at('"$t" -P OUTPUT DROP');
+    const check = at('bad=()');
+    for (const fix of [
+      'systemctl mask --now',
+      'pkill -KILL -x sshd',
+      'rm -rf /etc/sudoers /etc/sudoers.d',
+      '-perm /022 -exec chmod go-w',
+      'chmod 0700 "$self"',
+      '-perm /6000 -exec chmod ug-s',
+    ]) {
+      expect(at(fix), fix).toBeGreaterThan(firewall);
+      expect(at(fix), fix).toBeLessThan(check);
+    }
+    // Every step above has a check that reads the VM, and nothing after the checks but the verdict.
+    for (const why of [
+      'the run user is root',
+      'the run user is in another group',
+      'sshd runs',
+      'port 22 listens',
+      'an account has a usable password',
+      'an account has no shadow password',
+      'sudo is configured',
+      'a setuid or setgid file is left',
+      "$self is not root's alone",
+      'not owned by root',
+      'the run user can write',
+    ])
+      expect(at(`bad+=("${why}`), why).toBeGreaterThan(check);
+    expect(body.trimEnd().endsWith('  exit 4\nfi')).toBe(true);
   });
   it('passes shellcheck (when installed)', () => {
     try {
