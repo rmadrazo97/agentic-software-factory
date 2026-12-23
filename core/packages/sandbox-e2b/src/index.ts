@@ -24,4 +24,5 @@ export {
   readApiKey,
 } from './deploy.js';
 export { ENVD_PORT, HttpE2bClient, type HttpE2bClientOptions } from './http-client.js';
+export { MicroVmWatch } from './microvm-watch.js';
 export { DEFAULT_HOST_PROBE_PORTS, DEFAULT_PROBES, LOCKDOWN_BIN, RUN_USER, STEP_ROOT } from './vm.js';
