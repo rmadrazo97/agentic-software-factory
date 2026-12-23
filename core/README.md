@@ -1590,6 +1590,13 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
    E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
    skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
+   Every case that failed or did not run is named above the counts. It cannot pass yet: Envoy does
+   not carry the model and MCP rules (spikes T-1 and ID-1), so seven `proxyContract` cases do not run.
+
+   To try a change without a KVM host of your own, start `.github/workflows/conformance.yml` by hand
+   (Actions, "conformance"): it builds Embed, the template and the fixture above from pinned parts on
+   a throwaway GitHub runner and runs the same command. It is not this check's pass: that is the run
+   on the deployment's own host.
 4. Then the rest of plan §10 check 2 by hand: the hostile fixture repo of scenario (bf) for real
    (the login must not print), the seat box's one exit (if PoC-4 passed), and one real request
    with `/dev/kvm` hidden ending `isolation-unavailable`. Then checks 3 and 4, and V6-12.
