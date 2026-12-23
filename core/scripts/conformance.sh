@@ -10,7 +10,11 @@
 #      `deploy` block configures them (`@asf/service`'s conformance.real.test.ts).
 # Passes only with no failed, skipped or todo case (a skip is never a pass, inv-48). The output is
 # written to core/spikes/s6/conformance-<date>.txt (commit it: §10 check 2). This is what unlocks
-# V6-12 (the removal of `poc-vm`); nothing in CI runs it.
+# V6-12 (the removal of `poc-vm`). `.github/workflows/conformance.yml` runs it on request on a
+# throwaway host; that output is not the owner's pass.
+#
+# It cannot pass yet: EnvoyRunner refuses a plan with a model or an MCP rule (spikes T-1 and ID-1),
+# so proxyContract's cases for them do not run. That is a missing feature, not a case to leave out.
 set -euo pipefail
 
 core_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,6 +57,10 @@ suite() {
   node -e '
     const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
     const bad = r.numFailedTests + r.numPendingTests + r.numTodoTests;
+    const cases = r.testResults.flatMap((f) => f.assertionResults);
+    const name = (t) => t.fullName ?? t.title;
+    for (const t of cases) if (t.status === "failed") console.log(`FAILED   ${name(t)}`);
+    for (const t of cases) if (t.status !== "failed" && t.status !== "passed") console.log(`NOT RUN  ${name(t)}`);
     console.log(`${process.argv[2]}: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped, ${r.numTodoTests} todo`);
     process.exit(bad === 0 && r.numPassedTests > 0 ? 0 : 1);
   ' "$tmp/$name.json" "$name"
