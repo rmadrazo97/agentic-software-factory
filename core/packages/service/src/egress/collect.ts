@@ -38,6 +38,7 @@ export function knownInternalHosts(config: CollectContext['config']): Set<string
   };
   add(config.deploy?.proxy?.listenHost);
   add(config.deploy?.sandbox?.e2bUrl);
+  add(config.deploy?.sandbox?.envdUrl);
   // A unix-socket URL (`postgresql:///db?host=/run/...`) has no TCP host; a TCP one does.
   try {
     const pg = new URL(config.postgres.url);
