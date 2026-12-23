@@ -18,6 +18,7 @@ import {
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Caller } from '../context.js';
+import { belowShip } from '../gates/launch-blockers.js';
 import { actsAsAnswer } from '../items/answers.js';
 import { pollTrackerItems } from '../items/poll.js';
 import { isMemberFor } from '../people/chat-link.js';
@@ -353,6 +354,14 @@ describe.skipIf(!hasDatabase)('SW-3: the tracker readers with access.fromGitHub'
       down();
       expect(await isMember(APP_PERSON)).toBe(false);
     });
+  });
+
+  it('below-ship needs no change: only the configured owner is Ship, whichever repository is read', async () => {
+    appRole('admin');
+    const blocked = async (id: number) => belowShip(t.ctx, { requester: (await db.store.personId(id)).id });
+    expect(await blocked(CONTROL_WRITER)).toBe(true);
+    expect(await blocked(APP_PERSON)).toBe(true);
+    expect(await blocked(OWNER.id)).toBe(false);
   });
 
   it("switch off: the levels decide as before and no role is read on the app's repository", async () => {
