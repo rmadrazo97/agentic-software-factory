@@ -129,7 +129,7 @@ Each exit list is in README §14. Record each in `ring0/RESULTS.md`.
 - E2B key, if needed: `install -m 0600 /dev/null ~/.config/asf/e2b-key`, then write the key in.
 - Template: in `core/packages/sandbox-e2b/template/`, run `ASF_TEMPLATE_BASE=<image>@sha256:… ASF_HARNESS_VERSION=… ASF_HARNESS_BINARY=… ASF_HARNESS_SHA256=… ./build.sh`. Pin the build ID it prints.
 - Envoy 1.34.1: download it, check its sha256 and install it (README §8.4 step 1). Create the user `asf-envoy` (uid 990) and `/var/lib/asf/envoy`.
-- Firewall: `sudo scripts/envoy-firewall.sh install --uid 990`, then `… check --uid 990`. **Pass:** `ok: uid 990 cannot reach this host`.
+- Firewall: `sudo scripts/envoy-firewall.sh install --uid 990 --listen-host <listenHost> --seat-port 7470`, then `… check` with the same options. **Pass:** three lines that start with `envoy-firewall: ok:`. Again after every reboot.
 - Seat box (README §8.5), then the `deploy` block in `~/.config/asf/service.yaml`.
 
 **6.3 Real conformance** (wave D, README §8.8). Use a v0.6 checkout; ring 0's service stays on v0.5. Write `probes.json` and the name mapping (§8.8 steps 1–2), then:
