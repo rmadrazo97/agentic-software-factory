@@ -102,6 +102,12 @@ export interface DeploySandboxConfig {
   adapter: 'e2b';
   /** The E2B Embed control-plane URL on the KVM host. */
   e2bUrl: string;
+  /**
+   * The one URL every microVM's daemon (envd) is reached at: E2B Embed's client proxy, which picks
+   * the microVM by request header. Absent: `https://49983-<id>.<domain>`, which needs wildcard DNS
+   * and a certificate for the domain E2B returns; Embed on one host returns none.
+   */
+  envdUrl?: string;
   /** The template the microVM boots from, and its pinned build (`template-mismatch` otherwise). */
   templateId: string;
   templateDigest: string;

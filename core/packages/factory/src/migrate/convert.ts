@@ -236,7 +236,7 @@ const SERVICE_KEYS: Readonly<Record<string, string>> = {
 const DEPLOY_KEYS: Readonly<Record<string, string>> = {
   mode: 'x-asf.deployment.mode (row 10)',
   clientWork: 'x-asf.deployment.clientWork (row 10)',
-  sandbox: 'runner x-asf.sandbox + host sandbox.e2bUrl + binding E2B_API_KEY (row 11)',
+  sandbox: 'runner x-asf.sandbox + host sandbox (e2bUrl, envdUrl) + binding E2B_API_KEY (row 11)',
   proxy: 'host proxy + x-asf.deployment.proxy.envoyDigest (row 12)',
   seatBox: 'host seatBox (row 13)',
   organisation: 'host organisation (T, row 14)',
@@ -598,7 +598,7 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   const runnerXAsf: Obj = {};
   put(runnerXAsf, 'isolation', sandbox.isolation);
   if (isObj(sb)) {
-    runnerXAsf.sandbox = without(clone(sb), ['e2bUrl', 'apiKeyPath']);
+    runnerXAsf.sandbox = without(clone(sb), ['e2bUrl', 'envdUrl', 'apiKeyPath']);
     if (typeof sb.apiKeyPath === 'string') {
       bind(FIXED_SECRET_NAMES.e2bApiKey.name, { file: sb.apiKeyPath, use: 'sandbox' });
     }
@@ -776,7 +776,9 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   put(hostDoc, 'seatBox', clone(deploy.seatBox));
   // A null proxy or sandbox is written as absent (WP6a's keys are optional, never null).
   if (isObj(deploy.proxy)) hostDoc.proxy = without(clone(deploy.proxy), ['envoyDigest']);
-  if (isObj(sb) && has(sb, 'e2bUrl')) hostDoc.sandbox = { e2bUrl: sb.e2bUrl };
+  if (isObj(sb) && has(sb, 'e2bUrl')) {
+    hostDoc.sandbox = { e2bUrl: sb.e2bUrl, ...(has(sb, 'envdUrl') ? { envdUrl: sb.envdUrl } : {}) };
+  }
   put(hostDoc, 'listen', clone(deploy.listen));
   if (isObj(deploy.hooks) && has(deploy.hooks, 'listen')) hostDoc.hooks = { listen: clone(deploy.hooks.listen) };
   put(hostDoc, 'consoleApiTokenPath', service.consoleApiTokenPath);
