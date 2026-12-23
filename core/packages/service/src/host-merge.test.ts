@@ -153,12 +153,13 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     const envoyDigest = `sha256:${'a'.repeat(64)}`;
     const seatBox = { sshTarget: 'asf@seat-box', sshKeyPath: '/nonexistent/seat-key' };
     const e2bUrl = 'https://api.e2b.app';
+    const envdUrl = 'http://127.0.0.1:3002';
     const d = await folder({
       'service.yaml': {
         ...LEGACY,
         deploy: {
           ...LEGACY.deploy,
-          sandbox: { ...sandboxCode, e2bUrl, apiKeyPath: '/nonexistent/e2b-key' },
+          sandbox: { ...sandboxCode, e2bUrl, envdUrl, apiKeyPath: '/nonexistent/e2b-key' },
           proxy: { ...proxyHost, envoyDigest },
           seatBox,
           organisation: 'octo',
@@ -168,7 +169,7 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     const legacy = await loadServiceConfig(join(d, 'service.yaml'), HOME);
     const merged = mergeHostConfig(
       host({
-        sandbox: { e2bUrl },
+        sandbox: { e2bUrl, envdUrl },
         proxy: proxyHost,
         seatBox,
         organisation: 'octo',
@@ -184,6 +185,7 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     for (const deployment of [
       { credentials: [] },
       { sandbox: { e2bUrl: 'https://evil.example' } },
+      { sandbox: { envdUrl: 'https://evil.example' } },
       { seatBox: { sshTarget: 'a@b', sshKeyPath: '/k' } },
       { listen: {} },
       { organisation: 'other' },
