@@ -4,13 +4,15 @@
 // 443 on 127.0.0.x, a mount namespace, nftables), `unshare`, `setpriv`, `nft`, `mount`.
 //
 // The fixture, all on this host and torn down after:
+// - addresses of 127.0.77.0/24, since GitHub's hosted runners sometimes have a process of their own
+//   (`outbound-proxy`) on 127.0.0.2:443;
 // - the contract names resolve through a hosts file bind-mounted over /etc/hosts in Envoy's own
-//   mount namespace: tunnel/seat/unlisted → 127.0.0.2 (a TCP forwarder to the echo upstream),
-//   mirror/inject → 127.0.0.3 (a TLS forwarder, its leaf from a fixture CA, to the HTTP upstream),
-//   privateName → 127.0.0.4 (another echo forwarder: reaching it would pass the tunnel);
+//   mount namespace: tunnel/seat/unlisted → 127.0.77.2 (a TCP forwarder to the echo upstream),
+//   mirror/inject → 127.0.77.3 (a TLS forwarder, its leaf from a fixture CA, to the HTTP upstream),
+//   privateName → 127.0.77.4 (another echo forwarder: reaching it would pass the tunnel);
 // - the fixture CA is bind-mounted over the system CA bundle the rendered config trusts upstream;
 // - Envoy runs as uid 65534 under the generated host firewall (`hostFirewall`), whose only
-//   exceptions are 127.0.0.2:443 and 127.0.0.3:443, standing in for public hosts. So the
+//   exceptions are 127.0.77.2:443 and 127.0.77.3:443, standing in for public hosts. So the
 //   contract's "a listed name resolving to a private address" is refused by the kernel, as on the
 //   KVM host, and `probeHostFirewall` (the runner's default guard) sees the rule.
 // Not verified here (no Envoy in the build container): that Envoy's c-ares resolver reads
@@ -63,7 +65,12 @@ if (!ready) {
     };
     const server = tlsOpts ? tls.createServer(tlsOpts, pipe) : net.createServer(pipe);
     await new Promise<void>((res, rej) => {
-      server.once('error', rej);
+      server.once('error', (e: NodeJS.ErrnoException) => {
+        // Whoever has the port is on this machine now and may not be when someone looks.
+        const who =
+          e.code === 'EADDRINUSE' ? spawnSync('ss', ['-Hltnp', 'sport = :443'], { encoding: 'utf8' }).stdout : '';
+        rej(who ? new Error(`${e.message}; listening on 443:\n${who}`) : e);
+      });
       server.listen(443, address, res);
     });
     cleanups.push(() => new Promise((res) => server.close(() => res())));
@@ -76,18 +83,18 @@ if (!ready) {
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
 
     const upstreamCa = await makeSandboxCa([n.mirror, n.inject]);
-    await forwarder('127.0.0.2', up.echo);
-    await forwarder('127.0.0.3', up.http, { key: upstreamCa.leafKeyPem, cert: upstreamCa.leafCertPem });
-    await forwarder('127.0.0.4', up.echo);
+    await forwarder('127.0.77.2', up.echo);
+    await forwarder('127.0.77.3', up.http, { key: upstreamCa.leafKeyPem, cert: upstreamCa.leafCertPem });
+    await forwarder('127.0.77.4', up.echo);
 
     const hosts = join(dir, 'hosts');
     await writeFile(
       hosts,
       [
         '127.0.0.1 localhost',
-        `127.0.0.2 ${n.tunnel} ${n.seat} ${n.unlisted}`,
-        `127.0.0.3 ${n.mirror} ${n.inject}`,
-        `127.0.0.4 ${n.privateName}`,
+        `127.0.77.2 ${n.tunnel} ${n.seat} ${n.unlisted}`,
+        `127.0.77.3 ${n.mirror} ${n.inject}`,
+        `127.0.77.4 ${n.privateName}`,
         '',
       ].join('\n'),
       { mode: 0o644 },
@@ -104,8 +111,8 @@ if (!ready) {
           resolvers: [],
           table: TABLE,
           allow: [
-            { address: '127.0.0.2', port: 443 },
-            { address: '127.0.0.3', port: 443 },
+            { address: '127.0.77.2', port: 443 },
+            { address: '127.0.77.3', port: 443 },
           ],
         }),
       ),
