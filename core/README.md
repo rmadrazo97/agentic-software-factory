@@ -1435,7 +1435,9 @@ deploy:
   sandbox:
     adapter: e2b
     e2bUrl: http://127.0.0.1:3000            # E2B Embed's control plane on the KVM host
-    templateId: asf-runner                   # packages/sandbox-e2b/template, built by build.sh
+    envdUrl: http://127.0.0.1:3002           # Embed's client proxy: one address for every microVM's
+                                             # own daemon; needed wherever Embed has no wildcard domain
+    templateId: <the template ID build.sh printed>   # packages/sandbox-e2b/template (named asf-step)
     templateDigest: <the build ID build.sh printed>
     maxConcurrent: 1                         # spike RT-2
     mirrors: [registry.npmjs.org, pypi.org]  # read-only through the proxy
@@ -1455,7 +1457,36 @@ deploy:
                                              # every create then probes it from inside (refused if it answers)
 ```
 
-The service checks all of it at start and refuses what would widen or leak: credentials in the
+**Two settings of E2B Embed itself.** As installed (0.32.0) it refuses what the service asks for, so
+set both on the KVM host, in Embed's compose folder. The service cannot do it for you, and without
+them no run starts:
+
+1. *The proxy's address.* Embed blocks every private address for every microVM, `listenHost` too.
+   Exempt that one address and nothing wider: the setting is for all microVMs on the host, and a
+   wider range opens the rest of your network, or the cloud metadata address, to them.
+   ```yaml
+   # compose.override.yaml
+   services:
+     orchestrator:
+       environment: { ALLOW_SANDBOX_INTERNAL_CIDRS: "10.0.0.1/32" }   # deploy.proxy.listenHost, always /32
+   ```
+   It opens every port of that address, not only the proxy's; the host table of §8.4 step 4 closes
+   the others. Missing: every create is refused `e2b-proxy-unreachable`.
+2. *The lifetime.* The service asks for 4 hours, the backstop for a microVM nothing destroyed; Embed
+   allows 1. Raise it (Embed's README, "Limits"), then restart Embed's `api`:
+   ```bash
+   docker compose exec -T postgres psql -U postgres \
+     -c "UPDATE public.default_limits SET max_length_hours = 4" \
+     -c "UPDATE public.project_limits SET max_length_hours = 4"
+   ```
+   Missing: every create is refused `e2b-lifetime-limit`.
+
+`factory status` shows the code as the VM probe's rule (§12).
+
+When E2B has no room for a microVM (it answers 503), the service asks again for up to a minute, on
+the step's own clock, and only once it sees that the step holds no microVM.
+
+The service checks all of it at start and refuses what would widen or leak: credentials in an
 E2B URL, a mirror that is an IP literal, a wildcard or a port, an unpinned Envoy, Envoy as root
 or as the service user, a sandbox without its proxy or seat box. It runs as root (or with
 CAP_SETUID and CAP_SETGID) only to start Envoy as `envoyUser`.
@@ -1502,7 +1533,21 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
    every proxy start, so a flushed or reloaded ruleset refuses the next start (`unguarded`):
    `factory status` shows the VM probe failing with `proxy-unguarded`, and no run starts. The
    per-start probe checks this host's addresses only; run `check` after any firewall change.
-4. Inbound: Envoy's listeners accept any source that can reach `listenHost`. Bind it to an address
+4. On a host that runs microVMs, install the second table too: add `--listen-host` and `--seat-port`
+   (both from `deploy.proxy`) to the three commands of step 3. E2B lets a microVM reach the address
+   `listenHost`, not a port, so until the microVM's own firewall is up its seat listener and E2B's
+   control plane are open to it there. The table lets a microVM's interface reach `listenHost` only
+   on TCP ports the kernel hands out (`net.ipv4.ip_local_port_range`), where each run's proxy
+   listens, and never on `seatPort`:
+   ```bash
+   sudo scripts/envoy-firewall.sh install --uid 990 --listen-host 10.0.0.1 --seat-port 7470
+   sudo scripts/envoy-firewall.sh check   --uid 990 --listen-host 10.0.0.1 --seat-port 7470
+   ```
+   It finds microVMs by interface name, `e2b-*`: pass `--sandbox-if` when you set Embed's
+   `NETWORK_VETH_PREFIX`. Nothing checks this table before a run (the service has no right to read
+   it), so run `check` after a reboot or a firewall change. A service of your own that listens on a
+   port of that range and on every address stays reachable until the microVM's own firewall is up.
+5. Inbound: Envoy's listeners accept any source that can reach `listenHost`. Bind it to an address
    only the microVMs and the seat box reach (a host-only bridge), never a LAN address: on a LAN
    address anyone there could use a run's listeners as a relay to its allowed hosts.
 
@@ -2016,6 +2061,9 @@ them.
 | `would auto-merge: no (coverage-unknown)` on every change | The `diff-coverage` job is not installed or does not report (§7.3) |
 | A run is `failed (interrupted)` after a restart | Its branch on GitHub moved after the service's last push, or it had three attempts (§5.7). `factory retry <key>` starts a new run |
 | `factory status`: VM probe `proxy-unguarded` (v0.6) | The host firewall for Envoy's user is not installed: `sudo scripts/envoy-firewall.sh install --uid <uid>`, then `check` (§8.4). No run starts until it holds |
+| `factory status`: VM probe `e2b-proxy-unreachable` | E2B Embed blocks the proxy's private address: set `ALLOW_SANDBOX_INTERNAL_CIDRS` to `<listenHost>/32` on its orchestrator (§8.2). If it is set, look at the host's own firewall |
+| `factory status`: VM probe `e2b-lifetime-limit` | E2B Embed allows a microVM 1 hour, the service asks for 4: raise `max_length_hours` (§8.2) |
+| `factory status`: VM probe `e2b-guest-root` | The microVM's own check found a way from the run user to root still open: rebuild the template with `build.sh` and pin the new build (§8.2) |
 | `factory status`: VM probe `proxy-digest-mismatch` (v0.6) | The Envoy file is not the pinned one: reinstall it, or set `deploy.proxy.envoyDigest` to its sha256 (§8.4) |
 | A run failed `isolation-unavailable` (v0.6) | No usable `/dev/kvm` on the KVM host, or an adapter weaker than the Runner's `isolation` (§8.1). Nothing ran |
 | A run failed `proxy-lost` (v0.6) | Its Envoy died on every attempt (v0.3's requeue ran out): read `service.log` and the run's events |
