@@ -132,7 +132,7 @@ export interface AppGate {
   untested?: true;
 }
 /**
- * For these paths, ship/build replace the level's teams. apps omitted means every app.
+ * For these paths, maxTier: full-review puts every change under full review. ship and build are refused: nothing reads an area's own teams. apps omitted means every app.
  */
 export interface Area {
   apps?: AppNames;

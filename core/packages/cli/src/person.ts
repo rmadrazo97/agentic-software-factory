@@ -7,10 +7,11 @@
 // With the switch off (the default) nothing here touches the keychain, the clipboard or a browser:
 // `factory login`, `accept`, the decisions and `logout` keep the 8-hour file of `user-token.ts`.
 import { join } from 'node:path';
-import type { ApiClient } from '@asf/api';
+import type { ApiClient, WhoamiRoles } from '@asf/api';
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT } from './errors.js';
 import { localPath, readPrivateFile, removePrivateFile, writePrivateFile } from './local-files.js';
+import { line } from './render.js';
 import { deviceSignIn, forgetSignIn, type SignInInfo, signedInToken, signInInfo, signInKey } from './signin.js';
 
 /** The one fix for a command that needs a person and finds no sign-in it may start. */
@@ -22,14 +23,12 @@ export const GITHUB_AUTHORIZATIONS_URL = 'https://github.com/settings/apps/autho
 export const GITHUB_OAUTH_AUTHORIZATIONS_URL = 'https://github.com/settings/applications';
 
 /**
- * Reads `access.fromGitHub` from the service's `config` answer. The answer carries no `access` yet
- * (a separate api change adds `access: { fromGitHub: boolean }` to the config view), so this is
- * false today; any failure is false too, which keeps today's path.
+ * Reads `access.fromGitHub` from the service's `config` answer. The service sends `access` only
+ * while the switch is on; absent (an older service too) is false, and so is any failure.
  */
 export async function readAccessSwitch(client: Pick<ApiClient, 'config'>): Promise<boolean> {
   try {
-    const c = (await client.config({})) as { access?: { fromGitHub?: unknown } } | null | undefined;
-    return c?.access?.fromGitHub === true;
+    return (await client.config({})).access?.fromGitHub === true;
   } catch {
     return false;
   }
@@ -159,8 +158,11 @@ export function signedOutLines(where: string, page: string): string[] {
   ];
 }
 
-/** What `factory whoami` adds with the switch on: the sign-in on this computer, never a token. */
-export async function whoamiSignInLines(deps: CliDeps): Promise<string[]> {
+/**
+ * What `factory whoami` adds with the switch on: the sign-in on this computer, never a token, and
+ * the GitHub roles the service read for this call's person (`roles`; absent: an older service).
+ */
+export async function whoamiSignInLines(deps: CliDeps, roles: WhoamiRoles | undefined): Promise<string[]> {
   let info: SignInInfo | null = null;
   if (await signedInHere(deps)) info = await signInInfo(deps).catch(() => null);
   const out: string[] = [];
@@ -177,6 +179,19 @@ export async function whoamiSignInLines(deps: CliDeps): Promise<string[]> {
             : ''),
     );
   }
-  out.push('roles: GitHub repo roles are not read by this CLI yet');
+  out.push(...roleLines(roles, info !== null));
   return out;
+}
+
+function roleLines(roles: WhoamiRoles | undefined, signedIn: boolean): string[] {
+  if (!roles) return ['GitHub roles: this service does not send them'];
+  // A call that names no person holds nothing and nothing was read: not the same as holding no role.
+  if (!signedIn && roles.factory === null && roles.apps.length === 0 && !roles.unreadable) {
+    return ['GitHub roles: none shown, nobody is signed in here (run `factory login` to see yours)'];
+  }
+  const apps = roles.apps.map((a) => `${line(a.app)} ${a.role}`).join(', ');
+  return [
+    `GitHub roles: control repo ${roles.factory ?? 'none'} · apps ${apps || 'none'}`,
+    ...(roles.unreadable ? ['GitHub could not be read for every repo just now: a role may be missing here.'] : []),
+  ];
 }

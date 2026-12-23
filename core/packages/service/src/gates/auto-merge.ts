@@ -155,7 +155,8 @@ export function protectedPathHits(files: readonly string[]): string[] {
 
 /**
  * Whether the branch's rules are met on `headSha` (GitHub's reading): no reviewer's latest review
- * requests changes; at least `approvals` people other than the pull request's author approved this
+ * requests changes (a dismissed one neither requests nor approves, and an earlier review of its author
+ * does not count again); at least `approvals` people other than the pull request's author approved this
  * head; with `codeOwnerReview`, one of them is a code owner. `codeOwnerIds` is who the service can
  * prove is one (the configured owner: §11 has CODEOWNERS name only them).
  */

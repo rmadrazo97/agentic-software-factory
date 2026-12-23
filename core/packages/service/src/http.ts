@@ -555,8 +555,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
 
   /**
    * The person a call's user token names: the verified user, null (no token: the owner's door
-   * token), or a refusal. A forge outage on a stop action falls back to the owner's token (stopping
-   * never waits on the forge); on any other action it refuses `unavailable`.
+   * token), or a refusal. On a stop action, a forge outage or a token the forge refuses (revoked,
+   * expired) falls back to the owner's door token, which may stop everything by itself: stopping
+   * never waits on the forge or on a sign-in. Any other action, and every action on the console door
+   * (its token is no person's credential), refuses: `unavailable`, or `unauthorized` for the token.
    */
   async function userOf(token: string | undefined, name: HttpActionName, door: HttpDoor): Promise<VerifiedUser | null> {
     if (token === undefined) return null;
@@ -573,13 +575,13 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     } catch (e) {
       if (e instanceof ApiError) throw e;
       const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
-      if (code === 'bad-token')
-        throw new ApiError('unauthorized', 'the user token was refused; sign in again', 'user-token');
       // The console door (2026-12-16): the console's token is no person's credential: no fallback.
       if (STOP_ACTIONS.includes(name) && door !== 'console') {
-        o.log.warn('http.user_unverified_stop', { action: name });
+        o.log.warn(code === 'bad-token' ? 'http.user_refused_stop' : 'http.user_unverified_stop', { action: name });
         return null;
       }
+      if (code === 'bad-token')
+        throw new ApiError('unauthorized', 'the user token was refused; sign in again', 'user-token');
       throw new ApiError('unavailable', 'the forge could not verify the user token; nothing was done');
     }
   }
@@ -635,6 +637,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // Sign-in plan item 7: with `access.fromGitHub` on, a CLI decision by a verified person is gated
     // by that person's GitHub role in its handler, not by a level on the control repository.
     if (door === 'cli' && user !== null && ROLE_GATED_DECISIONS.includes(name) && o.rolesOn?.() === true) return base;
+    // GitHub sign-in F1: with `access.fromGitHub` on, `whoami` is any verified person's (the role
+    // table's `person`): someone with a role on an app's repository only must learn what they may do.
+    // No level is read and no opaque ID is made; the owner keeps the level path.
+    if (name === 'whoami' && user !== null && user.id !== o.owner.id && o.rolesOn?.() === true) return base;
     // Sign-in plan item 8: with `access.fromGitHub` on, run control and reads by a verified person
     // are judged by that person's GitHub role (the table), not by a level on the control repository.
     if (
@@ -644,13 +650,18 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       o.rolesOn?.() === true &&
       isRunReadRoleAction(role.action)
     ) {
-      // The owner's own stop never waits on GitHub (§5.5): roles unreadable, or not read within a
-      // short wait (a GitHub that hangs), it goes as the door token's.
+      // The owner's own stop never depends on GitHub (§5.5): roles unreadable, not read within a
+      // short wait (a GitHub that hangs), or read and too low (or none), it goes as the door token's,
+      // which may stop everything by itself. Anyone else's stop, and the console's, needs the role.
       const ownerStop = user.id === o.owner.id && STOP_ACTIONS.includes(name) && door !== 'console';
       const checked = o.roleGate.check(user.id, role.action, role.input);
       const g = ownerStop ? await withinWait(checked, o.ownerStopRoleWaitMs ?? OWNER_STOP_ROLE_WAIT_MS) : await checked;
       if (ownerStop && (g === 'timeout' || (!g.ok && g.refusal.rule === 'role-unreadable'))) {
         o.log.warn('http.role_unreadable_stop', { action: name });
+        return base;
+      }
+      if (ownerStop && g !== 'timeout' && !g.ok) {
+        o.log.warn('http.role_refused_stop', { action: name, rule: g.refusal.rule });
         return base;
       }
       if (g === 'timeout') throw new ApiError('unavailable', 'GitHub roles could not be read; nothing was done');

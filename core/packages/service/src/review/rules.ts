@@ -6,6 +6,7 @@ import {
   isFactoryStatusContext,
   type LogEntryInput,
   type ReviewBrief,
+  ShaSchema,
 } from '@asf/api';
 import type { Review } from '@asf/seams';
 
@@ -134,6 +135,21 @@ export function allCriteriaMet(brief: ReviewBrief, criteria: number): boolean {
   return brief.acceptance.length >= Math.max(1, criteria) && brief.acceptance.every((a) => a.met === 'yes');
 }
 
+/**
+ * The reviews that can decide something. One with no readable author, or no readable commit, approves
+ * and asks nothing. A dismissed one stays whatever its commit (GitHub may give none): it keeps an
+ * earlier review of its author from counting again.
+ */
+export function readableReviews(reviews: readonly Review[]): Review[] {
+  return reviews.filter(
+    (r) => Number.isSafeInteger(r.authorId) && r.authorId > 0 && (r.state === 'dismissed' || hasReadableCommit(r)),
+  );
+}
+
+export function hasReadableCommit(r: Pick<Review, 'commitSha'>): boolean {
+  return ShaSchema.safeParse(r.commitSha).success;
+}
+
 export type ReviewAction =
   | { kind: 'merge'; review: Review }
   | { kind: 'fix'; review: Review }
@@ -142,7 +158,8 @@ export type ReviewAction =
 /**
  * What the owner's reviews ask for. Only the configured owner's reviews count (invariant 1): a
  * review by anyone else starts nothing. The owner's latest approve or request-changes review
- * decides: an approval counts only on the head; a request for changes starts one fix step once.
+ * decides: an approval counts only on the head; a request for changes starts one fix step once. When
+ * that latest review was dismissed, none stands: an earlier one does not count again (as GitHub counts).
  */
 export function reviewAction(i: {
   reviews: readonly Review[];
@@ -155,7 +172,7 @@ export function reviewAction(i: {
     .filter((r) => r.authorId === i.ownerId && r.state !== 'commented')
     .sort((a, b) => a.id - b.id);
   const latest = owners[owners.length - 1];
-  if (!latest) return { kind: 'none', why: 'no-owner-review' };
+  if (!latest || latest.state === 'dismissed') return { kind: 'none', why: 'no-owner-review' };
   if (latest.state === 'approved') {
     return latest.commitSha === i.headSha ? { kind: 'merge', review: latest } : { kind: 'none', why: 'not-head' };
   }

@@ -27,7 +27,7 @@
 // account and opens no app. `onboard` stays the configured owner's (its item records the owner as
 // its requester, `onboard/action.ts`), judged on the control repository's `write`; the repository it
 // names is not read (the factory's App may not be installed there yet). `settingsPropose` keeps the
-// owner-only level check (`replay`'s Ship) and `whoami` the level check (sign-in F1 takes it).
+// owner-only level check (`replay`'s Ship); `whoami` is any verified person's (sign-in F1, `http.ts`).
 // Handlers still read `Caller.person.level`: the configured owner acts at `ship`, anyone else at
 // `build` (write and above) or `propose`, never `ship`. So `replay` (its handler needs Ship) stays
 // the owner's end to end; `takeover` and `undo` record against the configured owner, so this gate

@@ -2,7 +2,7 @@
 // (item 12's keychain sign-in), `factory logout` deletes it and says it cannot revoke at GitHub,
 // and `factory whoami` says who is signed in here. With the switch off, today is unchanged.
 // Every OS tool is a fake: no browser, clipboard, keychain or GitHub is ever reached.
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ApiError } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,7 +10,7 @@ import type { SecretStore } from './deps.js';
 import { GITHUB_AUTHORIZATIONS_URL, readAccessSwitch } from './person.js';
 import { main } from './program.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
-import { briefView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
+import { briefView, configView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
 import { readCachedUserToken } from './user-token.js';
 
 const HOUR = 3600_000;
@@ -102,7 +102,7 @@ describe('the switch is read from the config answer', () => {
     expect(await readAccessSwitch({ config: async () => ({ access: { fromGitHub: true } }) as never })).toBe(true);
   });
 
-  it("today's config answer carries no access, so the real reader keeps the switch off", async () => {
+  it('a config answer with no access (the switch off): the real reader keeps the switch off', async () => {
     await setUp();
     delete t.deps.readAccessSwitch;
     t.server.on('whoami', () => whoamiAnswer);
@@ -127,15 +127,15 @@ describe('with access.fromGitHub on', () => {
     expect(t.stderr()).not.toContain('ghu_');
   });
 
-  it('after the sign-in, every call carries it (a read and a stop too) and no second flow starts', async () => {
+  it('after the sign-in, every call but a stop carries it (resume too) and no second flow starts', async () => {
     await setUp({ on: true });
     expect(await t.run('login')).toBe(0);
-    t.server.on('kill', () => ({ cancelled: [], paused: false, killedLiveStep: false }));
+    t.server.on('resume', () => ({ paused: false }));
     t.server.on('answer', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
-    expect(await t.run('kill', 'ASF-9')).toBe(0);
+    expect(await t.run('resume')).toBe(0);
     expect(await t.run('answer', 'ASF-9', '1', 'JSON and CSV')).toBe(0);
     expect(flows).toBe(1);
-    expect(t.server.callsOf('kill').map((c) => c.userToken)).toEqual(['ghu_person1']);
+    expect(t.server.callsOf('resume').map((c) => c.userToken)).toEqual(['ghu_person1']);
     expect(t.server.callsOf('answer').map((c) => c.userToken)).toEqual(['ghu_person1']);
   });
 
@@ -222,20 +222,97 @@ describe('with access.fromGitHub on', () => {
     expect(switchReads).toBe(reads);
   });
 
-  it('whoami adds the sign-in on this computer and says roles are not read yet; never a token', async () => {
+  it('whoami adds the sign-in on this computer and the GitHub roles of the answer; never a token', async () => {
     await setUp({ on: true });
-    t.server.on('whoami', () => whoamiAnswer);
+    t.server.on('whoami', () => ({ ...whoamiAnswer, roles: { factory: null, apps: [] } }));
     expect(await t.run('whoami')).toBe(0);
     expect(t.stdout()).toContain('GitHub sign-in on this computer: none.');
+    expect(t.stdout()).toContain('GitHub roles: none shown, nobody is signed in here');
+    t.server.on('whoami', () => whoamiAnswer);
     expect(await t.run('login')).toBe(0);
     expect(await t.run('whoami')).toBe(0);
     const out = t.stdout();
     expect(out).toContain('GitHub sign-in on this computer: kept in the keychain, refreshed without asking');
-    expect(out).toContain('roles: GitHub repo roles are not read by this CLI yet');
+    // An older service: no `roles` in its answer.
+    expect(out).toContain('GitHub roles: this service does not send them');
+    t.server.on('whoami', () => ({
+      ...whoamiAnswer,
+      roles: { factory: null, apps: [{ app: 'web', role: 'write' as const }], unreadable: true as const },
+    }));
+    expect(await t.run('whoami')).toBe(0);
+    expect(t.stdout()).toContain('GitHub roles: control repo none · apps web write');
+    expect(t.stdout()).toContain('GitHub could not be read for every repo just now');
     expect(out).not.toContain('ghu_');
     expect(out).not.toContain('ghr_');
     expect(t.server.callsOf('whoami').at(-1)?.userToken).toBe('ghu_person1');
   });
+});
+
+describe('with access.fromGitHub on and a sign-in kept here, a stop never depends on GitHub', () => {
+  const STOPS = [['kill', 'ASF-9'], ['kill', '--app', 'web'], ['kill', '--all'], ['pause']];
+  /** GitHub calls the CLI made. */
+  let github: string[];
+
+  /** Signed in here, the switch read as the service sends it; each stop is its own process. */
+  async function signedIn(fetchGitHub: () => Promise<Response>) {
+    await setUp({ on: true });
+    expect(await t.run('login')).toBe(0);
+    delete t.deps.readAccessSwitch;
+    t.server.on('config', () => ({ ...configView(), access: { fromGitHub: true } }));
+    t.server.on('kill', () => ({ cancelled: [], paused: false, killedLiveStep: false }));
+    t.server.on('pause', () => ({ paused: true }));
+    github = [];
+    const real = t.deps.fetch ?? fetch;
+    t.deps.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(url)).hostname === '127.0.0.1') return real(url, init);
+      github.push(String(url));
+      return fetchGitHub();
+    }) as typeof fetch;
+    storeCalls = [];
+  }
+
+  /** Every stop reached its handler on the door token alone; GitHub, the keychain and the sign-in untouched. */
+  async function stopsGo() {
+    const before = [...kept];
+    for (const argv of STOPS) expect(await main(argv, { ...t.deps }), argv.join(' ')).toBe(0);
+    expect(t.server.callsOf('kill').map((c) => c.body)).toEqual([{ key: 'ASF-9' }, { app: 'web' }, { all: true }]);
+    expect(t.server.callsOf('pause')).toHaveLength(1);
+    for (const c of [...t.server.callsOf('kill'), ...t.server.callsOf('pause')]) expect(c.userToken).toBeUndefined();
+    expect(github).toEqual([]);
+    expect(storeCalls).toEqual([]);
+    expect([...kept]).toEqual(before);
+    expect(await exists(marker())).toBe(true);
+  }
+
+  it('the sign-in was revoked at GitHub', async () => {
+    await signedIn(async () => new Response('{}', { status: 401 }));
+    for (const name of ['kill', 'pause'] as const) refusePerson(name, 'unauthorized', 'user-token');
+    await stopsGo();
+  });
+
+  it('the sign-in expired and GitHub hangs, with another command holding the refresh lock', async () => {
+    await signedIn(() => new Promise(() => {}));
+    t.clock.advance(9 * HOUR);
+    await writeFile(join(t.home, '.config/asf/signin-local.default.lock'), '');
+    await stopsGo();
+  });
+
+  it('GitHub gives the owner too low a role on the control repository, or none', async () => {
+    for (const rule of ['role-too-low', 'role-none']) {
+      await signedIn(async () => new Response('{}', { status: 200 }));
+      for (const name of ['kill', 'pause'] as const) refusePerson(name, 'refused', rule);
+      await stopsGo();
+      if (rule === 'role-too-low') await t.cleanup();
+    }
+  });
+
+  /** As the service: a stop that names the person is refused, the door token's goes. */
+  function refusePerson(name: 'kill' | 'pause', code: 'refused' | 'unauthorized', rule: string) {
+    t.server.on(name, () => {
+      if (t.server.callsOf(name).at(-1)?.userToken !== undefined) throw new ApiError(code, 'refused', rule);
+      return (name === 'kill' ? { cancelled: [], paused: false, killedLiveStep: false } : { paused: true }) as never;
+    });
+  }
 });
 
 describe('with access.fromGitHub on, a sign-in GitHub no longer accepts', () => {
@@ -247,12 +324,12 @@ describe('with access.fromGitHub on, a sign-in GitHub no longer accepts', () => 
     await setUp({ on: true });
     expect(await t.run('login')).toBe(0);
     let n = 0;
-    t.server.on('kill', () => {
+    t.server.on('whoami', () => {
       n += 1;
       if (n === 1) return refuseToken()();
-      return { cancelled: [], paused: false, killedLiveStep: false };
+      return whoamiAnswer;
     });
-    expect(await t.run('kill', 'ASF-9')).toBe(1);
+    expect(await t.run('whoami')).toBe(1);
     expect(t.stderr()).toContain('GitHub did not accept your sign-in (it was deleted from this computer)');
     expect(kept.size).toBe(0);
     expect(await exists(marker())).toBe(false);
