@@ -1,0 +1,17 @@
+# One-off probe, on its own branch and never merged: does a GitHub-hosted runner offer KVM?
+name: kvm-probe
+on:
+  push:
+    branches: [probe/kvm-on-hosted-runner]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: |
+          uname -m; nproc; free -g | sed -n 2p; df -h / | tail -1
+          ls -l /dev/kvm || echo "NO /dev/kvm"
+          grep -c -E 'vmx|svm' /proc/cpuinfo || echo "no vmx/svm flag"
+          sudo python3 -c "import fcntl,os; f=os.open('/dev/kvm',os.O_RDWR); print('KVM_API_VERSION',fcntl.ioctl(f,0xAE00)); print('KVM_CREATE_VM fd',fcntl.ioctl(f,0xAE01,0))" || echo "KVM not usable"
+          docker --version; getconf PAGESIZE
