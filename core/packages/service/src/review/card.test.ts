@@ -242,6 +242,19 @@ d('RV-6: the review card', { timeout: 15_000 }, () => {
       expect(c.reviews.map((r) => r.note)).toEqual(['first']);
     });
 
+    it('a dismissed review with no commit still leaves its author no approval of the head', async () => {
+      const { run, item } = await inReview();
+      const n = run.prNumber as number;
+      const head = run.headSha as string;
+      approve(n, owner, head, 'first');
+      const asked = h.forge.addReview(h.repo, n, { authorId: owner.id, state: 'changes_requested', commitSha: head });
+      h.forge.dismissReview(h.repo, n, asked.id);
+      asked.commitSha = ''; // as the mapping reads GitHub's null
+      const c = await card(item.key, owner);
+      expect(c.mine).toBeNull();
+      expect(c.reviews.map((r) => r.note)).toEqual(['first']);
+    });
+
     it('no card for an unknown key, or an item with no pull request in review', async () => {
       await expect(reviewCard(h.ctx, WITH_APP, { key: 'GH-99999' }, owner)).rejects.toMatchObject({
         code: 'not-found',

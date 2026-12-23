@@ -122,6 +122,33 @@ d('sign-in plan item 11: the poller counts ruleset-valid approvals', { timeout: 
     );
   });
 
+  it.each([false, true])(
+    'a dismissed review with no commit still ends an earlier approval (switch on: %s)',
+    async (on) => {
+      if (on) switchOn();
+      const { run } = await inReview();
+      const n = run.prNumber as number;
+      const by = { authorId: h.forge.owner.id, commitSha: run.headSha as string };
+      const approved = h.forge.addReview(h.repo, n, { ...by, state: 'approved' });
+      const asked = h.forge.addReview(h.repo, n, { ...by, state: 'changes_requested' });
+      h.forge.dismissReview(h.repo, n, asked.id);
+      asked.commitSha = ''; // as the mapping reads GitHub's null
+      for (let i = 0; i < 2; i++) await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+      expect(h.forge.merges).toEqual([]);
+      expect(await named(run.id, 'fix.started')).toEqual([]);
+      // Only the approval has a row, as no longer standing.
+      expect((await named(run.id, 'review.received')).map((e) => e.data)).toEqual([
+        { reviewId: approved.id, state: 'commented', commitSha: run.headSha, onHead: true },
+      ]);
+      // With no commit, a review in any other state is still dropped.
+      h.forge.addReview(h.repo, n, { ...by, state: 'approved' });
+      h.forge.addReview(h.repo, n, { ...by, state: 'changes_requested' }).commitSha = '';
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+    },
+  );
+
   describe('switch on', () => {
     beforeEach(() => switchOn());
 

@@ -30,7 +30,7 @@ import { startFix } from './fix.js';
 import { finishMerged, type MergeBasis, neverMerged, reportAtMerge, tryMerge } from './merge.js';
 import { noteMergeWait } from './merge-wait.js';
 import { pollOnboarding } from './onboarding.js';
-import { ciChecks, ciState, NO_CHECKS_GRACE_MS, reviewAction } from './rules.js';
+import { ciChecks, ciState, hasReadableCommit, NO_CHECKS_GRACE_MS, readableReviews, reviewAction } from './rules.js';
 import { ciWaitExpiry, errorName, runRow, SERVICE } from './steps.js';
 import { markMerged } from './tracker-merged.js';
 import { startVerify } from './verify.js';
@@ -216,14 +216,13 @@ async function ciPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts, opts: P
 
 async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Promise<void> {
   const ownerId = ctx.config.owner.id;
-  // A review with no readable commit or author cannot approve or request anything.
-  const reviews = (await ctx.forge.reviews(f.repo, f.pr.number)).filter(
-    (r) => ShaSchema.safeParse(r.commitSha).success && Number.isSafeInteger(r.authorId) && r.authorId > 0,
-  );
+  const reviews = readableReviews(await ctx.forge.reviews(f.repo, f.pr.number));
   const handled = await receivedReviews(ctx, f.run.id);
   const fresh: LogEntryInput[] = [];
   const deciding = new Set(latestByAuthor(reviews).map((r) => r.authorId));
   for (const r of reviews) {
+    // A row names its commit: a dismissed review with none is not recorded.
+    if (!hasReadableCommit(r)) continue;
     // An approval stands no longer once it, or a later review of its author, is dismissed (an earlier one
     // does not count again): it is recorded as dismissed, with one more row if it was recorded before.
     const now: Review = r.state === 'approved' && !deciding.has(r.authorId) ? { ...r, state: 'dismissed' } : r;

@@ -6,6 +6,7 @@ import {
   isFactoryStatusContext,
   type LogEntryInput,
   type ReviewBrief,
+  ShaSchema,
 } from '@asf/api';
 import type { Review } from '@asf/seams';
 
@@ -132,6 +133,21 @@ export function verifyStatus(i: {
 
 export function allCriteriaMet(brief: ReviewBrief, criteria: number): boolean {
   return brief.acceptance.length >= Math.max(1, criteria) && brief.acceptance.every((a) => a.met === 'yes');
+}
+
+/**
+ * The reviews that can decide something. One with no readable author, or no readable commit, approves
+ * and asks nothing. A dismissed one stays whatever its commit (GitHub may give none): it keeps an
+ * earlier review of its author from counting again.
+ */
+export function readableReviews(reviews: readonly Review[]): Review[] {
+  return reviews.filter(
+    (r) => Number.isSafeInteger(r.authorId) && r.authorId > 0 && (r.state === 'dismissed' || hasReadableCommit(r)),
+  );
+}
+
+export function hasReadableCommit(r: Pick<Review, 'commitSha'>): boolean {
+  return ShaSchema.safeParse(r.commitSha).success;
 }
 
 export type ReviewAction =
