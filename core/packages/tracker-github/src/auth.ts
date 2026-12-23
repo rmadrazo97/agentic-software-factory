@@ -48,6 +48,13 @@ function makeKit(
   }
   // After `before`, so outside it: while the allowance is used up, no token is renewed either.
   if (counted) kit.hook.wrap('request', counted);
+  // As the forge adapter's: Octokit hands over a body the network cut as '' (or as the text that did
+  // arrive), with status 200 and its ETag, and `paginate` reads '' as an empty page. A failed read.
+  kit.hook.after('request', (res, req) => {
+    if (req.method === 'GET' && res.status === 200 && typeof res.data !== 'object') {
+      throw Object.assign(new Error('GitHub: the answer was cut off'), { status: 500 });
+    }
+  });
   return kit;
 }
 

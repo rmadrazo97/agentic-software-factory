@@ -24,7 +24,7 @@ function world() {
   const ask = (
     status: number,
     headers: Record<string, string> = {},
-    o: { owner?: string | null; url?: string } = {},
+    o: { owner?: string | null; url?: string; retries?: number } = {},
   ): Promise<number> =>
     allowance
       .hook(o.owner === undefined ? 'acme' : o.owner)(
@@ -33,7 +33,7 @@ function world() {
           if (status >= 300) throw Object.assign(new Error('http'), { status, response: { headers } });
           return { status, headers };
         },
-        { method: 'GET', url: o.url ?? URL_ },
+        { method: 'GET', url: o.url ?? URL_, ...(o.retries === undefined ? {} : { request: { retries: o.retries } }) },
       )
       .then(
         (r) => r.status,
@@ -75,6 +75,31 @@ describe('GitHubAllowance', () => {
       },
     ]);
     expect(JSON.stringify(w.log)).not.toContain('secret-name');
+  });
+
+  it('a short limit pauses nothing when a role read (no retries) meets it, whichever way GitHub names it', async () => {
+    const { w, ask, reset } = world();
+    const role = { retries: 0 };
+    for (const headers of [{ 'retry-after': '60' }, reset(30_000), {}] as Record<string, string>[]) {
+      expect(await ask(429, headers, role)).toBe(429);
+      expect(await ask(200)).toBe(200);
+    }
+    expect(w.log).toEqual([]);
+    // Any other call's refusal pauses as before, and so does a longer limit.
+    for (const [headers, o] of [
+      [() => ({ 'retry-after': '60' }), {}],
+      [() => ({ 'retry-after': '61' }), role],
+      [() => reset(10 * 60_000), role],
+    ] as const) {
+      expect(await ask(429, headers(), o)).toBe(429);
+      const asked = w.asked;
+      expect(await ask(200)).toBe(429);
+      expect(w.asked).toBe(asked);
+      w.now += HOUR;
+    }
+    // The last answer before the limit names it too, whoever got it.
+    expect(await ask(200, reset(30_000), role)).toBe(200);
+    expect(await ask(200)).toBe(429);
   });
 
   it('asks nothing until the reset GitHub names, and logs the start and the end once', async () => {

@@ -63,6 +63,7 @@ import {
   CODEOWNERS_MAX_BYTES,
   CODEOWNERS_PATHS,
   checkEventOf,
+  checkRunsOf,
   collaboratorsOf,
   EVENT_COMMITS,
   EVENT_PULL_PAGES,
@@ -630,7 +631,7 @@ export class GitHubForge implements Forge {
       'GET check runs',
       'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
       { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 },
-      { items: (d) => ((d as { check_runs?: unknown }).check_runs as never[]) ?? [] },
+      { items: checkRunsOf },
     );
     return runs
       .filter((c) => checkRunCounts(c, { appId: this.o.appId, botLogin: null }))
@@ -1336,7 +1337,7 @@ export class GitHubForge implements Forge {
         'GET check runs',
         'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
         { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 },
-        { items: (d) => ((d as { check_runs?: unknown }).check_runs as never[]) ?? [] },
+        { items: checkRunsOf },
       );
       for (const row of runs) {
         const e = checkEventOf(r, branch, row, since);
@@ -1431,8 +1432,8 @@ export class GitHubForge implements Forge {
    *
    * GitHub sign-in, plan item 5: `roleName` from the same answer's `user.permissions` booleans
    * (`roleOfBooleans`). A public repository answers `pull` for any account (spike §1), so a bare
-   * `read` stands only when `GET /repos/{o}/{r}/collaborators/{login}` answers 204; a 404 or any
-   * failure of that check is `null` and never a throw, so `permission` reads exactly as before.
+   * `read` stands only when `GET /repos/{o}/{r}/collaborators/{login}` answers 204; a 404 is `null`,
+   * and any other answer throws: a check that failed says nothing about the person.
    * A role above `read` needs no check: being public can only make an account look like a reader.
    */
   async permission(r: Repo, userId: number): Promise<RepoAccess> {
@@ -1470,8 +1471,8 @@ export class GitHubForge implements Forge {
         ),
       );
     } catch (e) {
-      // Never `none`: GitHub answers 200 with `none` for a person with no role, and 404 only when the
-      // repository cannot be seen (the person was found just above).
+      // Never `none`: GitHub answers 200 with `none` for a person with no role. A 404 is a repository
+      // the App cannot see, or a login that is no user here (gone since the read above, or `Copilot`).
       throw toForgeError(e, 'GET permission');
     }
     if (data.user?.id !== userId) throw malformed('permission');
@@ -1483,8 +1484,8 @@ export class GitHubForge implements Forge {
   }
 
   /**
-   * `GET /repos/{o}/{r}/collaborators/{login}`: true only on 204. A 404 (not a collaborator: on a
-   * public repository, someone who reads only because it is public) and any failure are false.
+   * `GET /repos/{o}/{r}/collaborators/{login}`: true on 204, false on 404 (not a collaborator: on a
+   * public repository, someone who reads only because it is public). Anything else throws.
    */
   private async isCollaborator(kit: Kit, r: Repo, login: string): Promise<boolean> {
     try {
@@ -1496,9 +1497,11 @@ export class GitHubForge implements Forge {
           request,
         }),
       );
-      return status === 204;
-    } catch {
-      return false;
+      if (status !== 204) throw malformed('collaborator');
+      return true;
+    } catch (e) {
+      if (statusOf(e) === 404) return false;
+      throw toForgeError(e, 'GET collaborator');
     }
   }
 

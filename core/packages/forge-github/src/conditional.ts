@@ -6,6 +6,7 @@
 // cached body is only ever reused on GitHub's own 304, never on a guess.
 import type { Kit } from './auth.js';
 import { statusOf, toForgeError } from './errors.js';
+import { malformed } from './v08.js';
 
 /** Most URLs remembered; the least recently used is dropped first. */
 export const CONDITIONAL_CACHE_MAX = 4000;
@@ -68,8 +69,6 @@ export class ConditionalCache {
         headers: cached ? { 'if-none-match': cached.etag } : {},
         ...(request ? { request } : {}),
       });
-      // Octokit answers a body cut off by the signal as an empty one: never remember that.
-      request?.signal.throwIfAborted();
       this.stats.fresh += 1;
       const etag = typeof res.headers.etag === 'string' ? res.headers.etag : null;
       const page: Page = { etag: etag ?? '', data: res.data, next: nextLink(res.headers.link) };
@@ -86,6 +85,21 @@ export class ConditionalCache {
         return cached;
       }
       throw raw ? e : toForgeError(e, what);
+    }
+  }
+
+  /**
+   * The items of a page's body. A body that is not the list it should be throws (never a short or an
+   * empty list), and is forgotten, so the next read asks for it whole.
+   */
+  private itemsOf<T>(url: string, what: string, page: Page, items?: (data: unknown) => T[]): T[] {
+    try {
+      if (items) return items(page.data);
+      if (Array.isArray(page.data)) return page.data as T[];
+      throw malformed(what);
+    } catch (e) {
+      this.pages.delete(url);
+      throw e;
     }
   }
 
@@ -112,7 +126,7 @@ export class ConditionalCache {
 
   /**
    * Every page of a listing, each conditional. `items` takes a page's body to its items (a plain
-   * array by default; check runs wrap theirs). `maxPages` stops early (e.g. recent activity only);
+   * array by default; check runs wrap theirs) and throws on any other body. `maxPages` stops early (e.g. recent activity only);
    * without it a listing longer than `MAX_PAGES` fails closed.
    */
   async list<T>(
@@ -122,7 +136,6 @@ export class ConditionalCache {
     params: Record<string, unknown>,
     o: { items?: (data: unknown) => T[]; maxPages?: number; rawErrors?: boolean } = {},
   ): Promise<T[]> {
-    const items = o.items ?? ((d: unknown) => (Array.isArray(d) ? (d as T[]) : []));
     let url: string | null = kit.request.endpoint(route, params).url;
     const out: T[] = [];
     let n = 0;
@@ -132,7 +145,7 @@ export class ConditionalCache {
         throw toForgeError({ status: 500 }, `${what}: more than ${MAX_PAGES} pages`);
       }
       const page = await this.get(kit, what, url, o.rawErrors === true);
-      out.push(...items(page.data));
+      out.push(...this.itemsOf(url, what, page, o.items));
       url = page.next;
       n += 1;
     }
@@ -154,7 +167,6 @@ export class ConditionalCache {
     params: Record<string, unknown>,
     o: { max: number; key: (item: T) => unknown; items?: (data: unknown) => T[] },
   ): Promise<{ items: T[]; more: boolean }> {
-    const items = o.items ?? ((d: unknown) => (Array.isArray(d) ? (d as T[]) : []));
     let url: string | null = kit.request.endpoint(route, params).url;
     const seen = new Set<unknown>();
     const out: T[] = [];
@@ -163,7 +175,7 @@ export class ConditionalCache {
     let n = 0;
     while (url !== null && n < pages) {
       const page = await this.get(kit, what, url);
-      for (const item of items(page.data)) {
+      for (const item of this.itemsOf(url, what, page, o.items)) {
         const k = o.key(item);
         if (seen.has(k)) continue;
         seen.add(k);

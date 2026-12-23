@@ -11,7 +11,7 @@ import { createAppAuth } from '@octokit/auth-app';
 import { retry } from '@octokit/plugin-retry';
 import { throttling } from '@octokit/plugin-throttling';
 import { Octokit } from '@octokit/rest';
-import type { RequestHook } from './allowance.js';
+import { type RequestHook, SHORT_LIMIT_S } from './allowance.js';
 import { call, codeFor, statusOf, toForgeError } from './errors.js';
 import type { ResolvedOptions } from './options.js';
 
@@ -29,7 +29,7 @@ export const SILENT_LOG = { debug: noop, info: noop, warn: noop, error: noop };
  */
 function onLimit(retryAfter: number, options: unknown, _octokit: unknown, retryCount: number): boolean {
   if ((options as { request?: { retries?: unknown } }).request?.retries === 0) return false;
-  return retryCount < 1 && retryAfter <= 60;
+  return retryCount < 1 && retryAfter <= SHORT_LIMIT_S;
 }
 
 /** `counted`: the allowance hook of the account the calls are made with (none: a person's own token). */
@@ -54,6 +54,13 @@ export function makeKit(
   }
   // After `before`, so outermost: while the allowance is used up, no token is renewed either.
   if (counted) kit.hook.wrap('request', counted);
+  // Octokit hands over a body the network cut as '' (or as the text that did arrive), with status 200
+  // and its ETag. Every body read here is JSON, so that is a failed read, never an answer.
+  kit.hook.after('request', (res, req) => {
+    if (req.method === 'GET' && res.status === 200 && typeof res.data !== 'object') {
+      throw Object.assign(new Error('GitHub: the answer was cut off'), { status: 500 });
+    }
+  });
   return kit;
 }
 

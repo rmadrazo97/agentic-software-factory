@@ -23,6 +23,8 @@ describe('role reads against a GitHub that hangs', () => {
   let asked: string[];
   /** What the server does with one step of one person's read (`body`: headers only, then nothing). */
   let trouble: (step: Step, id: number) => 'hang' | 'body' | number | null;
+  /** Seconds a 429 asks to wait. */
+  let retryAfter: number;
   const unhandled: unknown[] = [];
   const onUnhandled = (e: unknown) => void unhandled.push(e);
 
@@ -30,6 +32,7 @@ describe('role reads against a GitHub that hangs', () => {
     open = new Set();
     asked = [];
     trouble = () => null;
+    retryAfter = 3;
     unhandled.length = 0;
     process.on('unhandledRejection', onUnhandled);
     server = createServer(answer);
@@ -58,7 +61,7 @@ describe('role reads against a GitHub that hangs', () => {
         return send(
           t,
           { message: t === 429 ? 'a secondary rate limit' : 'no' },
-          t === 429 ? { 'retry-after': '3' } : {},
+          t === 429 ? { 'retry-after': String(retryAfter) } : {},
         );
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', etag: '"1"' });
       res.write('{');
@@ -129,7 +132,7 @@ describe('role reads against a GitHub that hangs', () => {
     expect(asked.filter((p) => /^\/user\/1\d\d$/.test(p)).length).toBe(10);
   }, 20_000);
 
-  it('each step has the limit; a hung collaborator check is no role; a cut-off answer is not remembered', async () => {
+  it('each step has the limit; a hung collaborator check is never "no role"; a cut-off answer is not remembered', async () => {
     const f = forge();
     const at: Record<number, [Step, 'hang' | 'body']> = {
       2: ['user', 'hang'],
@@ -139,12 +142,7 @@ describe('role reads against a GitHub that hangs', () => {
     };
     trouble = (step, id) => (at[id]?.[0] === step ? at[id][1] : null);
     const got = await Promise.all([2, 3, 4, 5].map((id) => ended(f.permission(REPO, id))));
-    expect(got.map((g) => g.how)).toEqual([
-      'unavailable',
-      'unavailable',
-      'unavailable',
-      { permission: 'read', roleName: null },
-    ]);
+    expect(got.map((g) => g.how)).toEqual(['unavailable', 'unavailable', 'unavailable', 'unavailable']);
     for (const g of got) expect(g.ms).toBeLessThan(SOON_MS);
     await nothingOpen();
     trouble = () => null;
@@ -237,6 +235,43 @@ describe('role reads against a GitHub that hangs', () => {
       expect(asked).toEqual(['/user/1']);
       trouble = () => null;
     }
+    await nothingOpen();
+  }, 20_000);
+
+  it('the collaborator check is tried once more after a 502; two make the role unreadable, never none', async () => {
+    const f = forge();
+    const fail = (n: number, status = 502) => {
+      asked = [];
+      let left = n;
+      trouble = (step) => (step === 'collaborator' && left-- > 0 ? status : null);
+    };
+    const checks = () => asked.filter((p) => /\/collaborators\/u-1$/.test(p)).length;
+    fail(1);
+    expect(await f.permission(REPO, 1)).toEqual(READER);
+    expect(checks()).toBe(2);
+    fail(2);
+    expect((await ended(f.permission(REPO, 1))).how).toBe('unavailable');
+    expect(checks()).toBe(2);
+    fail(1, 429);
+    expect((await ended(f.permission(REPO, 1))).how).toBe('rate-limited');
+    expect(checks()).toBe(1);
+    // GitHub's own no.
+    fail(1, 404);
+    expect(await f.permission(REPO, 1)).toEqual({ permission: 'read', roleName: null });
+    await nothingOpen();
+  }, 20_000);
+
+  it('a short rate limit met by a role read does not pause the installation; a long one does', async () => {
+    const f = forge();
+    expect(await f.permission(REPO, 1)).toEqual(READER);
+    trouble = (step) => (step === 'permission' ? 429 : null);
+    expect((await ended(f.permission(REPO, 1))).how).toBe('rate-limited');
+    const other = await ended(f.collaborators(REPO));
+    expect(other.how).toEqual({ people: [], more: false });
+    expect(other.ms).toBeLessThan(2_500);
+    retryAfter = 600;
+    expect((await ended(f.permission(REPO, 1))).how).toBe('rate-limited');
+    expect((await ended(f.collaborators(REPO))).how).toBe('rate-limited');
     await nothingOpen();
   }, 20_000);
 });

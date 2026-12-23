@@ -374,12 +374,22 @@ describe('roleName (GitHub sign-in, plan item 5)', () => {
     expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: 'read' });
   });
 
-  it('a failed collaborator check is no role, never a throw: the permission reads as before', async () => {
+  it('only a 404 of the collaborator check is no role; any other failure of it throws', async () => {
     const e = await setup();
     users(e);
     e.emu.setPermission(e.repo, 3202, 'read');
-    e.emu.fail({ method: 'GET', path: /\/collaborators\/[^/]+$/, status: 500 });
+    const path = /\/collaborators\/[^/]+$/;
+    e.emu.fail({ method: 'GET', path, status: 404 });
     expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: null });
+    for (const [status, code] of [
+      [403, 'unavailable'],
+      [429, 'rate-limited'],
+      [502, 'unavailable'],
+    ] as const) {
+      e.emu.fail({ method: 'GET', path, status });
+      expect(await codeOf(e.forge.permission(e.repo, 3202))).toBe(code);
+    }
+    expect(await e.forge.permission(e.repo, 3202)).toEqual({ permission: 'read', roleName: 'read' });
   });
 });
 
