@@ -1,6 +1,12 @@
 // The controls of the "from outside" cases: what else than a refusal must fail them.
 import { describe, expect, it } from 'vitest';
-import { type Connects, connectsFromHere, expectCanConnect, expectUnreachable } from './outside.js';
+import {
+  type Connects,
+  connectsFromHere,
+  expectCanConnect,
+  expectSecondUnreachable,
+  expectUnreachable,
+} from './outside.js';
 
 const addr = { host: '10.11.0.5', ports: [22, 49983], daemon: 49983 };
 const daemonOnly: Connects = async ({ port }) => port === 49983;
@@ -25,6 +31,18 @@ describe('expectUnreachable', () => {
   });
   it('fails when another port than the daemon answers root', async () => {
     await expect(expectUnreachable('x', addr, nothing, async () => true)).rejects.toThrow('root on the host, before');
+  });
+});
+
+describe('expectSecondUnreachable', () => {
+  const allowed = { host: '10.0.0.1', port: 40000 };
+  it('passes when the second reaches its proxy and not the first', async () => {
+    await expectSecondUnreachable(addr, async (to) => to === allowed, allowed, daemonOnly);
+  });
+  it('fails when no command of the second works, or it reaches the first', async () => {
+    await expect(expectSecondUnreachable(addr, nothing, allowed, daemonOnly)).rejects.toThrow('→ its proxy');
+    const all: Connects = async () => true;
+    await expect(expectSecondUnreachable(addr, all, allowed, daemonOnly)).rejects.toThrow('second sandbox → 22');
   });
 });
 
