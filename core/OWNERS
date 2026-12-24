@@ -72,6 +72,10 @@ packages/proxy/src/denials.ts                   V6-5    full
 packages/proxy/src/not-built.ts                 V6-5    full
 packages/proxy/src/contract.test.ts             V6-5    full
 packages/proxy/src/index.ts                     V6-5    full
+packages/proxy/src/host-firewall.ts             V6-5    full
+packages/proxy/src/host-firewall.test.ts        V6-5    full
+packages/proxy/src/firewall-boot.ts             V6-5    full
+packages/proxy/src/firewall-boot.test.ts        V6-5    full
 packages/seat-box/**                            V6-6    full
 # v0.7 (plan-v0.7 §8): the key routes (route-anthropic and route-openrouter, built ahead, merged
 # into route-key by V7-0) and the service's budget module.
