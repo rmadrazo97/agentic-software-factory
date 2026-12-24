@@ -71,6 +71,7 @@ jobs:
           echo "HOST_IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')" >>"$GITHUB_ENV"
           sudo useradd --system --uid "$ENVOY_UID" --user-group --shell /usr/sbin/nologin asf-envoy
           sudo install -d -m 0711 /var/lib/asf/envoy
+          for i in $(seq 60); do getent hosts github.com downloads.claude.ai >/dev/null && break; echo "no DNS yet ($i)"; sleep 2; done
           curl -fsSL -o "$ENVOY_BIN" "https://github.com/envoyproxy/envoy/releases/download/v$ENVOY_VERSION/envoy-$ENVOY_VERSION-linux-x86_64"
           curl -fsSL -o /opt/conformance/claude "https://downloads.claude.ai/claude-code-releases/$HARNESS_VERSION/linux-x64/claude"
           printf '%s  %s\n' "$ENVOY_SHA256" "$ENVOY_BIN" "$HARNESS_SHA256" /opt/conformance/claude | sha256sum -c -
