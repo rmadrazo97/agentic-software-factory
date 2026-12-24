@@ -45,11 +45,14 @@ is rst; say $? "Docker still starts: nothing was half replaced"
 sudo rmdir $D/zz-asf-host-firewall.conf.new; is fw install "${opts[@]}"; is fw check "${opts[@]}"; say $? "install and check"
 
 echo "== 3. live-restore in daemon.json, Docker not restarted"
-sudo cp /etc/docker/daemon.json /tmp/d.json; sudo node -e 'const f=require("fs");f.writeFileSync("/etc/docker/daemon.json",JSON.stringify({...JSON.parse(f.readFileSync("/tmp/d.json","utf8")),"live-restore":true}))'
+sudo test ! -e /etc/docker/daemon.json; say $? "this runner has no daemon.json"
+echo '{ "live-restore": true }' | sudo tee /etc/docker/daemon.json >/dev/null
 echo "   docker info says: $(docker info --format '{{.LiveRestoreEnabled}}')"
 fw check "${opts[@]}" 2>&1 >/dev/null; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails"
 fw install "${opts[@]}" 2>&1 | tail -2; is fw install "${opts[@]}"; say $? "install does its work, and says so in its own words"
-sudo cp /tmp/d.json /etc/docker/daemon.json; is fw check "${opts[@]}"; say $? "check passes without it"
+is rst; echo "   after a Docker restart docker info says: $(docker info --format '{{.LiveRestoreEnabled}}')"
+fw check "${opts[@]}" 2>&1 >/dev/null; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails then too"
+sudo rm /etc/docker/daemon.json; is rst; is fw check "${opts[@]}"; say $? "check passes without it"
 
 echo "== 4. remove"
 for f in /etc/asf-host-firewall.nft /etc/asf-host-firewall.sha256 /etc/systemd/system/asf-host-firewall.service $D/zz-asf-host-firewall.conf; do echo half | sudo tee "$f.new" >/dev/null; done
