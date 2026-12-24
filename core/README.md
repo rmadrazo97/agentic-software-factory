@@ -1595,7 +1595,8 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
    Docker being down is not E2B being down in two cases. With Docker's `live-restore`, and after
    `dockerd` crashes, containers keep running without it, with whatever tables are loaded then. Keep
    `live-restore` off on this host (it is off unless `/etc/docker/daemon.json` turns it on); `check`
-   fails when a running Docker has it on.
+   fails when a running Docker has it on. To turn it off, take it out of that file and restart Docker
+   (a reload is not enough), then start E2B again: `docker compose up -d --wait` in your Embed folder.
 
    **Try it once on the real host**, when no run is live. It was tried by rebooting a virtual machine
    with a stand-in for E2B, never a real host with E2B on it. Start on this host:
