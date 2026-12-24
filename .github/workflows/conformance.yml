@@ -33,8 +33,9 @@ env:
   E2B_KEY_FILE: /opt/conformance/e2b-key
   ENVOY_BIN: /opt/conformance/envoy
   ENVOY_UID: 5990
-  LISTEN_HOST: 10.0.0.1
-  SEAT_BOX_IP: 10.0.0.2
+  # Not 10.0.0.1: some runners probably have that as their gateway, and lost their network here.
+  LISTEN_HOST: 10.213.77.1
+  SEAT_BOX_IP: 10.213.77.2
   TUNNEL_IP: 127.0.77.12
   PRIVATE_IP: 127.0.77.14
 

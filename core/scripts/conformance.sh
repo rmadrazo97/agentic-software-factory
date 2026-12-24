@@ -44,7 +44,27 @@ out=${out:-"$core_dir/spikes/s6/conformance-$(date -u +%Y-%m-%d).txt"}
 mkdir -p "$(dirname "$out")"
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+running=''
+# A suite that was killed leaves its stand-in for another machine on this host. When this script is
+# ended half way, the suite is stopped first: one that goes on would set it all up again.
+# shellcheck disable=SC2317,SC2329 # the trap runs it
+finish() {
+  trap '' INT TERM HUP
+  if [ -n "$running" ]; then
+    kill -TERM -- "-$running" 2>/dev/null || true
+    for _ in 1 2 3 4 5; do
+      kill -0 -- "-$running" 2>/dev/null || break
+      sleep 1
+    done
+    kill -KILL -- "-$running" 2>/dev/null || true
+  fi
+  rm -rf "$tmp"
+  "$core_dir/scripts/conformance-host/outside-clean.sh"
+}
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # One vitest run; its JSON report is checked for failed, skipped and todo cases, and its exit code
 # too: a hook that fails after the last case is in no count.
@@ -71,13 +91,21 @@ suite() {
   fi
 }
 
-{
+both() {
   echo "conformance: e2b + envoy, $(date -u +%Y-%m-%dT%H:%M:%SZ), $(git -C "$core_dir" rev-parse HEAD 2>/dev/null || echo unknown)"
   status=0
   suite proxy @asf/proxy packages/proxy/src/envoy-runner.envoy.test.ts "ENVOY_BIN=${ENVOY_BIN:-}" || status=1
   suite sandbox-egress @asf/service packages/service/src/conformance.real.test.ts \
     "ASF_CONFORMANCE_CONFIG=$config" "ASF_CONFORMANCE_PROBES=$probes" || status=1
   if [ "$status" -eq 0 ]; then echo "conformance: PASSED (no failed or skipped case)"; else echo "conformance: FAILED"; fi
-  exit "$status"
-} 2>&1 | tee "$out"
-exit "${PIPESTATUS[0]}"
+  return "$status"
+}
+# In a process group of its own (`set -m`), so that all of it can be stopped.
+set -m
+{ both 2>&1 | tee "$out"; } </dev/null &
+running=$!
+set +m
+code=0
+wait "$running" || code=$?
+running=''
+exit "$code"

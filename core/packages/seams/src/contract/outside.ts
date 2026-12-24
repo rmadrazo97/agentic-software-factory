@@ -78,6 +78,21 @@ export async function expectUnreachable(
   await answersRoot('after');
 }
 
+/**
+ * The same for a second sandbox. It must reach the one place it may, `allowed` (its proxy): one in
+ * which no command runs at all reaches nothing either. Asked before the first try and after the last.
+ */
+export async function expectSecondUnreachable(
+  addr: SandboxAddress,
+  second: Connects,
+  allowed: HostPort,
+  root: Connects = connectsFromHere,
+): Promise<void> {
+  expect(await second(allowed), 'a second sandbox → its proxy, before').toBe(true);
+  await expectUnreachable('a second sandbox', addr, second, root);
+  expect(await second(allowed), 'a second sandbox → its proxy, after').toBe(true);
+}
+
 /** From this process, which the real suite runs as root on the host. */
 export function connectsFromHere(to: HostPort): Promise<boolean> {
   return new Promise((resolve) => {
