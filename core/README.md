@@ -1585,18 +1585,20 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
      come up all the same;
    - a drop-in for `docker.service`: before each start Docker checks that the file is whole, loads it
      and asks for each table by name, and **does not start if any of that fails**. Neither does E2B
-     then, nor any other container of this host.
+     then, nor any other container of this host. `journalctl -u docker` then says to run `install`.
 
-   So install Docker first, as `docker.service` (not the snap). Nothing here restarts Docker. `check`
-   fails when a file is missing or changed, the unit is disabled, or a boot would load other rules
-   than the ones in place. It has systemd read its files again first (`systemctl daemon-reload`), as a
-   boot does.
+   So install Docker first, as `docker.service` (not the snap). Nothing here restarts Docker.
+   `check` fails when a file is missing or changed, the unit is disabled, a boot would load other
+   rules than the ones in place, or another drop-in of `docker.service` runs an `ExecStartPre` after
+   ours, which could flush the tables (it names that file). It has systemd read its files again
+   first (`systemctl daemon-reload`), as a boot does.
 
    Docker being down is not E2B being down in two cases. With Docker's `live-restore`, and after
    `dockerd` crashes, containers keep running without it, with whatever tables are loaded then. Keep
    `live-restore` off on this host (it is off unless `/etc/docker/daemon.json` turns it on); `check`
-   fails when a running Docker has it on. To turn it off, take it out of that file and restart Docker
-   (a reload is not enough), then start E2B again: `docker compose up -d --wait` in your Embed folder.
+   fails when a running Docker has it on, or that file turns it on for the next start. To turn it
+   off, take it out of that file and restart Docker (a reload is not enough), then start E2B again:
+   `docker compose up -d --wait` in your Embed folder.
 
    **Try it once on the real host**, when no run is live. It was tried by rebooting a virtual machine
    with a stand-in for E2B, never a real host with E2B on it. Start on this host:

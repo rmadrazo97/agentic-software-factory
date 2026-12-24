@@ -68,7 +68,7 @@ boot() {
     try {
       const rules = readFileSync(0, "utf8");
       const problems = (await (rules ? p[what](rules, { docker: docker === "need-docker" }) : p[what]())) ?? [];
-      for (const why of problems) console.error("envoy-firewall: NOT kept for a boot: " + why);
+      for (const why of problems) console.error("envoy-firewall: " + why);
       process.exit(problems.length === 0 ? 0 : 1);
     } catch (e) { console.error("envoy-firewall: " + what + ": " + e.message); process.exit(1); }
   ' "$dist" "$@"
@@ -158,6 +158,8 @@ case $cmd in
     printf '%s\n' "$rules" | boot installBoot
     printf '%s\n' "$rules" | boot bootProblems "${need_docker[@]}"
     echo "envoy-firewall: kept for the next boot: loaded before the network, and before each start of Docker"
+    # The tables are kept with it on too, so it does not fail the install; `check` does fail.
+    if [ -n "$listen_host" ]; then printf '%s\n' "$rules" | boot liveRestoreProblems || true; fi
     ;;
   check)
     [ "$(id -u)" -eq 0 ] || die "check needs root (it connects as uid $uid)"
@@ -180,6 +182,7 @@ case $cmd in
     ' "$dist" "$uid" "$gid" "$resolv"
     if on_host; then
       printf '%s\n' "$rules" | boot bootProblems "${need_docker[@]}"
+      if [ -n "$listen_host" ]; then printf '%s\n' "$rules" | boot liveRestoreProblems; fi
       echo "envoy-firewall: ok: a boot loads the same tables before the network is up, and Docker does not start without them"
     else
       echo "envoy-firewall: note: $not_kept"
