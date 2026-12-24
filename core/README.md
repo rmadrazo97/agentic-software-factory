@@ -1457,6 +1457,9 @@ deploy:
                                              # every create then probes it from inside (refused if it answers)
 ```
 
+`10.0.0.1` is only an example: for `listenHost` pick an address that nothing else on the host's
+networks has, above all not its gateway, or the host loses its network.
+
 **Give this host to nothing else.** E2B Embed trusts everyone on its host: its port 5008 is a control
 API with no login that starts and kills microVMs, and as installed it answers on every address. So:
 - Keep other users, other services and other containers off the host.
@@ -1713,10 +1716,12 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    ```
    It needs the host tables of §8.4 step 4: three of its cases connect to a microVM from outside, as
    a user of the host that is not root, from a container on Docker's bridge and from another machine
-   (a network namespace; both it and a second one behind the host are taken down again), and each must be refused. Docker may pull the
-   container's image, one that E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
-   E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
-   skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
+   (a network namespace; both it and a second one behind the host are taken down again), and each must
+   be refused. After a `kill -9` of the command they stay until the next run; take them away with
+   `sudo scripts/conformance-host/outside-clean.sh`. Docker may pull the container's image, one that
+   E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and
+   `egressContract` on real E2B behind real Envoy, all with `boundary: 'real'`, and passes only with
+   **no failed and no skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
    Every case that failed or did not run is named above the counts. It cannot pass yet: Envoy does
    not carry the model and MCP rules (spikes T-1 and ID-1), so seven `proxyContract` cases do not run.
 

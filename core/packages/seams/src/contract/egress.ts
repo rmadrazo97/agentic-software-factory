@@ -26,7 +26,14 @@ import type {
   SandboxHandle,
 } from '../types.js';
 import { type ContractUpstreams, type HostPort, hostPortOf, startUpstreams } from './net.js';
-import { expectCanConnect, expectUnreachable, OUTSIDE, type OutsideVantages, type SandboxAddress } from './outside.js';
+import {
+  expectCanConnect,
+  expectSecondUnreachable,
+  expectUnreachable,
+  OUTSIDE,
+  type OutsideVantages,
+  type SandboxAddress,
+} from './outside.js';
 import { contractPlan, PROXY_CONTRACT_NAMES } from './proxy.js';
 
 /** Where the boundary group probes (the KVM host's real addresses in wave D). */
@@ -203,7 +210,7 @@ export function egressContract(name: string, make: (up: ContractUpstreams) => Pr
         const addr = await address();
         const second = await create(proxy.sandbox);
         try {
-          await expectUnreachable('a second sandbox', addr, (to) => tcpFromInside(to, second));
+          await expectSecondUnreachable(addr, (to) => tcpFromInside(to, second), inside());
         } finally {
           await env.sandbox.destroy(second);
         }
