@@ -158,6 +158,34 @@ describe('template/asf-lockdown', () => {
       'iptables -A OUTPUT -p tcp -d "$ip" --dport "$port" -j ACCEPT',
     ]);
   });
+  it('closes the way to envd over loopback, ahead of what lets loopback through', () => {
+    const rule = '"$t" -A OUTPUT -o lo -p tcp --dport "$envd_port" -j DROP';
+    expect(body.indexOf(rule)).toBeGreaterThan(-1);
+    expect(body.indexOf(rule)).toBeLessThan(body.indexOf('"$t" -A OUTPUT -o lo -j ACCEPT'));
+  });
+  it('the search for file capabilities: an error is an answer too, a file that went away is none', () => {
+    const search = /^caps=\$\(find \/ -xdev -ignore_readdir_race[\s\S]*?\n(?=\[)/m.exec(body)?.[0] ?? 'exit 9';
+    const dir = mkdtempSync(join(tmpdir(), 'asf-caps-'));
+    const found = (out: string, err: string, code = 0) => {
+      writeFileSync(join(dir, 'find'), `#!/bin/sh\nprintf '${out}'\nprintf '${err}' >&2\nexit ${code}\n`, {
+        mode: 0o755,
+      });
+      return execFileSync('bash', ['-c', `set -euo pipefail\n${search}printf '%s' "$caps"`], {
+        env: { PATH: `${dir}:/usr/bin:/bin` },
+        encoding: 'utf8',
+      });
+    };
+    try {
+      const failed = (why: string) => `Failed to get capabilities of file \`/a b\` (${why})\\n`.replaceAll('`', '"');
+      expect(found('', '')).toBe('');
+      expect(found('', failed('No such file or directory'))).toBe('');
+      expect(found('', failed('Operation not permitted'))).toContain('Operation not permitted');
+      expect(found('/bin/x cap_setuid=ep\\n', failed('No such file or directory'))).toBe('/bin/x cap_setuid=ep');
+      expect(found('', '', 1)).toContain('the search failed');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('removes the resolver and installs the CA', () => {
     expect(body).toContain('rm -f /etc/resolv.conf');
     expect(body).toContain('update-ca-certificates');
