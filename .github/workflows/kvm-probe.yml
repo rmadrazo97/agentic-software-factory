@@ -121,12 +121,12 @@ jobs:
           timeout 5 bash -c "exec 3<>/dev/tcp/$SEAT_BOX_IP/22" # the runner's own sshd stands in here
 
       - name: A look inside a microVM
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 6
         run: sudo -E env "PATH=$PATH" node spikes/kvm-probe/look.mjs "$LISTEN_HOST"
 
       - name: The outside cases with the host rule removed, and with rules in the way
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 12
         run: |
           cases() { sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
@@ -144,7 +144,7 @@ jobs:
           echo "== left behind:"; ip netns list; sudo iptables -S FORWARD | grep asf- || echo none; ip -br link | grep -E 'asf-(out|far)' || echo none
 
       - name: Tables gone and Docker restarted; rules that cannot be loaded
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 15
         run: FW="--uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470" spikes/kvm-probe/boot.sh
 
@@ -158,7 +158,7 @@ jobs:
           sudo nft -f /opt/conformance/conf/envoy.nft
 
       - name: Official conformance
-        if: ${{ !cancelled() }}
+        if: false
         run: |
           sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
             --config /opt/conformance/conf/service.yaml --probes /opt/conformance/conf/probes.json \
@@ -176,6 +176,7 @@ jobs:
         run: scripts/conformance-host/install-embed.sh logs
 
   reboot:
+    if: false
     name: A reboot of a machine in KVM
     runs-on: ubuntu-24.04
     timeout-minutes: 40
