@@ -1,6 +1,6 @@
 // The conformance scripts' refusals, on the scripts themselves with stand-in commands on PATH: what
 // must never touch a host that has E2B or a deployment's files, and what must never print PASSED.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -116,8 +116,8 @@ describe('config.mjs', () => {
 });
 
 describe('conformance.sh', () => {
-  /** A run where every case passes and vitest exits with `code`. */
-  const conformance = (code: number, last = `exit ${code}`) => {
+  /** The command of a run where every case passes, and vitest ends with `last`. */
+  const command = (last: string) => {
     for (const cmd of ['ip', 'iptables']) stub(cmd, `echo "${cmd} $*" >>"${dir}/cleaned"\nexit 1`);
     const report = {
       numPassedTests: 2,
@@ -131,10 +131,11 @@ describe('conformance.sh', () => {
     stub('pnpm', `for a; do case $a in --outputFile.json=*) cp "${dir}/report.json" "\${a#*=}" ;; esac; done\n${last}`);
     writeFileSync(join(dir, 'c'), '');
     const files = ['--config', join(dir, 'c'), '--probes', join(dir, 'c'), '--out', join(dir, 'out.txt')];
-    return run('bash', [join(scripts, 'conformance.sh'), '--adapter', 'e2b', '--proxy', 'envoy', ...files], {
-      ENVOY_BIN: '/nonexistent/envoy',
-    });
+    return [join(scripts, 'conformance.sh'), '--adapter', 'e2b', '--proxy', 'envoy', ...files];
   };
+  const ENVOY_BIN = '/nonexistent/envoy';
+  /** That run, where vitest exits with `code`. */
+  const conformance = (code: number) => run('bash', command(`exit ${code}`), { ENVOY_BIN });
 
   it('passes when every case passed and vitest ended well', () => {
     const r = conformance(0);
@@ -151,15 +152,10 @@ describe('conformance.sh', () => {
     expect(r.code).toBe(1);
   });
 
-  it('takes the stand-in for another machine away at its end, also when it is ended half way', () => {
-    const cleaned = () => {
-      const did = readFileSync(join(dir, 'cleaned'), 'utf8');
-      rmSync(join(dir, 'cleaned'));
-      return did;
-    };
+  it('takes the stand-in for another machine away at its end', () => {
     // Every command of the clean-up fails here (there is nothing to take away): the result stands.
     expect(conformance(0).code).toBe(0);
-    const all = cleaned();
+    const all = readFileSync(join(dir, 'cleaned'), 'utf8');
     for (const what of [
       'ip netns del asf-outside',
       'ip netns del asf-beyond',
@@ -167,9 +163,49 @@ describe('conformance.sh', () => {
       'iptables -D FORWARD',
     ])
       expect(all).toContain(what);
-    // `$PPID` of the suite's command is the subshell that runs it; its parent is the script.
-    const r = conformance(0, 'kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d " ")"\nsleep 1');
-    expect(r.code).not.toBe(0);
-    expect(cleaned()).toBe(all);
+  });
+
+  it.each([
+    ['', 'SIGTERM', 143],
+    ['', 'SIGINT', 130],
+    ["trap '' TERM", 'SIGTERM', 143],
+  ] as const)(
+    'ended half way it stops the suite first, then cleans (%s %s)',
+    async (ignores, signal, code) => {
+      const log = join(dir, 'cleaned');
+      // A suite that goes on setting things up, from a process of its own, as vitest's workers are.
+      const args = command(`${ignores}\n(while :; do echo set-up >>"${log}"; sleep 0.05; done) &\nwait`);
+      const p = spawn('bash', args, {
+        env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, ENVOY_BIN },
+        stdio: 'ignore',
+      });
+      const ended = new Promise((resolve) => p.once('exit', resolve));
+      await expect.poll(() => existsSync(log), { timeout: 10_000 }).toBe(true);
+      p.kill(signal);
+      expect(await ended).toBe(code);
+      const did = readFileSync(log, 'utf8');
+      // Nothing is set up after the clean-up began, nor later.
+      const lines = did.trimEnd().split('\n');
+      const cleaning = lines.slice(lines.findIndex((l) => l !== 'set-up'));
+      expect(cleaning[0]).toContain('iptables -D FORWARD');
+      expect(cleaning).not.toContain('set-up');
+      expect(cleaning.at(-1)).toBe('ip netns del asf-beyond');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(readFileSync(log, 'utf8')).toBe(did);
+    },
+    20_000,
+  );
+});
+
+describe('outside-clean.sh', () => {
+  it('without root it takes nothing away, and says so', () => {
+    for (const cmd of ['ip', 'iptables']) stub(cmd, `echo "${cmd} $*" >>"${dir}/cleaned"`);
+    const clean = () => run('bash', [join(scripts, 'conformance-host/outside-clean.sh')]);
+    stub('id', 'echo 1000');
+    expect(clean()).toEqual({ code: 1, out: 'outside-clean: run as root: nothing was taken away\n' });
+    expect(existsSync(join(dir, 'cleaned'))).toBe(false);
+    stub('id', 'echo 0');
+    expect(clean()).toEqual({ code: 0, out: '' });
+    expect(existsSync(join(dir, 'cleaned'))).toBe(true);
   });
 });

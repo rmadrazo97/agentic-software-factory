@@ -40,9 +40,14 @@ describe('expectSecondUnreachable', () => {
     await expectSecondUnreachable(addr, async (to) => to === allowed, allowed, daemonOnly);
   });
   it('fails when no command of the second works, or it reaches the first', async () => {
-    await expect(expectSecondUnreachable(addr, nothing, allowed, daemonOnly)).rejects.toThrow('→ its proxy');
+    await expect(expectSecondUnreachable(addr, nothing, allowed, daemonOnly)).rejects.toThrow('its proxy, before');
     const all: Connects = async () => true;
     await expect(expectSecondUnreachable(addr, all, allowed, daemonOnly)).rejects.toThrow('second sandbox → 22');
+  });
+  it('fails when the second stops working before the last try', async () => {
+    let tries = 0;
+    const breaks: Connects = async (to) => to === allowed && ++tries === 1;
+    await expect(expectSecondUnreachable(addr, breaks, allowed, daemonOnly)).rejects.toThrow('its proxy, after');
   });
 });
 
