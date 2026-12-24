@@ -120,6 +120,11 @@ jobs:
           test "$(grep -c '^listening' /tmp/listeners.log)" = 6
           timeout 5 bash -c "exec 3<>/dev/tcp/$SEAT_BOX_IP/22" # the runner's own sshd stands in here
 
+      - name: A look inside a microVM
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: sudo -E env "PATH=$PATH" node spikes/kvm-probe/look.mjs "$LISTEN_HOST"
+
       - name: The outside cases with the host rule removed, and with rules in the way
         if: ${{ !cancelled() }}
         timeout-minutes: 12

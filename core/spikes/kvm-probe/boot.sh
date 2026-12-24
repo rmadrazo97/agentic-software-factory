@@ -51,6 +51,11 @@ is fw install "${opts[@]}"; say $? "install"
 sudo systemctl reset-failed docker.service docker.socket; sudo systemctl start docker; say $? "Docker starts"
 healthy; say $? "E2B came up by itself"
 
+echo "== 3b. a dormant table; a late install and E2B restarted"
+sudo nft add table inet asf_sandbox_guard '{ flags dormant; }'; fw check "${opts[@]}" 2>&1 | tail -1; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails on a dormant table"
+is fw install "${opts[@]}"; is fw check "${opts[@]}"; say $? "install wakes it"
+fw install --uid 4999999999 --listen-host 10.0.0.1 --seat-port 7470 2>&1 | tail -1; is fw install --uid 4999999999 --listen-host 10.0.0.1 --seat-port 7470; [ $? != 0 ]; say $? "install with rules that cannot be made fails"
+
 echo "== 4. check notices; install without the microVM options refuses; remove"
 sudo systemctl disable --quiet asf-host-firewall; fw check "${opts[@]}" 2>&1 >/dev/null | tail -1; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails when the unit is disabled"
 sudo rm /etc/systemd/system/docker.service.d/asf-host-firewall.conf; sudo systemctl daemon-reload; fw check "${opts[@]}" 2>&1 >/dev/null; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails without the drop-in"
