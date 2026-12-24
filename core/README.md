@@ -1457,6 +1457,9 @@ deploy:
                                              # every create then probes it from inside (refused if it answers)
 ```
 
+`10.0.0.1` is only an example: for `listenHost` pick an address that nothing else on the host's
+networks has, above all not its gateway, or the host loses its network.
+
 **Give this host to nothing else.** E2B Embed trusts everyone on its host: its port 5008 is a control
 API with no login that starts and kills microVMs, and as installed it answers on every address. So:
 - Keep other users, other services and other containers off the host.
