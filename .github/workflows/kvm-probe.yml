@@ -148,6 +148,15 @@ jobs:
         timeout-minutes: 15
         run: FW="--uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470" spikes/kvm-probe/boot.sh
 
+      - name: A connection from before the install, and E2B restarted
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: |
+          sudo -E env "PATH=$PATH" INSTALL="scripts/envoy-firewall.sh install --uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470 >/dev/null" \
+            node spikes/kvm-probe/late.mjs "$LISTEN_HOST"
+          (cd "$EMBED_DIR" && docker compose --progress quiet up -d --wait)
+          sudo nft -f /opt/conformance/conf/envoy.nft
+
       - name: Official conformance
         if: ${{ !cancelled() }}
         run: |

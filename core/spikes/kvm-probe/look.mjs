@@ -15,16 +15,23 @@ await show('mounts as built', 'findmnt -rno TARGET,FSTYPE,OPTIONS');
 await show('who listens', 'ss -ltnp 2>/dev/null || cat /proc/net/tcp /proc/net/tcp6');
 await show('getcap on a missing file, a folder, proc', 'getcap /nope; echo "exit $?"; getcap /proc/1/status; echo "exit $?"; getcap /dev/null; echo "exit $?"; getcap /sys/kernel/mm; echo "exit $?"');
 const r = await run(vm.conn, 'root', LOCKDOWN_BIN, [ip, '40080', ca], 60_000);
-console.log(`lockdown exit ${r.code}`);
-await show('mounts after the lockdown', 'findmnt -rno TARGET,FSTYPE,OPTIONS | awk \'$3 !~ /(^|,)nosuid(,|$)/\'');
-await show('the run user can mount or make namespaces', 'unshare -Urm true && echo userns; cat /proc/sys/user/max_user_namespaces /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null; ls -l /dev/fuse', 'asf');
-const ask = 'for p in /health /metrics /envs "/files?path=/etc/hostname"; do printf "%s " "$p"; curl -s -m 3 -o /dev/null -w "%{http_code}\\n" "http://127.0.0.1:49983$p"; done';
-await show('envd from inside, the run user', ask, 'asf');
-await show('connections to envd over loopback in 20 s of idling', 'for i in $(seq 100); do ss -Htn state all "( dport = :49983 or sport = :49983 )" 2>/dev/null | grep 127.0.0 ; sleep 0.2; done | sort | uniq -c');
-await show('the owner rule', `iptables -I OUTPUT 1 -o lo -p tcp --dport 49983 -m owner ! --uid-owner 0 -j REJECT --reject-with tcp-reset; echo "v4 $?"
-ip6tables -I OUTPUT 1 -o lo -p tcp --dport 49983 -m owner ! --uid-owner 0 -j REJECT --reject-with tcp-reset; echo "v6 $?"`);
-await show('envd from inside after it, the run user', ask, 'asf');
-await show('envd from inside after it, root', ask);
-await show('the address of its own interface, the run user', 'a=$(hostname -I | cut -d" " -f1); echo "$a"; timeout 3 bash -c "exec 3<>/dev/tcp/$a/49983" && echo open || echo closed; timeout 3 bash -c "exec 3<>/dev/tcp/::1/49983" && echo open6 || echo closed6', 'asf');
+console.log(`lockdown exit ${r.code} ${r.out.split('\n').filter((l) => l.includes('refused')).join(' ')}`);
+await show('the rule for loopback', 'iptables -S OUTPUT; ip6tables -S OUTPUT');
+const ask = 'for a in 127.0.0.1 "[::1]" 169.254.0.21; do printf "%s " "$a"; curl -g -s -m 2 -o /dev/null -w "%{http_code}\\n" "http://$a:49983/health"; done; true';
+await show('envd from inside, the run user (000: no answer)', ask, 'asf');
+await show('envd from inside, root', ask);
+await show('another loopback port, the run user', 'python3 --version 2>&1; (exec 3<>/dev/tcp/127.0.0.1/111) && echo open', 'asf');
+await show('packets the rule dropped after 30 s without us', 'iptables -Z OUTPUT; ip6tables -Z OUTPUT; sleep 30; iptables -nvxL OUTPUT | grep 49983; ip6tables -nvxL OUTPUT | grep 49983');
 await kill(vm.id);
+// Errors of getcap: a stand-in that says what the real one says of a file it may not read.
+for (const [what, prep] of [
+  ['getcap cannot read a file', `mv "$(command -v getcap)" /usr/sbin/getcap.real; printf '#!/bin/sh\necho "/usr/bin/x (Operation not permitted)" >&2\n' >/usr/sbin/getcap; chmod 755 /usr/sbin/getcap`],
+  ['a file went away', `mv "$(command -v getcap)" /usr/sbin/getcap.real; printf '#!/bin/sh\necho "/usr/bin/x (No such file or directory)" >&2\n' >/usr/sbin/getcap; chmod 755 /usr/sbin/getcap`],
+]) {
+  const v = await create(t.templateID, ip);
+  await sh(v.conn, prep);
+  const q = await run(v.conn, 'root', LOCKDOWN_BIN, [ip, '40080', ca], 60_000);
+  console.log(`caps, ${what}: lockdown exit ${q.code} ${q.out.split('\n').filter((l) => l.includes('refused')).join(' ')}`);
+  await kill(v.id);
+}
 process.exit(0);

@@ -14,6 +14,7 @@ open_ports() { sudo ss -ltnH | grep -cE ':(3000|3002|5007|5008|5009|5010) '; }
 healthy() { for _ in $(seq 120); do is curl -sf -m 2 http://127.0.0.1:3000/health && return 0; sleep 1; done; return 1; }
 
 echo "== 0. as installed"
+is fw install "${opts[@]}"
 sudo systemd-analyze verify asf-host-firewall.service docker.service; say $? "systemd-analyze verify"
 fw check "${opts[@]}" | tee /tmp/check0; [ "$(grep -c 'envoy-firewall: ok' /tmp/check0)" = 4 ]; say $? "check says ok four times"
 systemctl show docker.service -p ExecStartPre -p Wants -p After | tr ' ' '\n' | grep -E 'asf-host|argv'
