@@ -44,6 +44,7 @@ export {
   type SeenRequest,
   startUpstreams,
 } from './net.js';
+export type { ForwardedVantage, OutsideVantage, OutsideVantages, SandboxAddress } from './outside.js';
 export { listLocalProcesses } from './processes.js';
 export {
   contractPlan,

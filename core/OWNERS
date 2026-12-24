@@ -88,6 +88,7 @@ packages/service/src/reaper/**                  V6-9    full
 Dockerfile                                      V6-11   full
 compose.yaml                                    V6-11   full
 Dockerfile.dockerignore                         V6-11   full
+packages/service/src/testing/outside.ts         V6-11   full
 scripts/envoy-firewall.sh                       V6-11   full
 scripts/conformance.sh                          V6-11   full
 scripts/conformance-host/**                     V6-11   full

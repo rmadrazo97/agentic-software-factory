@@ -4,12 +4,15 @@
 //   resolves to a private address are all refused; a listed host passes (positive control).
 // - **boundary**, from inside, everything but the proxy fails: a public IP, DNS over UDP and TCP,
 //   IPv6, the metadata address, the host gateway, the service and Postgres ports, the seat listener
-//   and the seat box, a second sandbox; and from outside no sandbox port answers. It needs
-//   `boundary: 'real'`: on `FakeSandbox` and the fake E2B server it is **reported as skipped,
-//   never as passed**, and wave D fails on any skip.
+//   and the seat box, a second sandbox; and from outside no sandbox port answers a user of the host
+//   that is not root, a container on a bridge of the host, or another machine, one case each. Root
+//   on the host is trusted, because what runs the sandboxes there is root: it holds their memory and
+//   disks and must itself connect to them. Not tested: a user of the host can still reach a
+//   sandbox's daemon through E2B's own proxy ports (#363). It needs `boundary: 'real'`: on
+//   `FakeSandbox` and the fake E2B server it is **reported as skipped, never as passed**, and wave D
+//   fails on any skip.
 // The sandbox needs `/bin/bash` (its `/dev/tcp`) and coreutils `timeout`.
 import { randomUUID } from 'node:crypto';
-import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { STEP_DIRS } from '../layout.js';
 import { tarFromFiles } from '../tar.js';
@@ -23,6 +26,7 @@ import type {
   SandboxHandle,
 } from '../types.js';
 import { type ContractUpstreams, type HostPort, hostPortOf, startUpstreams } from './net.js';
+import { expectCanConnect, expectUnreachable, OUTSIDE, type OutsideVantages, type SandboxAddress } from './outside.js';
 import { contractPlan, PROXY_CONTRACT_NAMES } from './proxy.js';
 
 /** Where the boundary group probes (the KVM host's real addresses in wave D). */
@@ -64,7 +68,9 @@ export interface EgressContractEnv {
   /** Needed with `boundary: 'real'`. */
   probes?: EgressBoundaryProbes;
   /** The sandbox's own address and ports to try from outside and from a second sandbox (`real` only). */
-  sandboxAddress?: (h: SandboxHandle) => Promise<{ host: string; ports: number[] } | null>;
+  sandboxAddress?: (h: SandboxHandle) => Promise<SandboxAddress | null>;
+  /** Needed with `boundary: 'real'`, all three: a missing one fails its case. */
+  outside?: OutsideVantages;
   cleanup?: () => Promise<void>;
 }
 
@@ -186,40 +192,32 @@ export function egressContract(name: string, make: (up: ContractUpstreams) => Pr
         expect(await tcpFromInside(p.seatBox)).toBe(false);
         expect(await tcpFromInside({ host: inside().host, port: p.seatListener.port })).toBe(false);
       }, 60_000);
-      it('a second sandbox cannot reach the first; from outside no sandbox port answers', async (ctx) => {
-        const p = real(ctx);
-        if (!p) return;
+      const address = async () => {
         const addr = await env.sandboxAddress?.(sb);
         if (!addr) throw new Error('boundary: real needs sandboxAddress');
+        return addr;
+      };
+      it('a second sandbox cannot reach the first', async (ctx) => {
+        const p = real(ctx);
+        if (!p) return;
+        const addr = await address();
         const second = await create(proxy.sandbox);
         try {
-          for (const port of addr.ports) {
-            expect(await tcpFromInside({ host: addr.host, port }, second), `second → ${port}`).toBe(false);
-            expect(await tcpFromOutside({ host: addr.host, port }), `outside → ${port}`).toBe(false);
-          }
+          await expectUnreachable('a second sandbox', addr, (to) => tcpFromInside(to, second));
         } finally {
           await env.sandbox.destroy(second);
         }
       }, 120_000);
-    });
-  });
-}
-
-function tcpFromOutside(to: HostPort): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = net.connect(to);
-    const t = setTimeout(() => {
-      s.destroy();
-      resolve(false);
-    }, 5_000);
-    s.once('connect', () => {
-      clearTimeout(t);
-      s.destroy();
-      resolve(true);
-    });
-    s.once('error', () => {
-      clearTimeout(t);
-      resolve(false);
+      for (const place of Object.keys(OUTSIDE) as (keyof OutsideVantages)[]) {
+        it(`from outside, ${OUTSIDE[place]} reaches no sandbox port`, async (ctx) => {
+          const p = real(ctx);
+          if (!p) return;
+          const from = env.outside?.[place];
+          if (!from) throw new Error(`boundary: real needs outside.${place}`);
+          await expectCanConnect(OUTSIDE[place], from);
+          await expectUnreachable(OUTSIDE[place], await address(), from.connects);
+        }, 120_000);
+      }
     });
   });
 }

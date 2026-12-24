@@ -1694,7 +1694,10 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    sudo -E env "PATH=$PATH" ENVOY_BIN=/opt/asf/envoy/1.34.1/envoy \
      pnpm conformance --adapter e2b --proxy envoy --config ~/.config/asf/service.yaml --probes probes.json
    ```
-   It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
+   It needs the host tables of §8.4 step 4: three of its cases connect to a microVM from outside, as
+   a user of the host that is not root, from a container on Docker's bridge and from another machine
+   (a network namespace; both it and a second one behind the host are taken down again), and each must be refused. Docker may pull the
+   container's image, one that E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
    E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
    skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
    Every case that failed or did not run is named above the counts. It cannot pass yet: Envoy does
