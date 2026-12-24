@@ -71,10 +71,10 @@ export class MicroVmWatch {
     return this.real(input, init);
   };
 
-  /** For `egressContract`: the address, and the ports E2B's own guest listens on (ssh, envd). */
-  sandboxAddress(sandboxId: string): { host: string; ports: number[] } | null {
+  /** For `egressContract`: the address, and what E2B's own guest listens on (ssh, rpcbind, envd). */
+  sandboxAddress(sandboxId: string): { host: string; ports: number[]; daemon: number } | null {
     const host = this.addressOf(sandboxId);
-    return host === null ? null : { host, ports: [22, ENVD_PORT] };
+    return host === null ? null : { host, ports: [22, 111, ENVD_PORT], daemon: ENVD_PORT };
   }
 
   private up(id: string): 'located' | 'gone' | 'unknown' {

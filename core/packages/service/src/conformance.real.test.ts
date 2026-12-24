@@ -22,6 +22,7 @@ import {
 } from '@asf/seams/contract';
 import { describe, it } from 'vitest';
 import { loadServiceConfig } from './config.js';
+import { outsideVantages } from './testing/outside.js';
 import { conformanceAdapters } from './wiring.js';
 
 const configPath = process.env.ASF_CONFORMANCE_CONFIG;
@@ -62,14 +63,19 @@ if (!configPath || !probesPath) {
   // that waits out a dropped reply again (30.5 s and more, before #354) must fail here.
   sandboxContract('e2b (real)', e2bReal, { createLimitMs: 15_000 });
 
-  egressContract('e2b + envoy (real)', async () => ({
-    sandbox,
-    proxy,
-    boundary: 'real',
-    probes,
-    sandboxAddress: async (h) => watch.sandboxAddress(h.id),
-    cleanup: async () => {
-      for (const h of started) await proxy.stop(h).catch(() => undefined);
-    },
-  }));
+  egressContract('e2b + envoy (real)', async () => {
+    const outside = await outsideVantages();
+    return {
+      sandbox,
+      proxy,
+      boundary: 'real',
+      probes,
+      outside,
+      sandboxAddress: async (h) => watch.sandboxAddress(h.id),
+      cleanup: async () => {
+        for (const h of started) await proxy.stop(h).catch(() => undefined);
+        await outside.close();
+      },
+    };
+  });
 }
