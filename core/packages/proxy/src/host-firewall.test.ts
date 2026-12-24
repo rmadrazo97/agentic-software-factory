@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -267,6 +268,43 @@ describe('nftTableProblems (review m4: a stale or partial table fails the check)
     expect(nftTableProblems({ nftables: [] }, fw)).toEqual(['no chain envoy_out in table asf_envoy_egress']);
     expect(nftTableProblems('not json', fw)).toEqual(['the listing is not nft JSON']);
   });
+
+  it('a table with any flag: a dormant one lists every rule and applies none', () => {
+    const whole = listing(990, ['1.1.1.1']) as { nftables: unknown[] };
+    const table = (extra: object) => ({
+      nftables: [{ table: { family: 'inet', name: 'asf_envoy_egress', handle: 1, ...extra } }, ...whole.nftables],
+    });
+    expect(nftTableProblems(table({}), fw)).toEqual([]);
+    // nft 1.0.6 prints the table's own name there.
+    for (const flags of [['dormant'], 'dormant', 'asf_envoy_egress', null])
+      expect(nftTableProblems(table({ flags }), fw), JSON.stringify(flags)).toHaveLength(1);
+  });
+});
+
+describe('scripts/envoy-firewall.sh', () => {
+  it('install and check stop when the rules cannot be made, before nft runs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'asf-fw-'));
+    try {
+      const ran = join(dir, 'ran');
+      await writeFile(join(dir, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
+      await writeFile(join(dir, 'nft'), `#!/bin/sh\necho x >>'${ran}'\n`, { mode: 0o755 });
+      await writeFile(join(dir, 'resolv.conf'), 'nameserver 192.0.2.53\n');
+      const script = fileURLToPath(new URL('../../../scripts/envoy-firewall.sh', import.meta.url));
+      for (const cmd of ['install', 'check']) {
+        const r = spawnSync('bash', [script, cmd, '--uid', '4999999999', '--resolv-conf', join(dir, 'resolv.conf')], {
+          env: { PATH: `${dir}:${process.env.PATH}` },
+          encoding: 'utf8',
+          timeout: 30_000,
+        });
+        expect(r.stderr, cmd).toContain('HostFirewallRefused');
+        expect(r.status, cmd).not.toBe(0);
+        expect(r.stdout, cmd).toBe('');
+        expect(existsSync(ran), cmd).toBe(false);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.skipIf(!canNetns)('checkHostFirewallTable in the kernel (a throwaway network namespace; root, nft)', () => {
@@ -288,9 +326,11 @@ const listed = JSON.parse(spawnSync('nft', ['-j', '-a', 'list', 'table', 'inet',
 const last = listed.nftables.filter((i) => i.rule).at(-2).rule.handle;
 spawnSync('nft', ['delete', 'rule', 'inet', 'asf_envoy_egress', 'envoy_out', 'handle', String(last)]);
 const partial = await checkHostFirewallTable(input);
+spawnSync('nft', ['add', 'table', 'inet', 'asf_envoy_egress', '{ flags dormant; }']);
+const dormant = await checkHostFirewallTable(input);
 spawnSync('nft', ['delete', 'table', 'inet', 'asf_envoy_egress']);
 const none = await checkHostFirewallTable(input);
-process.stdout.write(JSON.stringify({ whole, otherResolvers, partial, none }));
+process.stdout.write(JSON.stringify({ whole, otherResolvers, partial, dormant, none }));
 `,
       );
       const r = spawnSync(
@@ -312,6 +352,8 @@ process.stdout.write(JSON.stringify({ whole, otherResolvers, partial, none }));
       expect(out.whole).toEqual({ ok: true });
       expect(out.otherResolvers).toMatchObject({ ok: false });
       expect(out.partial).toMatchObject({ ok: false });
+      expect(out.partial.reason).not.toContain('flags');
+      expect(out.dormant.reason).toContain('has flags');
       expect(out.none).toMatchObject({ ok: false });
     } finally {
       await rm(dir, { recursive: true, force: true });
