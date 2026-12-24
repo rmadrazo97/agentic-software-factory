@@ -31,7 +31,15 @@ export {
   genericSecretSds,
   leafSds,
 } from './envoy-runner.js';
-export { BOOT_UNIT, bootFiles, bootProblems, installBoot, NFT, removeBoot } from './firewall-boot.js';
+export {
+  BOOT_UNIT,
+  bootFiles,
+  bootProblems,
+  installBoot,
+  liveRestoreProblems,
+  NFT,
+  removeBoot,
+} from './firewall-boot.js';
 export {
   checkHostFirewallTable,
   checkSandboxFirewallTable,

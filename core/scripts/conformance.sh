@@ -44,8 +44,7 @@ out=${out:-"$core_dir/spikes/s6/conformance-$(date -u +%Y-%m-%d).txt"}
 mkdir -p "$(dirname "$out")"
 
 tmp=$(mktemp -d)
-# A suite that was killed leaves its stand-in for another machine on this host.
-trap 'rm -rf "$tmp"; "$core_dir/scripts/conformance-host/outside-clean.sh"' EXIT
+trap 'rm -rf "$tmp"' EXIT
 
 # One vitest run; its JSON report is checked for failed, skipped and todo cases, and its exit code
 # too: a hook that fails after the last case is in no count.

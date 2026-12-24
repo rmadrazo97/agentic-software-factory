@@ -2,7 +2,6 @@
 // `conformance.real.test.ts` only): a user that is not root, a container on Docker's bridge, and
 // another machine, which a network namespace stands in for. `close` leaves nothing behind.
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import type { ForwardedVantage, OutsideVantage, OutsideVantages } from '@asf/seams/contract';
 
 export interface Ran {
@@ -23,10 +22,15 @@ const CONNECT = 'exec 3<>"/dev/tcp/$0/$1"';
 const FAR = '198.18.255.6';
 const FAR_PORT = 8099;
 
-/** Takes all of the below away: also run by `scripts/conformance.sh`, for a suite that was killed. */
-export const CLEAN = fileURLToPath(new URL('../../../../scripts/conformance-host/outside-clean.sh', import.meta.url));
+/** Two namespaces, each behind an interface of its own and routed through the host. */
+const CLEAN = `
+iptables -D FORWARD -i asf-out0 -j ACCEPT
+iptables -D FORWARD -o asf-out0 -j ACCEPT
+ip netns pids asf-beyond | xargs -r kill
+for i in out far; do ip link del "asf-$i"0; done
+for n in outside beyond; do ip netns del "asf-$n"; done
+true`;
 /**
- * Two namespaces, each behind an interface of its own and routed through the host.
  * `asf-outside` is a machine on a network of this host. E2B lets the host's default interface
  * forward to its microVMs, so the same is allowed here, ahead of any rule that refuses: without it
  * Docker's own policy, or a rule of this host, would refuse the stand-in and hide what a real
@@ -34,7 +38,7 @@ export const CLEAN = fileURLToPath(new URL('../../../../scripts/conformance-host
  * nothing is allowed for it, so that it shows whether the host forwards for them at all.
  */
 const SET_UP = `
-/bin/bash "$2"
+{ ${CLEAN}; } >/dev/null 2>&1
 set -eu
 machine() { # <namespace> <interface> <the host's address> <its own>
   ip netns add "$1"
@@ -88,9 +92,9 @@ export async function outsideVantages(run: Run = real): Promise<OutsideVantages 
   if (gateway.code !== 0 || !gateway.stdout.trim()) throw failed('a container on the bridge', gateway);
 
   const close = async () => {
-    await run(['/bin/bash', CLEAN]);
+    await run(['/bin/bash', '-c', CLEAN]);
   };
-  const up = await run(['/bin/bash', '-c', SET_UP, 'set-up', process.execPath, CLEAN]);
+  const up = await run(['/bin/bash', '-c', SET_UP, 'set-up', process.execPath]);
   if (up.code !== 0) {
     await close();
     throw failed('another machine', up);

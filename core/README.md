@@ -1585,17 +1585,20 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
      come up all the same;
    - a drop-in for `docker.service`: before each start Docker checks that the file is whole, loads it
      and asks for each table by name, and **does not start if any of that fails**. Neither does E2B
-     then, nor any other container of this host.
+     then, nor any other container of this host. `journalctl -u docker` then says to run `install`.
 
-   So install Docker first, as `docker.service` (not the snap). Nothing here restarts Docker. `check`
-   fails when a file is missing or changed, the unit is disabled, or a boot would load other rules
-   than the ones in place. It has systemd read its files again first (`systemctl daemon-reload`), as a
-   boot does.
+   So install Docker first, as `docker.service` (not the snap). Nothing here restarts Docker.
+   `check` fails when a file is missing or changed, the unit is disabled, a boot would load other
+   rules than the ones in place, or another drop-in of `docker.service` runs an `ExecStartPre` after
+   ours, which could flush the tables (it names that file). It has systemd read its files again
+   first (`systemctl daemon-reload`), as a boot does.
 
    Docker being down is not E2B being down in two cases. With Docker's `live-restore`, and after
    `dockerd` crashes, containers keep running without it, with whatever tables are loaded then. Keep
    `live-restore` off on this host (it is off unless `/etc/docker/daemon.json` turns it on); `check`
-   fails when a running Docker has it on.
+   fails when a running Docker has it on, or that file turns it on for the next start. To turn it
+   off, take it out of that file and restart Docker (a reload is not enough), then start E2B again:
+   `docker compose up -d --wait` in your Embed folder.
 
    **Try it once on the real host**, when no run is live. It was tried by rebooting a virtual machine
    with a stand-in for E2B, never a real host with E2B on it. Start on this host:
@@ -1710,12 +1713,10 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    ```
    It needs the host tables of §8.4 step 4: three of its cases connect to a microVM from outside, as
    a user of the host that is not root, from a container on Docker's bridge and from another machine
-   (a network namespace; both it and a second one behind the host are taken down again), and each must
-   be refused. After a `kill -9` of the command they stay until the next run; take them away with
-   `sudo scripts/conformance-host/outside-clean.sh`. Docker may pull the container's image, one that
-   E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and
-   `egressContract` on real E2B behind real Envoy, all with `boundary: 'real'`, and passes only with
-   **no failed and no skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
+   (a network namespace; both it and a second one behind the host are taken down again), and each must be refused. Docker may pull the
+   container's image, one that E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
+   E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
+   skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
    Every case that failed or did not run is named above the counts. It cannot pass yet: Envoy does
    not carry the model and MCP rules (spikes T-1 and ID-1), so seven `proxyContract` cases do not run.
 

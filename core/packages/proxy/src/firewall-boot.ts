@@ -5,7 +5,8 @@
 // - a unit loads them before the network is up. If it fails, the network and ssh come up all the same;
 // - a drop-in makes Docker load them again before each start, and Docker does not start if that fails.
 //   So it also brings back tables that were flushed. It is a command and no `Requires=`: with that,
-//   stopping the unit would stop Docker, and a Docker restart would not run the unit again. It then asks for each table by name.
+//   stopping the unit would stop Docker, and a Docker restart would not run the unit again. It then
+//   asks for each table by name. Nothing may run after it: that could flush the tables again.
 // The rules name Envoy's user by number and interfaces by name, so neither has to exist yet.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,14 +19,23 @@ export const NFT = '/usr/sbin/nft';
 const RULES = '/etc/asf-host-firewall.nft';
 const SUM = '/etc/asf-host-firewall.sha256';
 const UNIT = `/etc/systemd/system/${BOOT_UNIT}`;
-const DROP_IN = '/etc/systemd/system/docker.service.d/asf-host-firewall.conf';
+// systemd reads the drop-ins of a unit by name, so this one comes after most others.
+const DROP_IN = '/etc/systemd/system/docker.service.d/zz-asf-host-firewall.conf';
+/** Its first name. Left behind by a `remove`, it would keep Docker down. */
+const OLD_DROP_IN = '/etc/systemd/system/docker.service.d/asf-host-firewall.conf';
+const DOCKER_CONFIG = '/etc/docker/daemon.json';
 const WHOLE = `/usr/bin/sha256sum --check --quiet ${SUM}`;
 const LOAD = `${NFT} -f ${RULES}`;
 
-/** What Docker runs before each start, in this order; the first that fails keeps it down. */
-export function beforeDocker(rules: string): string[] {
+/**
+ * What Docker runs before each start. The first part that fails keeps it down, and the journal says
+ * what to do about it. One command, so that nothing can come in between.
+ */
+export function beforeDocker(rules: string): string {
   const tables = new Set([...rules.matchAll(/^table inet (\w+)/gm)].map((m) => m[1]));
-  return [WHOLE, LOAD, ...[...tables].map((t) => `${NFT} list table inet ${t}`)];
+  const parts = [WHOLE, LOAD, ...[...tables].map((t) => `${NFT} list table inet ${t} >/dev/null`)];
+  const say = 'the host firewall is not loaded, so Docker does not start: run scripts/envoy-firewall.sh install';
+  return `/bin/sh -c '${parts.join(' && ')} || { echo "${say}" >&2; exit 1; }'`;
 }
 
 export interface BootFile {
@@ -68,9 +78,8 @@ Wants=${BOOT_UNIT}
 After=${BOOT_UNIT}
 
 [Service]
-${beforeDocker(rules)
-  .map((c) => `ExecStartPre=${c}\n`)
-  .join('')}`,
+ExecStartPre=${beforeDocker(rules)}
+`,
     },
   ];
 }
@@ -98,10 +107,12 @@ const real: Run = (cmd, args) =>
 /** Writes the files, enables the unit and has it load the tables once. Docker, which may run E2B, is not restarted. */
 export async function installBoot(rules: string, o: BootOptions = {}): Promise<void> {
   const ctl = (args: string[]) => (o.run ?? real)('systemctl', args);
+  const at = (path: string) => join(o.root ?? '/', path);
+  // All of them on the disk first, then each replaced in one step: Docker does not start on rules
+  // whose checksum is not there yet, so the time between the two is as short as it can be.
   for (const f of bootFiles(rules)) {
-    const path = join(o.root ?? '/', f.path);
+    const path = at(f.path);
     await mkdir(dirname(path), { recursive: true, mode: 0o755 });
-    // Replaced in one step, and on the disk before Docker is made to need it.
     const next = `${path}.new`;
     await rm(next, { force: true });
     const h = await open(next, 'wx', 0o644);
@@ -112,8 +123,9 @@ export async function installBoot(rules: string, o: BootOptions = {}): Promise<v
     } finally {
       await h.close();
     }
-    await rename(next, path);
   }
+  for (const f of bootFiles(rules)) await rename(`${at(f.path)}.new`, at(f.path));
+  await rm(at(OLD_DROP_IN), { force: true });
   for (const args of [['daemon-reload'], ['enable', '--quiet', BOOT_UNIT], ['restart', BOOT_UNIT]])
     if ((await ctl(args)).code !== 0) throw new Error(`systemctl ${args[0]} failed`);
 }
@@ -129,7 +141,9 @@ export async function removeBoot(o: BootOptions = {}): Promise<void> {
   const reload = async () => {
     if ((await ctl(['daemon-reload'])).code !== 0) throw new Error('systemctl daemon-reload failed');
   };
-  await rm(at(DROP_IN), { force: true });
+  for (const path of [DROP_IN, OLD_DROP_IN]) await rm(at(path), { force: true });
+  // What an `install` that was cut off left.
+  for (const f of bootFiles('')) await rm(at(`${f.path}.new`), { force: true });
   await rmdir(at(dirname(DROP_IN))).catch(() => undefined);
   await reload();
   for (const path of [UNIT, RULES, SUM]) await rm(at(path), { force: true });
@@ -137,7 +151,7 @@ export async function removeBoot(o: BootOptions = {}): Promise<void> {
 }
 
 /**
- * What a boot would do, against what `install` with these rules sets up. Empty: the same. `docker`:
+ * What a boot would do, against what `install` with these rules sets up. None: the same. `docker`:
  * this host must have Docker as `docker.service` (it runs microVMs). It has systemd read its files
  * again first, as a boot does: systemd itself does not notice a drop-in in a folder that is new.
  */
@@ -165,17 +179,47 @@ export async function bootProblems(rules: string, o: BootOptions & { docker?: bo
   if (from[0] !== UNIT || from[1] !== '')
     problems.push(`systemd reads ${BOOT_UNIT} from other files too: ${from.join(' ').trim() || 'none'}`);
   if ((await show('docker.service', 'LoadState')) === 'loaded') {
-    const pre = await show('docker.service', 'ExecStartPre');
-    const missing = beforeDocker(rules).filter((c) => !pre.includes(`argv[]=${c} ; ignore_errors=no`));
-    if (missing.length > 0) problems.push(`docker.service would start without: ${missing.join(', ')}`);
-  } else if (o.docker) problems.push('this host has no docker.service to hold back');
-  // Asked of a Docker that runs only: `docker` would start one that does not.
-  if (o.docker && (await ctl(['is-active', 'docker.service'])).out.trim() === 'active') {
-    const live = await (o.run ?? real)('docker', ['info', '--format', '{{.LiveRestoreEnabled}}']);
-    if (live.out.trim() !== 'false')
+    // systemd shows a command without its quotes, or with others.
+    const plain = (s: string) => s.replace(/["'\\]/g, '');
+    const pre = (await show('docker.service', 'ExecStartPre')).split('\n').map(plain);
+    const ours = pre.findLastIndex((l) => l.includes(`argv[]=${plain(beforeDocker(rules))} ; ignore_errors=no`));
+    if (ours === -1 || ours < pre.length - 1) {
+      // In the order systemd applies them: a later one can add a command, or empty the list.
+      const all = (await show('docker.service', 'DropInPaths')).split(' ');
+      const later: string[] = [];
+      for (const path of all.slice(all.indexOf(DROP_IN) + 1)) {
+        const text = await readFile(join(o.root ?? '/', path), 'utf8').catch(() => '');
+        if (/^\s*ExecStartPre\s*=/m.test(text)) later.push(path);
+      }
+      const where = later.length > 0 ? ` (${later.join(', ')})` : '';
       problems.push(
-        "Docker's live-restore is on (or it does not say): E2B would keep running while Docker is held back",
+        ours === -1
+          ? `docker.service would start without loading the tables${where}`
+          : `docker.service runs another ExecStartPre after the tables are loaded, which could flush them${where}`,
       );
+    }
+  } else if (o.docker) problems.push('this host has no docker.service to hold back');
+  return problems.map((p) => `NOT kept for a boot: ${p}`);
+}
+
+/**
+ * Docker's `live-restore`, on now or from its next start on: the tables are kept all the same, but
+ * containers would go on without the Docker that is held back.
+ */
+export async function liveRestoreProblems(_rules: string, o: BootOptions = {}): Promise<string[]> {
+  const run = o.run ?? real;
+  const say = (what: string) => [`Docker's live-restore ${what}: E2B would keep running while Docker is held back`];
+  const config = await readFile(join(o.root ?? '/', DOCKER_CONFIG), 'utf8').catch(() => '{}');
+  let set: unknown;
+  try {
+    set = (JSON.parse(config) as Record<string, unknown> | null)?.['live-restore'];
+  } catch {
+    return [`${DOCKER_CONFIG} is not JSON, so it does not say whether live-restore is on`];
   }
-  return problems;
+  // Asked of a Docker that runs only: `docker` would start one that does not.
+  if ((await run('systemctl', ['is-active', 'docker.service'])).out.trim() === 'active') {
+    const live = (await run('docker', ['info', '--format', '{{.LiveRestoreEnabled}}'])).out.trim();
+    if (live !== 'false') return say(live === 'true' ? 'is on' : 'may be on (docker info does not say)');
+  }
+  return set === true ? say(`is turned on in ${DOCKER_CONFIG}, from the next start of Docker on`) : [];
 }

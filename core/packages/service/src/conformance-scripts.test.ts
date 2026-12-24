@@ -117,8 +117,7 @@ describe('config.mjs', () => {
 
 describe('conformance.sh', () => {
   /** A run where every case passes and vitest exits with `code`. */
-  const conformance = (code: number, last = `exit ${code}`) => {
-    for (const cmd of ['ip', 'iptables']) stub(cmd, `echo "${cmd} $*" >>"${dir}/cleaned"\nexit 1`);
+  const conformance = (code: number) => {
     const report = {
       numPassedTests: 2,
       numFailedTests: 0,
@@ -128,7 +127,10 @@ describe('conformance.sh', () => {
     };
     writeFileSync(join(dir, 'report.json'), JSON.stringify(report));
     stub('id', 'echo 0');
-    stub('pnpm', `for a; do case $a in --outputFile.json=*) cp "${dir}/report.json" "\${a#*=}" ;; esac; done\n${last}`);
+    stub(
+      'pnpm',
+      `for a; do case $a in --outputFile.json=*) cp "${dir}/report.json" "\${a#*=}" ;; esac; done\nexit ${code}`,
+    );
     writeFileSync(join(dir, 'c'), '');
     const files = ['--config', join(dir, 'c'), '--probes', join(dir, 'c'), '--out', join(dir, 'out.txt')];
     return run('bash', [join(scripts, 'conformance.sh'), '--adapter', 'e2b', '--proxy', 'envoy', ...files], {
@@ -149,27 +151,5 @@ describe('conformance.sh', () => {
     expect(r.out).toContain('conformance: FAILED');
     expect(r.out).not.toContain('PASSED');
     expect(r.code).toBe(1);
-  });
-
-  it('takes the stand-in for another machine away at its end, also when it is ended half way', () => {
-    const cleaned = () => {
-      const did = readFileSync(join(dir, 'cleaned'), 'utf8');
-      rmSync(join(dir, 'cleaned'));
-      return did;
-    };
-    // Every command of the clean-up fails here (there is nothing to take away): the result stands.
-    expect(conformance(0).code).toBe(0);
-    const all = cleaned();
-    for (const what of [
-      'ip netns del asf-outside',
-      'ip netns del asf-beyond',
-      'ip link del asf-out0',
-      'iptables -D FORWARD',
-    ])
-      expect(all).toContain(what);
-    // `$PPID` of the suite's command is the subshell that runs it; its parent is the script.
-    const r = conformance(0, 'kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d " ")"\nsleep 1');
-    expect(r.code).not.toBe(0);
-    expect(cleaned()).toBe(all);
   });
 });
