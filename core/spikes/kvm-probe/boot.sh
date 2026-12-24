@@ -40,7 +40,7 @@ sudo systemctl restart docker; [ $? != 0 ]; say $? "Docker refuses to start"
 sleep 15
 [ "$(systemctl is-active docker)" != active ]; say $? "Docker stays down ($(systemctl is-active docker), $(systemctl show docker -p Result --value))"
 [ "$(open_ports)" = 0 ]; say $? "no port of E2B is open"
-is timeout 3 bash -c 'exec 3<>/dev/tcp/10.0.0.2/22'; say $? "ssh answers"
+is timeout 3 bash -c 'exec 3<>/dev/tcp/10.213.77.2/22'; say $? "ssh answers"
 is curl -sf -m 10 https://github.com -o /dev/null; say $? "the network works"
 is diff /tmp/o2 <(others); say $? "every other table is still there"
 [ "$(ours)" = 3 ]; say $? "a failed load leaves our loaded tables as they were"
@@ -91,7 +91,7 @@ sudo rm -r /etc/systemd/system/asf-host-firewall.service.d; is fw check "${opts[
 echo "== 3b. a dormant table; a late install and E2B restarted"
 sudo nft add table inet asf_sandbox_guard '{ flags dormant; }'; fw check "${opts[@]}" 2>&1 | tail -1; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails on a dormant table"
 is fw install "${opts[@]}"; is fw check "${opts[@]}"; say $? "install wakes it"
-fw install --uid 4999999999 --listen-host 10.0.0.1 --seat-port 7470 2>&1 | tail -1; is fw install --uid 4999999999 --listen-host 10.0.0.1 --seat-port 7470; [ $? != 0 ]; say $? "install with rules that cannot be made fails"
+fw install --uid 4999999999 --listen-host 10.213.77.1 --seat-port 7470 2>&1 | tail -1; is fw install --uid 4999999999 --listen-host 10.213.77.1 --seat-port 7470; [ $? != 0 ]; say $? "install with rules that cannot be made fails"
 
 echo "== 4. check notices; install without the microVM options refuses; remove"
 sudo systemctl disable --quiet asf-host-firewall; fw check "${opts[@]}" 2>&1 >/dev/null | tail -1; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails when the unit is disabled"

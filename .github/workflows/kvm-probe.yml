@@ -26,8 +26,8 @@ env:
   E2B_KEY_FILE: /opt/conformance/e2b-key
   ENVOY_BIN: /opt/conformance/envoy
   ENVOY_UID: 5990
-  LISTEN_HOST: 10.0.0.1
-  SEAT_BOX_IP: 10.0.0.2
+  LISTEN_HOST: 10.213.77.1
+  SEAT_BOX_IP: 10.213.77.2
   TUNNEL_IP: 127.0.77.12
   PRIVATE_IP: 127.0.77.14
 
@@ -64,6 +64,7 @@ jobs:
             sudo modprobe nbd nbds_max=64
           }
           sudo install -d -o "$USER" /opt/conformance
+          echo "the runner's own network:"; ip -4 route; resolvectl dns 2>/dev/null | grep -v ": *$" || true
           sudo ip link add asf0 type dummy
           sudo ip link set asf0 up
           sudo ip addr add "$LISTEN_HOST/32" dev asf0
