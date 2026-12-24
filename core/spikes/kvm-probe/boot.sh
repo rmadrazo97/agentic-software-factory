@@ -81,7 +81,8 @@ echo "== 3c. live-restore, a drop-in in a new folder, a remove that stops half w
 cfg=/etc/docker/daemon.json; sudo cp $cfg /tmp/daemon.json 2>/dev/null || echo '{}' | sudo tee /tmp/daemon.json >/dev/null
 sudo node -e 'const f=require("fs");f.writeFileSync("/etc/docker/daemon.json",JSON.stringify({...JSON.parse(f.readFileSync("/tmp/daemon.json","utf8")),"live-restore":true}))'
 sudo systemctl reload docker; sleep 2; fw check "${opts[@]}" 2>&1 >/dev/null; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails with live-restore on"
-sudo cp /tmp/daemon.json $cfg; sudo systemctl reload docker; sleep 2; is fw check "${opts[@]}"; say $? "and passes with it off"
+sudo cp /tmp/daemon.json $cfg; sudo systemctl reload docker; sleep 2; echo "   the key taken out and Docker reloaded: live-restore is $(sudo docker info --format '{{.LiveRestoreEnabled}}')"
+sudo systemctl restart docker; healthy; echo "   Docker restarted: $(sudo docker info --format '{{.LiveRestoreEnabled}}')"; is fw check "${opts[@]}"; say $? "and passes with it off"
 sudo mkdir -p /etc/systemd/system/asf-host-firewall.service.d; printf '[Service]\nExecStart=\nExecStart=/bin/true\n' | sudo tee /etc/systemd/system/asf-host-firewall.service.d/x.conf >/dev/null
 echo "   NeedDaemonReload says: $(systemctl show asf-host-firewall -p NeedDaemonReload --value)"
 fw check "${opts[@]}" 2>&1 >/dev/null; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check finds a drop-in systemd had not read"

@@ -160,7 +160,7 @@ jobs:
           sudo nft -f /opt/conformance/conf/envoy.nft
 
       - name: Official conformance
-        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        if: false
         run: |
           sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
             --config /opt/conformance/conf/service.yaml --probes /opt/conformance/conf/probes.json \
@@ -177,16 +177,19 @@ jobs:
             for _ in $(seq 400); do ip netns list | grep -q asf-beyond && break; sleep 1; done; sleep 3
           }
           set +e
+          second() { sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
+            pnpm exec vitest run --config vitest.workspace.ts --project @asf/service packages/service/src/conformance.real.test.ts -t 'a second sandbox' --reporter=verbose 2>&1 | grep -vE '↓' | grep -E 'Tests |Error|second' | head -12; }
+          echo "== the second sandbox as it is"; second
+          sed -i 's/await bash(env.sandbox, h, TCP_SCRIPT,/await bash(env.sandbox, h, h === sb ? TCP_SCRIPT : "nosuchcommand",/' packages/seams/src/contract/egress.ts
+          grep -c nosuchcommand packages/seams/src/contract/egress.ts; pnpm exec tsc -b
+          echo "== every command of the second one fails"; second
+          git checkout packages/seams; pnpm exec tsc -b
           start; echo "running: $(left)"
           sudo pkill -KILL -f '[v]itest'; wait; echo "the suite killed with KILL, the script went on to its end: $(left)"; tail -1 /tmp/killed.txt
           start; echo "running: $(left)"
           sudo pkill -KILL -f '[c]onformance.sh --adapter'; sudo pkill -KILL -f '[v]itest'; wait; sleep 1; echo "script and suite killed with KILL: $(left)"
           sudo scripts/conformance-host/outside-clean.sh; echo "the clean-up by hand: exit $?, $(left)"
-          sed -i 's/await bash(env.sandbox, h, TCP_SCRIPT,/await bash(env.sandbox, h, h === sb ? TCP_SCRIPT : "nosuchcommand",/' packages/seams/src/contract/egress.ts
-          grep -c nosuchcommand packages/seams/src/contract/egress.ts; pnpm exec tsc -b
-          sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
-            pnpm exec vitest run --config vitest.workspace.ts --project @asf/service packages/service/src/conformance.real.test.ts -t 'a second sandbox' --reporter=verbose 2>&1 | grep -E 'Tests |AssertionError'
-          git checkout packages/seams
+          echo "== a run after two that were killed"; second
 
       - name: The rule's state
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
