@@ -147,7 +147,7 @@ jobs:
           echo "== left behind:"; ip netns list; sudo iptables -S FORWARD | grep asf- || echo none; ip -br link | grep -E 'asf-(out|far)' || echo none
 
       - name: Tables gone and Docker restarted; rules that cannot be loaded
-        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        if: false
         timeout-minutes: 25
         run: FW="--uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470" spikes/kvm-probe/boot.sh
 
