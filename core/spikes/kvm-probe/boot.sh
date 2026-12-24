@@ -52,6 +52,41 @@ is fw install "${opts[@]}"; say $? "install"
 sudo systemctl reset-failed docker.service docker.socket; sudo systemctl start docker; say $? "Docker starts"
 healthy; say $? "E2B came up by itself"
 
+echo "== 3a. files that nft alone would take, or not; our tables deleted before each start"
+F=/etc/asf-host-firewall.nft
+sudo cp $F /tmp/whole.nft
+line() { sudo grep -n "$1" /tmp/whole.nft | sed -n "${2}p" | cut -d: -f1; }
+guard=$(line '^table inet asf_sandbox_guard' 1); second=$(line '^table inet asf_' 3); rule=$(line 'iifname "e2b-\*".*accept' 1)
+[ -n "$guard" ] && [ -n "$second" ] && [ -n "$rule" ]; say $? "cut points: lines $second, $guard, $rule"
+cut_to() { sudo head -n "$1" /tmp/whole.nft | sudo tee $F >/dev/null; }
+try() {
+  for t in asf_envoy_egress asf_sandbox_in asf_sandbox_guard; do sudo nft delete table inet $t 2>/dev/null; done
+  if sudo nft -c -f $F 2>/dev/null; then echo "   ($1: nft alone takes it)"; else echo "   ($1: nft alone refuses it)"; fi
+  is sudo systemctl restart docker; [ $? != 0 ]; say $? "$1: Docker refuses to start"
+  sleep 8; [ "$(systemctl is-active docker)" != active ] && [ "$(open_ports)" = 0 ]; say $? "$1: it stays down, and no port of E2B is open"
+  is fw install "${opts[@]}"; say $? "$1: install"
+  sudo systemctl reset-failed docker.service docker.socket; is sudo systemctl start docker; say $? "$1: Docker starts again"
+  is fw check "${opts[@]}"; say $? "$1: check"
+}
+sudo truncate -s 0 $F; try "an empty file"
+cut_to $((second - 1)); try "cut after the first table"
+cut_to "$guard"; try "cut after the last table's name (nft would make it empty)"
+cut_to "$rule"; try "cut between two rules"
+sudo sed "${rule}d" /tmp/whole.nft | sudo tee $F >/dev/null; try "one rule missing"
+sudo truncate -s 0 /etc/asf-host-firewall.sha256; try "an empty checksum file"
+sudo sh -c "head -n $((guard - 1)) /tmp/whole.nft >$F; sha256sum $F >/etc/asf-host-firewall.sha256"; try "the last table missing, with a checksum that fits"
+healthy; say $? "E2B came up by itself"
+
+echo "== 3c. live-restore, a drop-in in a new folder, a remove that stops half way"
+cfg=/etc/docker/daemon.json; sudo cp $cfg /tmp/daemon.json 2>/dev/null || echo '{}' | sudo tee /tmp/daemon.json >/dev/null
+sudo node -e 'const f=require("fs");f.writeFileSync("/etc/docker/daemon.json",JSON.stringify({...JSON.parse(f.readFileSync("/tmp/daemon.json","utf8")),"live-restore":true}))'
+sudo systemctl reload docker; sleep 2; fw check "${opts[@]}" 2>&1 >/dev/null; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails with live-restore on"
+sudo cp /tmp/daemon.json $cfg; sudo systemctl reload docker; sleep 2; is fw check "${opts[@]}"; say $? "and passes with it off"
+sudo mkdir -p /etc/systemd/system/asf-host-firewall.service.d; printf '[Service]\nExecStart=\nExecStart=/bin/true\n' | sudo tee /etc/systemd/system/asf-host-firewall.service.d/x.conf >/dev/null
+echo "   NeedDaemonReload says: $(systemctl show asf-host-firewall -p NeedDaemonReload --value)"
+fw check "${opts[@]}" 2>&1 >/dev/null; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check finds a drop-in systemd had not read"
+sudo rm -r /etc/systemd/system/asf-host-firewall.service.d; is fw check "${opts[@]}"; say $? "and passes without it"
+
 echo "== 3b. a dormant table; a late install and E2B restarted"
 sudo nft add table inet asf_sandbox_guard '{ flags dormant; }'; fw check "${opts[@]}" 2>&1 | tail -1; is fw check "${opts[@]}"; [ $? != 0 ]; say $? "check fails on a dormant table"
 is fw install "${opts[@]}"; is fw check "${opts[@]}"; say $? "install wakes it"
@@ -63,7 +98,7 @@ sudo rm /etc/systemd/system/docker.service.d/asf-host-firewall.conf; sudo system
 fw install --uid "$ENVOY_UID"; [ $? != 0 ]; say $? "install without the microVM options refuses"
 since=$(systemctl show docker -p ActiveEnterTimestampMonotonic --value)
 fw remove; say $? "remove"
-[ "$(ours)" = 0 ] && ! ls /etc/asf-host-firewall.nft /etc/systemd/system/asf-host-firewall.service /etc/systemd/system/docker.service.d/asf-host-firewall.conf 2>/dev/null; say $? "nothing is left"
+[ "$(ours)" = 0 ] && ! ls /etc/asf-host-firewall.nft /etc/systemd/system/asf-host-firewall.service /etc/asf-host-firewall.sha256 /etc/systemd/system/docker.service.d/asf-host-firewall.conf 2>/dev/null; say $? "nothing is left"
 is diff /tmp/o2 <(others); say $? "every other table is still there"
 is fw remove; say $? "remove again"
 fw install "${opts[@]}"; say $? "install again"

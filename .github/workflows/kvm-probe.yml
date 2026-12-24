@@ -144,12 +144,12 @@ jobs:
           echo "== left behind:"; ip netns list; sudo iptables -S FORWARD | grep asf- || echo none; ip -br link | grep -E 'asf-(out|far)' || echo none
 
       - name: Tables gone and Docker restarted; rules that cannot be loaded
-        if: false
-        timeout-minutes: 15
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
         run: FW="--uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470" spikes/kvm-probe/boot.sh
 
       - name: A connection from before the install, and E2B restarted
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 6
         run: |
           sudo -E env "PATH=$PATH" INSTALL="scripts/envoy-firewall.sh install --uid $ENVOY_UID --listen-host $LISTEN_HOST --seat-port 7470 >/dev/null" \
@@ -158,11 +158,33 @@ jobs:
           sudo nft -f /opt/conformance/conf/envoy.nft
 
       - name: Official conformance
-        if: false
+        if: ${{ !cancelled() }}
         run: |
           sudo -E env "PATH=$PATH" pnpm conformance --adapter e2b --proxy envoy \
             --config /opt/conformance/conf/service.yaml --probes /opt/conformance/conf/probes.json \
             --out "$RUNNER_TEMP/conformance.txt"
+
+      - name: A second sandbox in which nothing runs, and runs that are killed
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          left() { echo "namespaces $(ip netns list | grep -c asf-), rules $(sudo iptables -S FORWARD | grep -c asf-), interfaces $(ip -br link | grep -cE 'asf-(out|far)'), listeners $(pgrep -cf 'listen\(8099' || true)"; }
+          start() {
+            sudo -E env "PATH=$PATH" bash scripts/conformance.sh --adapter e2b --proxy envoy --config /opt/conformance/conf/service.yaml \
+              --probes /opt/conformance/conf/probes.json --out /tmp/killed.txt >/dev/null 2>&1 &
+            for _ in $(seq 400); do ip netns list | grep -q asf-beyond && break; sleep 1; done; sleep 3
+          }
+          set +e
+          start; echo "running: $(left)"
+          sudo pkill -KILL -f '[v]itest'; wait; echo "the suite killed with KILL, the script went on to its end: $(left)"; tail -1 /tmp/killed.txt
+          start; echo "running: $(left)"
+          sudo pkill -KILL -f '[c]onformance.sh --adapter'; sudo pkill -KILL -f '[v]itest'; wait; sleep 1; echo "script and suite killed with KILL: $(left)"
+          sudo scripts/conformance-host/outside-clean.sh; echo "the clean-up by hand: exit $?, $(left)"
+          sed -i 's/await bash(env.sandbox, h, TCP_SCRIPT,/await bash(env.sandbox, h, h === sb ? TCP_SCRIPT : "nosuchcommand",/' packages/seams/src/contract/egress.ts
+          grep -c nosuchcommand packages/seams/src/contract/egress.ts; pnpm exec tsc -b
+          sudo -E env "PATH=$PATH" ASF_CONFORMANCE_CONFIG=/opt/conformance/conf/service.yaml ASF_CONFORMANCE_PROBES=/opt/conformance/conf/probes.json \
+            pnpm exec vitest run --config vitest.workspace.ts --project @asf/service packages/service/src/conformance.real.test.ts -t 'a second sandbox' --reporter=verbose 2>&1 | grep -E 'Tests |AssertionError'
+          git checkout packages/seams
 
       - name: The rule's state
         if: ${{ !cancelled() }}
@@ -176,7 +198,6 @@ jobs:
         run: scripts/conformance-host/install-embed.sh logs
 
   reboot:
-    if: false
     name: A reboot of a machine in KVM
     runs-on: ubuntu-24.04
     timeout-minutes: 40

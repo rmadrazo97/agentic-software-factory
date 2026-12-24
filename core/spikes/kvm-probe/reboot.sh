@@ -85,7 +85,7 @@ vm 'systemctl show asf-host-firewall network-pre.target systemd-networkd docker 
 [ "$(vm 'systemctl show asf-host-firewall -p ActiveEnterTimestampMonotonic --value')" -lt "$(vm 'systemctl show systemd-networkd -p ExecMainStartTimestampMonotonic --value')" ]; say $? "kept: loaded before the network started"
 vm 'sudo journalctl -b --no-pager | grep -iE "ordering cycle|deleted to break" ' ; [ $? = 1 ]; say $? "kept: no ordering cycle"
 echo "== C. rules that cannot be loaded, then a reboot"
-vm 'echo broken | sudo tee -a /etc/asf-host-firewall.nft >/dev/null'
+vm 'sudo truncate -s 0 /etc/asf-host-firewall.nft'
 cycle broken
 [ "$(vm systemctl is-active docker)" != active ]; say $? "broken: Docker is $(vm systemctl is-active docker), our unit $(vm systemctl is-active asf-host-firewall)"
 ! listening; say $? "broken: nothing listens"
