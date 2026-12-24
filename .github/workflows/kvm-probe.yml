@@ -33,7 +33,6 @@ env:
 
 jobs:
   conformance:
-    if: false
     name: E2B Embed microVMs behind Envoy
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -186,12 +185,14 @@ jobs:
           grep -c nosuchcommand packages/seams/src/contract/egress.ts; pnpm exec tsc -b
           echo "== every command of the second one fails"; second
           git checkout packages/seams; pnpm exec tsc -b
-          start; echo "running: $(left)"
-          sudo pkill -KILL -f '[v]itest'; wait; echo "the suite killed with KILL, the script went on to its end: $(left)"; tail -1 /tmp/killed.txt
-          start; echo "running: $(left)"
-          sudo pkill -KILL -f '[c]onformance.sh --adapter'; sudo pkill -KILL -f '[v]itest'; wait; sleep 1; echo "script and suite killed with KILL: $(left)"
-          sudo scripts/conformance-host/outside-clean.sh; echo "the clean-up by hand: exit $?, $(left)"
-          echo "== a run after two that were killed"; second
+          vit() { pgrep -cf '[v]itest' || true; }
+          for sig in TERM INT; do
+            start; echo "running: vitest processes $(vit), $(left)"
+            t=$(date +%s); sudo kill -$sig "$(pgrep -of '^bash scripts/conformance.sh')"; wait $!; echo "$sig to the script alone: exit $?, after $(($(date +%s) - t)) s"
+            echo "at once: vitest processes $(vit), $(left)"; sleep 45; echo "45 s later: vitest processes $(vit), $(left)"
+          done
+          scripts/conformance-host/outside-clean.sh; echo "the clean-up without root: exit $?"
+          echo "== a run after two that were ended"; second
 
       - name: The rule's state
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
@@ -228,6 +229,7 @@ jobs:
           pnpm run build
       - run: CORE=$PWD spikes/kvm-probe/reboot.sh
   low:
+    if: false
     name: Low findings on Docker
     runs-on: ubuntu-24.04
     timeout-minutes: 40
