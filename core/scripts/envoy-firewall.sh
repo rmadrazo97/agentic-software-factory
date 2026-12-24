@@ -23,7 +23,7 @@
 #
 # `install` replaces the tables (idempotent) in the running kernel and keeps them for the next boot
 # (packages/proxy/src/firewall-boot.ts): a systemd unit loads them before the network is up, and
-# Docker, which starts E2B by itself, loads them before each start and does not start if that fails.
+# Docker, which starts E2B by itself, loads them before each start and does not start without them.
 # `check` checks both; `remove` takes both away. Re-install when the resolvers change. Needs the
 # workspace built (`pnpm run build`): the rules come from packages/proxy/dist. In a network namespace
 # other than the host's (a test) the tables are that namespace's own and nothing is kept.

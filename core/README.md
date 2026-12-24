@@ -1579,34 +1579,48 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
      next start of Docker or `install`: `sudo nft delete table inet asf_sandbox_guard` (or
      `asf_sandbox_in`, `asf_envoy_egress`).
 5. A reboot. Docker starts E2B again by itself, so the tables have to be there first. `install`
-   writes what it loaded to `/etc/asf-host-firewall.nft`, and two files that load it:
+   writes what it loaded to `/etc/asf-host-firewall.nft`, its checksum beside it (`.sha256`), and two
+   files that load it:
    - the unit `asf-host-firewall.service`, before the network is up. If it fails, the network and ssh
      come up all the same;
-   - a drop-in for `docker.service`: Docker loads the tables again before each start, and **does not
-     start if that fails**. Neither does E2B then, nor any other container of this host.
+   - a drop-in for `docker.service`: before each start Docker checks that the file is whole, loads it
+     and asks for each table by name, and **does not start if any of that fails**. Neither does E2B
+     then, nor any other container of this host.
 
    So install Docker first, as `docker.service` (not the snap). Nothing here restarts Docker. `check`
    fails when a file is missing or changed, the unit is disabled, or a boot would load other rules
-   than the ones in place.
+   than the ones in place. It has systemd read its files again first (`systemctl daemon-reload`), as a
+   boot does.
 
-   **Try it once on the real host**, when no run is live. It was tried by
-   rebooting a virtual machine with a stand-in for E2B, never a real host with E2B on it.
+   Docker being down is not E2B being down in two cases. With Docker's `live-restore`, and after
+   `dockerd` crashes, containers keep running without it, with whatever tables are loaded then. Keep
+   `live-restore` off on this host (it is off unless `/etc/docker/daemon.json` turns it on); `check`
+   fails when a running Docker has it on.
+
+   **Try it once on the real host**, when no run is live. It was tried by rebooting a virtual machine
+   with a stand-in for E2B, never a real host with E2B on it. Start on this host:
    ```bash
+   cd <this repo>/core
    fw="--uid 990 --listen-host 10.0.0.1 --seat-port 7470"
    sudo scripts/envoy-firewall.sh check $fw            # four lines with "ok"
-   # On another machine of the same network, from before the reboot until E2B is up. It prints nothing:
+   ```
+   On another machine of the same network, from now until E2B is up again. It must print nothing:
+   ```bash
    while sleep 0.2; do nc -z -w 1 <this host> 5008 && date; done
-   sudo reboot
-   # After it, on this host:
+   ```
+   `sudo reboot` this host, log in again (a new shell knows nothing of the first), and:
+   ```bash
+   cd <this repo>/core
+   fw="--uid 990 --listen-host 10.0.0.1 --seat-port 7470"
    sudo scripts/envoy-firewall.sh check $fw            # the same four lines
    journalctl -b -o short-monotonic -u asf-host-firewall -u docker   # the tables first, then Docker
    curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/health   # 200: E2B is up, so the silence counts
    ```
-   And that Docker stays down when the tables cannot be loaded (this stops E2B):
+   Then that Docker stays down when the tables cannot be loaded (this stops E2B). Empty the file with
+   `sudo truncate -s 0 /etc/asf-host-firewall.nft`, `sudo reboot`, log in again (ssh works), and:
    ```bash
-   echo broken | sudo tee -a /etc/asf-host-firewall.nft
-   sudo reboot
-   # After it: ssh works, and
+   cd <this repo>/core
+   fw="--uid 990 --listen-host 10.0.0.1 --seat-port 7470"
    systemctl is-active docker                          # not "active"
    sudo scripts/envoy-firewall.sh install $fw          # repairs it
    sudo systemctl reset-failed docker.service docker.socket && sudo systemctl start docker
@@ -1696,10 +1710,12 @@ would not reap them. On the KVM host, as root, with the deployment's `service.ya
    ```
    It needs the host tables of §8.4 step 4: three of its cases connect to a microVM from outside, as
    a user of the host that is not root, from a container on Docker's bridge and from another machine
-   (a network namespace; both it and a second one behind the host are taken down again), and each must be refused. Docker may pull the
-   container's image, one that E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
-   E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
-   skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
+   (a network namespace; both it and a second one behind the host are taken down again), and each must
+   be refused. After a `kill -9` of the command they stay until the next run; take them away with
+   `sudo scripts/conformance-host/outside-clean.sh`. Docker may pull the container's image, one that
+   E2B Embed uses itself. It runs `proxyContract` on the real Envoy, then `sandboxContract` and
+   `egressContract` on real E2B behind real Envoy, all with `boundary: 'real'`, and passes only with
+   **no failed and no skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
    Every case that failed or did not run is named above the counts. It cannot pass yet: Envoy does
    not carry the model and MCP rules (spikes T-1 and ID-1), so seven `proxyContract` cases do not run.
 
@@ -2135,7 +2151,7 @@ them.
 | `would auto-merge: no (coverage-unknown)` on every change | The `diff-coverage` job is not installed or does not report (§7.3) |
 | A run is `failed (interrupted)` after a restart | Its branch on GitHub moved after the service's last push, or it had three attempts (§5.7). `factory retry <key>` starts a new run |
 | `factory status`: VM probe `proxy-unguarded` (v0.6) | The host firewall for Envoy's user is not installed: `sudo scripts/envoy-firewall.sh install --uid <uid>`, then `check` (§8.4). No run starts until it holds |
-| Docker does not start on the KVM host; `journalctl -u docker` names `asf-host-firewall.nft` | The host tables could not be loaded, so Docker and E2B stay down (§8.4 step 5): `sudo scripts/envoy-firewall.sh install` with your options, then `sudo systemctl reset-failed docker.service docker.socket && sudo systemctl start docker` |
+| Docker does not start on the KVM host; `journalctl -u docker` names `asf-host-firewall` | The host tables could not be loaded, so Docker and E2B stay down (§8.4 step 5): `sudo scripts/envoy-firewall.sh install` with your options, then `sudo systemctl reset-failed docker.service docker.socket && sudo systemctl start docker` |
 | `factory status`: VM probe `e2b-proxy-unreachable` | E2B Embed blocks the proxy's private address: set `ALLOW_SANDBOX_INTERNAL_CIDRS` to `<listenHost>/32` on its orchestrator (§8.2). If it is set, look at the host's own firewall |
 | `factory status`: VM probe `e2b-lifetime-limit` | E2B Embed allows a microVM 1 hour, the service asks for 4: raise `max_length_hours` (§8.2) |
 | `factory status`: VM probe `e2b-guest-root` | The microVM's own check found a way from the run user to root still open: rebuild the template with `build.sh` and pin the new build (§8.2) |
