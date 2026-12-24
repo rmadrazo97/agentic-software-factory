@@ -1589,7 +1589,8 @@ holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
    fails when a file is missing or changed, the unit is disabled, or a boot would load other rules
    than the ones in place.
 
-   **Try it once on the real host**, when no run is live: the tests of this repo do not reboot one.
+   **Try it once on the real host**, when no run is live. It was tried by
+   rebooting a virtual machine with a stand-in for E2B, never a real host with E2B on it.
    ```bash
    fw="--uid 990 --listen-host 10.0.0.1 --seat-port 7470"
    sudo scripts/envoy-firewall.sh check $fw            # four lines with "ok"
