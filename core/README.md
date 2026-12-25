@@ -837,10 +837,11 @@ request, and the owner's GitHub sign-in made at that same address (8 hours at mo
 an item's visuals stay on this computer.
 
 The console's README, "Deciding from the remote address", has the block, the steps and what to do if
-you lose a phone. On this side: add the https callback of step 3, and run `factory setup signin` if the
-secret file is missing. Do not give the callback a Cloudflare Access bypass (§5.10 says why). Stop the
-console before you start it again: a second one takes the next free port, and the tunnel keeps reaching
-the old one. `context/security.md` lists the risks that remain.
+you lose a phone. On this side: add the https callback of step 3, keep expiring user tokens on for the
+sign-in App (GitHub's default), and run `factory setup signin` if the secret file is missing. Do not
+give the callback a Cloudflare Access bypass (§5.10 says why). Stop the console before you start it
+again: a second one takes the next free port, and the tunnel keeps reaching the old one.
+`context/security.md` lists the risks that remain.
 
 ### 5.9 A normal Claude chat: the remote MCP door
 
