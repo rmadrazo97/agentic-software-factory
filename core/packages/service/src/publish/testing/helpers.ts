@@ -11,10 +11,12 @@ import {
   type EffectiveConfig,
   type ItemRoute,
   type LogEntryInput,
+  type LogEventName,
   mask,
   parseLogEntry,
   type Repo,
   type Run,
+  type RunLogEntry,
   type RunPatch,
   type RunStep,
   type RunStepKind,
@@ -93,6 +95,22 @@ export class StubStore implements PublisherStore {
   async appendLog(entry: LogEntryInput): Promise<number> {
     this.logs.push(parseLogEntry(entry));
     return this.logs.length;
+  }
+  /** The rows as the store reads them: the ID is the row's place, from 1. */
+  private rows(): RunLogEntry[] {
+    return this.logs.map((l, n) => ({ ...l, id: n + 1, at: new Date(0) }) as RunLogEntry);
+  }
+  async latestRunLog(f: { runId: string; event: LogEventName }): Promise<RunLogEntry | null> {
+    return (
+      this.rows()
+        .filter((r) => r.runId === f.runId && r.event === f.event)
+        .at(-1) ?? null
+    );
+  }
+  async listLog(f: { runId?: string; afterId?: number; limit?: number }): Promise<RunLogEntry[]> {
+    return this.rows()
+      .filter((r) => (f.runId === undefined || r.runId === f.runId) && r.id > (f.afterId ?? 0))
+      .slice(0, f.limit ?? 1000);
   }
 }
 

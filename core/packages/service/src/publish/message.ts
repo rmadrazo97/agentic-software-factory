@@ -17,6 +17,9 @@ import {
 export const SUBJECT_MAX = 72;
 /** The most note files the pull request names; the rest are counted. */
 const NOTE_CHANGES_SHOWN = 20;
+/** WP5: the most held notes a split run's pull request shows in full, and the characters shown of each. */
+const HELD_NOTES_SHOWN = 6;
+const HELD_NOTE_CHARS = 4000;
 export const PR_TITLE_MAX = 120;
 
 /** One line: control characters and line breaks become spaces, runs of spaces collapse. */
@@ -117,6 +120,11 @@ export function prBody(i: {
   noteChanges?: readonly string[];
   /** How many of the step's learned lines were left out for holding a web address. */
   learnedLeftOut?: number;
+  /**
+   * WP5 (3.1): a split run's notes, as they stand on their own branch: they are kept in a second pull
+   * request after this one merges, and each is shown in full. Absent: the notes are in this change.
+   */
+  held?: { branch: string; notes: readonly { path: string; text: string }[] };
   mask: Mask;
 }): string {
   const m = (t: string) => noIssueRefs(i.mask(t));
@@ -126,10 +134,16 @@ export function prBody(i: {
     parts.push(fenced(i.brief.acceptance.map((a, n) => `${n + 1}. ${oneLine(m(a), 300)}`).join('\n')), '');
   }
   const learned = i.learned && i.learned.lines.length > 0 ? i.learned : null;
-  if ((i.remembers && i.remembers.length > 0) || learned) parts.push('### It will remember', '');
+  const held = i.held && i.held.notes.length > 0 ? i.held : null;
+  if ((i.remembers && i.remembers.length > 0) || learned || held) parts.push('### It will remember', '');
   if (i.remembers && i.remembers.length > 0) {
     const lines = i.remembers.map((r) => `${r.path}: ${oneLine(m(r.says), STEP_LIMITS.question + STEP_LIMITS.answer)}`);
-    parts.push('You asked to keep this when the change is merged:', '');
+    parts.push(
+      i.held
+        ? 'You asked to keep this in a second pull request after this one merges:'
+        : 'You asked to keep this when the change is merged:',
+      '',
+    );
     parts.push(fenced(lines.join('\n')), '');
   }
   if (learned) {
@@ -138,6 +152,20 @@ export function prBody(i: {
       '',
     );
     parts.push(fenced(learned.lines.map((l) => `- ${oneLine(m(l), STEP_LIMITS.learned)}`).join('\n')), '');
+  }
+  if (held) {
+    const shown = held.notes.slice(0, HELD_NOTES_SHOWN);
+    const more = held.notes.length - shown.length;
+    parts.push(
+      `These notes wait on \`${oneLine(m(held.branch), 200)}\` and open as their own pull request after this one merges. Their full text:`,
+      '',
+    );
+    for (const n of shown) {
+      const text = m(n.text);
+      const cut = text.length > HELD_NOTE_CHARS ? `${text.slice(0, HELD_NOTE_CHARS)}\n[cut]` : text;
+      parts.push(`\`${oneLine(m(n.path), 200)}\`:`, '', fenced(cut), '');
+    }
+    if (more > 0) parts.push(`and ${more} more note${more === 1 ? '' : 's'} on that branch.`, '');
   }
   if (i.learnedLeftOut && i.learnedLeftOut > 0) {
     const n = i.learnedLeftOut;
