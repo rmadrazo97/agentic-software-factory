@@ -773,7 +773,8 @@ As merged today, some rows are not wired yet:
   must answer.
 
 **Your steps, once per factory:**
-1. `factory setup signin` in your own terminal. On an installed factory it keeps the sign-in App you
+1. `factory setup signin` in your own terminal. A first App, or `--replace`, also needs a browser on this
+   computer: GitHub sends it back to `127.0.0.1`. On an installed factory it keeps the sign-in App you
    have. It asks for the App's client secret at a hidden prompt (on the App's page: "Generate a new
    client secret") and saves it to `~/.config/asf/signin-client-secret` (0600). Nothing else changes,
    and nobody signs in again.
@@ -829,9 +830,11 @@ As merged today, some rows are not wired yet:
 console is view only. It needs a console version with
 [asf-gui #126](https://github.com/rmadrazo97/asf-gui/pull/126) and
 [#129](https://github.com/rmadrazo97/asf-gui/pull/129), and a `decisions` block in the console's
-git-ignored `.factory/console/remote.yaml`. The block is the only switch: the policy's
-`access.remoteDecisions` does not turn this on or off. With the block, the configured owner, and nobody
-else, can sign in with GitHub there, then accept, adjust, cancel, answer, request and control runs.
+git-ignored `.factory/console/remote.yaml`. The block is the only switch for the remote address: the
+policy's `access.remoteDecisions` does not turn this on or off. Accept, adjust, cancel and answer also
+need `console` in the policy's `decisionDoors`, as on this computer. With the block, the configured
+owner, and nobody else, can sign in with GitHub there, then accept, adjust, cancel, answer, request and
+control runs.
 It takes two locks together: Cloudflare Access with the one email the block names, checked on every
 request, and the owner's GitHub sign-in made at that same address (8 hours at most). Reviews, Sync and
 an item's visuals stay on this computer.
@@ -1107,9 +1110,11 @@ click. They confirm, and the card reads the item again. The review on GitHub car
 - **Cloudflare Access:** no change, and no **Bypass** policy for any console path. A bypassed request
   reaches the console without an Access token, and the console refuses every remote request that has
   none. So a bypass for `/_console/signin/callback` breaks the owner's remote sign-in (§5.8), and one
-  for `/_console/review/callback` would do the same once reviews are served. If GitHub's redirect back
-  shows the Access login again, the Access application's cookie is `SameSite=Strict` (the redirect is
-  a cross-site navigation): set it to `Lax`. The `/mcp` bypass of §5.9 step 4 is separate and unchanged.
+  for `/_console/review/callback` would do the same once reviews are served. If you added one, delete
+  it. If GitHub's redirect back shows the Access login again, the Access application's cookie is
+  probably `SameSite=Strict` (the redirect is a cross-site navigation): set it to `Lax`. An Access
+  session that has ended looks the same: log in and sign in once more. The `/mcp` bypass of §5.9 step 4
+  is separate and unchanged.
 - **The claude.ai connector:** nothing to change. It keeps using the remote door App. Never paste
   the review App's client ID or secret into the connector dialog. Ask the chat "approve GH-<n>": the
   answer must be that it has no tool for that.
