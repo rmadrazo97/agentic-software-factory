@@ -11,16 +11,17 @@
 // - `access.fromGitHub` off (the default, today): `People.stepStart`, decision 60 (the configured
 //   owner Ship with no forge read, the control repository's writers Build), and the start checks'
 //   `owner-mismatch` stands: only the configured owner's items start.
-// - On: a person's item starts too, and at each step the accountable person must hold `write` on
-//   the repository of the item's app, read live from GitHub (`roleFor`); "a run parks when its
-//   accountable person loses write".
+// - On: a person's item starts too, and at each step the accountable person must hold the role that
+//   approves a plan (`ACTION_ROLES.accept`) on the repository of the item's app, read live from
+//   GitHub (`roleFor`): a run parks when its accountable person loses it.
 import {
   canMoveItem,
   type EffectiveConfig,
   LEVEL_WAIT_EXPIRY_DAYS,
   type PeopleRefusal,
   type Run,
-  roleAtLeast,
+  roleMeets,
+  roleNeedFor,
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
@@ -42,8 +43,8 @@ export function personItemsOn(config: Pick<EffectiveConfig, 'policy'>): boolean 
 /**
  * May a step of `item`'s run start now? `go` for an event item, and for an item with no opaque
  * requester (made before v0.8) that is the configured owner's. Otherwise the accountable person
- * must still be allowed: with `access.fromGitHub` on, `write` on the item's app's repository, read
- * live; off, Build (`People.stepStart`). No accountable person, a forge that does not answer or a
+ * must still be allowed: with `access.fromGitHub` on, `accept`'s role on the item's app's repository,
+ * read live; off, Build (`People.stepStart`). No accountable person, a forge that does not answer or a
  * `people` that throws: `go: false` (fail closed: missing data is never a level).
  */
 export async function levelGate(
@@ -68,7 +69,8 @@ export async function levelGate(
 }
 
 /**
- * The switch-on gate: `write` on the item's app's repository, read live. An app outside the
+ * The switch-on gate: the role `accept` needs on the item's app's repository, read live, so a plan
+ * someone may approve is never one whose run then parks (decision 103). An app outside the
  * configuration (an onboarding's proposed name) has no repository to judge: as for its decision
  * (`intake/decision-role.ts`, owner-only until the owner decides the `onboard` row), only the
  * configured owner's run goes.
@@ -85,7 +87,9 @@ async function roleGate(
   const repo = Object.hasOwn(config.apps, app) ? config.apps[app]?.repo : undefined;
   if (repo === undefined) return forgeId === ownerId ? { go: true } : { go: false, why: 'not-a-member' };
   const r = await roleReaderOf(ctx).roleFor(forgeId, repo);
-  if (r.kind === 'role') return roleAtLeast(r.role, 'write') ? { go: true } : { go: false, why: 'level-too-low' };
+  if (r.kind === 'role') {
+    return roleMeets(roleNeedFor('accept'), { appRole: r.role }) ? { go: true } : { go: false, why: 'level-too-low' };
+  }
   if (r.kind === 'none') return { go: false, why: 'not-a-member' };
   return { go: false, why: 'level-unreadable' };
 }

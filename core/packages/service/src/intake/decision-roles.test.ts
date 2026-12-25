@@ -1,9 +1,9 @@
 // GitHub sign-in, plan item 7: the decision gates read the action-to-role table, on the real store.
 // - Off (the default): nothing changes. The owner decides, anyone else is refused `not-owner`, and
 //   the forge is never asked for a role.
-// - On (`access.fromGitHub`): a verified person with `write` or above on the item's repository
-//   decides, on the CLI (their user token) and the console (the nonce, proof and token first). Their
-//   rows name their opaque ID. `read`, `triage`, no role and an unreadable role are refused, the row
+// - On (`access.fromGitHub`): a verified person with the table's role on the item's repository
+//   decides (`triage` for accept and adjust, else `write`), on the CLI (their user token) and the console (the nonce, proof and token first). Their
+//   rows name their opaque ID. `read`, no role and an unreadable role are refused, the row
 //   carries `access`, and nothing changes. The owner is judged the same way (fail closed).
 // - Plan item 15, on: a console decision's nonce must name its person (the token that asked
 //   `status`); one bound to nobody or to someone else is `bad-nonce`, before any role is read.
@@ -98,13 +98,12 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
     });
   });
 
-  it('on, CLI: read and triage are refused role-too-low, no role role-none; the row carries access; nothing changes', async () => {
+  it('on, CLI: read is refused role-too-low on adjust, no role role-none; the row carries access; nothing changes', async () => {
     // SA-7 (gap 3): a person the factory already knows is named on their refusal rows.
     const holder = await opaque(HOLDER.id);
     await withRoles(async () => {
       for (const [role, rule, access] of [
         ['read', 'role-too-low', 'read'],
-        ['triage', 'role-too-low', 'triage'],
         [null, 'role-none', 'none'],
       ] as const) {
         holderRole(role);
@@ -344,6 +343,22 @@ describe.skipIf(!hasDatabase)('sign-in plan item 7: decision gates read the role
         (r) => r.event === 'brief.accepted',
       );
       expect(accepted).toMatchObject({ actor: `person:${await opaque(HOLDER.id)}@cli` });
+    });
+  });
+
+  it('decision 103, on, CLI: triage accepts a plan and cannot cancel', async () => {
+    await withRoles(async () => {
+      holderRole('triage');
+      const d = await drafted(w);
+      const e = await refusal(w.http.call('cancel', { key: d.key }, cliAs(HOLDER)));
+      expect(e.rule).toBe('role-too-low');
+      const { runId } = await w.http.call(
+        'accept',
+        { key: d.key, confirmKey: d.key, version: d.brief.version, sha256: d.brief.sha256, userToken: HOLDER_TOKEN },
+        caller(),
+      );
+      expect(await w.db.store.getAcceptedBrief(d.item.id)).toMatchObject({ acceptedBy: HOLDER.id });
+      expect((await w.db.store.getActiveRun(d.item.id))?.id).toBe(runId);
     });
   });
 

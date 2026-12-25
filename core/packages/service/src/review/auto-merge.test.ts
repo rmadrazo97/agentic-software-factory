@@ -104,9 +104,11 @@ d('decision 68: the auto-merge switch', () => {
       files?: Record<string, string>;
       checks?: Record<string, 'success' | 'neutral'>;
       verdict?: 'pass' | 'concerns';
+      acceptedBy?: number;
     } = {},
   ) {
-    const w = await waitingRun(h, { files: opts.files ?? DOCS_CHANGE });
+    const { acceptedBy } = opts;
+    const w = await waitingRun(h, { files: opts.files ?? DOCS_CHANGE, ...(acceptedBy ? { acceptedBy } : {}) });
     setChecks(w.run.headSha as string, opts.checks ?? ALL_GREEN);
     h.steps.push({ result: { structured: reviewBrief(opts.verdict ?? 'pass') } });
     await tick();
@@ -220,6 +222,91 @@ d('decision 68: the auto-merge switch', () => {
         await tick();
         expect(h.forge.merges).toHaveLength(1);
         expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      });
+    });
+
+    // Decision 103: `triage` accepts and adjusts a plan, and no plan it shaped merges by itself.
+    describe('who shaped the plan (access.fromGitHub on)', () => {
+      const PERSON = 4343;
+      async function planned(
+        roleName: 'triage' | 'write' | null,
+        by: 'accept' | 'adjust',
+        mode?: EffectiveAutoMerge['mode'],
+      ) {
+        if (mode) setPolicy({ ...DOCS, mode });
+        const current = h.config.current;
+        if (!current) throw new Error('no config');
+        h.config.current = { ...current, policy: { ...current.policy, access: { fromGitHub: true } } };
+        h.forge.setAccess(h.repo, PERSON, { permission: roleName === 'write' ? 'write' : 'read', roleName });
+        relax();
+        const w = await reviewed(by === 'accept' ? { acceptedBy: PERSON } : {});
+        if (by === 'adjust') {
+          await db.store.appendLog({
+            event: 'brief.adjusted',
+            data: { mode: 'triage', version: 1, sha256: 'a'.repeat(64) },
+            workItemId: w.run.workItemId,
+            runId: null,
+            stepId: null,
+            decision: 'ok',
+            reason: null,
+            actor: `person:${(await db.store.personId(PERSON)).id}@console`,
+          });
+        }
+        return w.run;
+      }
+
+      it.each([
+        ['accept', 'triage', 'low-risk'],
+        ['accept', 'triage', 'agent-reviewed'],
+        ['accept', null, 'low-risk'],
+        ['adjust', 'triage', 'low-risk'],
+        ['adjust', 'triage', 'agent-reviewed'],
+      ] as const)('%s by a person with %s, %s: refused not-accepted, nothing merged', async (by, role, mode) => {
+        const run = await planned(role, by, mode);
+        for (let i = 0; i < 3; i += 1) await tick();
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['not-accepted']);
+      });
+
+      it.each(['accept', 'adjust'] as const)('%s by a person with write: auto-merge goes on', async (by) => {
+        await planned('write', by);
+        await tick();
+        expect(h.forge.merges).toHaveLength(1);
+      });
+
+      it('an earlier version accepted by a triage person still counts once the owner accepts a later one', async () => {
+        const run = await planned('triage', 'accept');
+        // As `resumeWithBrief` leaves it: the run's brief is the owner's, the first accept only in the log.
+        const real = db.store.getBrief;
+        db.store.getBrief = async (id) => {
+          const b = await real.call(db.store, id);
+          return b && { ...b, acceptedBy: h.forge.owner.id };
+        };
+        try {
+          await tick();
+        } finally {
+          db.store.getBrief = real;
+        }
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['not-accepted']);
+      });
+
+      it('forgetting the triage person who accepted does not release the plan', async () => {
+        const run = await planned('triage', 'accept');
+        expect(await db.store.forgetPerson((await db.store.personId(PERSON)).id)).toBe(true);
+        expect((await db.store.getBrief(run.briefId))?.acceptedBy).toBeNull();
+        await tick();
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['not-accepted']);
+      });
+
+      it('an unreadable role merges nothing', async () => {
+        const run = await planned('write', 'accept');
+        // An answer that names no role GitHub has is unreadable, never a role.
+        h.forge.setAccess(h.repo, PERSON, { permission: 'write', roleName: 'unknown' as never });
+        await tick();
+        expect(h.forge.merges).toEqual([]);
+        expect((await refusedWith(run.id)).refusals).toEqual(['data-unavailable', 'not-accepted']);
       });
     });
 

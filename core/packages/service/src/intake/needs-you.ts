@@ -48,6 +48,7 @@ import { mayShowBrief } from '../run/status.js';
 import { laneReads } from '../session/lane.js';
 import { takenBackBy } from '../undo/taken-back.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
+import { rolesOn } from './decision-role.js';
 import { type FailedPr, failedPrsMerged } from './failed-pr-merged.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
 import { parseParkedQuestions } from './parked.js';
@@ -413,7 +414,8 @@ async function parkedRows(
           kind: 'level-wait',
           id: `level-wait:${run.id}`,
           ...base,
-          levelNeeded: ACCOUNTABLE_LEVEL,
+          // Decision 103: with roles on the run needs `triage`, which counts as Propose.
+          levelNeeded: rolesOn(ctx) ? 'propose' : ACCOUNTABLE_LEVEL,
           expiresAt,
         });
       }

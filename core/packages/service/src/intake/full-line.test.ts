@@ -620,6 +620,16 @@ describe.skipIf(!hasDatabase)('Inbox reads: blocked and level-wait rows in needs
       levelNeeded: 'build',
       expiresAt: new Date(w.t.clock.now().getTime() + LEVEL_WAIT_EXPIRY_DAYS * DAY).toISOString(),
     });
+    // Decision 103: with GitHub roles on the run needs `triage`, shown as Propose.
+    const before = w.t.state.config;
+    if (!before) throw new Error('no config');
+    w.t.state.config = { ...before, policy: { ...before.policy, access: { fromGitHub: true } } };
+    try {
+      const on = await w.http.call('needsYou', { app: 'my-app' }, caller());
+      expect(rowOf(on, 'level-wait', l.key)).toMatchObject({ levelNeeded: 'propose' });
+    } finally {
+      w.t.state.config = before;
+    }
     // The level is back: the run is queued again.
     await w.db.store.moveRun(l.runId, { from: 'waiting', to: 'queued', actor: 'service' });
     expect(rowOf(await w.http.call('needsYou', {}, caller()), 'level-wait', l.key)).toBeUndefined();

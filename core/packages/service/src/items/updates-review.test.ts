@@ -10,7 +10,7 @@
 // only where they work, T-L5 an unreadable acceptor.
 import type { Brief, EffectiveConfig, Run, RunLogEntry, TrackerUpdateStore, WorkItem } from '@asf/api';
 import type { Pr } from '@asf/seams';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DECISIONS, type DecisionWhy } from '../plain/table.js';
 import { REVIEW_AGENT_TRIES } from '../review/agent-tries.js';
 import { approveReplyText, PERSON_WHY_LINES, personWhyOfRefusals } from '../review/merge-path.js';
@@ -310,6 +310,23 @@ describe('Q-M1: /approve only where it can ship the change; else why, and GitHub
     expect(renderUpdate(onboard as Update)).toContain(
       `- Why the factory does not merge it by itself: ${PERSON_WHY_LINES['never-auto']}`,
     );
+  });
+
+  it('decision 103: a plan a triage person accepted is a person’s to merge, never an `/approve`; unreadable waits', async () => {
+    const policy = { ...LOW_RISK, autoMergeMaxRisk: 'low', access: { fromGitHub: true } } as Policy;
+    const read = async (permission: () => Promise<unknown>, on = true) => {
+      const d = deps({ config: config(on ? policy : { ...policy, access: undefined }), risk: 'high' });
+      Object.assign(d.store, { getBrief: async () => ({ ...brief('high'), acceptedBy: 4343 }) });
+      Object.assign(d, { forge: { permission } });
+      return updateOf(d, reviewWait, ITEM, 'brief', reader);
+    };
+    const holds = (roleName: string) => async () => ({ permission: 'read', roleName });
+    expect(await read(holds('triage'))).toMatchObject({ person: 'plan-by-non-writer' });
+    expect(await read(holds('write'))).not.toHaveProperty('person', 'plan-by-non-writer');
+    expect(await read(() => Promise.reject(new Error('down')))).toBeNull();
+    const off = vi.fn(holds('triage'));
+    expect(await read(off, false)).not.toHaveProperty('person', 'plan-by-non-writer');
+    expect(off).not.toHaveBeenCalled();
   });
 
   it('a run that builds on unmerged work (session head) is a person’s', async () => {

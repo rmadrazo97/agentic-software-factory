@@ -29,6 +29,8 @@ export const PERSON_WHYS = [
   'protected-path',
   'check-weakening',
   'not-accepted',
+  // Decision 103: `tryAutoMerge` and the status comment read it (`planWriters`).
+  'plan-by-non-writer',
   'agent-changes',
   'blocked',
   // T-L3: a conflict with the base while conflict fixes are off.
@@ -46,6 +48,8 @@ export const PERSON_WHY_LINES: Readonly<Record<PersonWhy, string>> = {
   'protected-path': 'it changes files that only a person may merge',
   'check-weakening': 'it changes how the checks run, so a person reviews it',
   'not-accepted': 'its plan was not approved by the owner or a standing rule',
+  'plan-by-non-writer':
+    'someone without write access approved or changed its plan, so a person with write access merges it',
   'agent-changes': 'the review agent asked for changes',
   blocked: "a merge check needs a person (see the pull request's review comment)",
   conflict: 'the change conflicts with the main branch',

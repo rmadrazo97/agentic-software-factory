@@ -738,8 +738,8 @@ public repo GitHub reports `read` for every account, so `read` counts only for a
 |---|---|---|
 | none | nothing | nothing |
 | read | see the app's items, runs, history and context | see `config` (on the console anyone signed in sees it), `digest` and `operations` (rows only for apps you also read); `pipeline`, `skills` and `agents` need read on that app too |
-| triage | + ask for work (`request`) | as read |
-| write | + `accept`, `adjust`, `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
+| triage | + ask for work (`request`) and approve its plan (`accept`, `adjust`) | as read |
+| write | + `cancel`, `answer`, `retry`, `close`, `kill <key>` | + `settings propose`, `onboard` a repo you admin |
 | maintain | + `kill --app` and `resume --app` for that app | + `pause`, `resume`, machines, VM toolchains, slots; `replay` also needs maintain on every app it re-runs |
 | admin | + takeover (`factory start` on a run), `undo` | + `kill --all`, and stop, takeover and undo on any app |
 
@@ -754,7 +754,10 @@ merges an item they did not ask for: GitHub's rules decide (decision 102). That 
 nobody asked for (an event item or one with no requester): "stay yours" below covers the decision
 actions only, so a write collaborator's approval of such an item on github.com counts like any
 other, and the self-review guard does not apply. Only onboarding items are never merged by the
-service. Check each app repo's ruleset and CODEOWNERS before you turn the switch on.
+service. Check each app repo's ruleset and CODEOWNERS before you turn the switch on. A plan that someone
+without write accepted or adjusted never merges by itself, in any auto-merge mode: a person with write
+merges it (decision 103). That holds only while the switch is on: before you turn it off, look at the
+runs that wait for a merge.
 
 As merged today, some rows are not wired yet:
 - `request`, `retry`, `close`, `onboard` and `settings propose` still use the decision-60
@@ -765,11 +768,10 @@ As merged today, some rows are not wired yet:
 - `takeover`, `undo`, `replay`, onboarding items, items with no requester (agent, tracker and gated
   items) and the MCP door stay yours alone for these actions. Merging such an item is the **Merge**
   paragraph above.
-- A request filed by someone without write can be accepted, but its run parks (next line). Every door
-  stores your forge ID on the request, so the owner checks in `accept`, `adjust`, `answer` and `retry`
-  pass whoever filed it.
-- A run starts and keeps going only while the person it is for holds write on the app's repo, read
-  at each step. Without write it parks as `waiting (level)`. That includes your own runs, so GitHub
+- Every door stores your forge ID on a request, so the owner checks in `accept`, `adjust`, `answer`
+  and `retry` pass whoever filed it.
+- A run starts and keeps going only while the person it is for holds triage on the app's repo, read
+  at each step. Without it the run parks as `waiting (level)`. That includes your own runs, so GitHub
   must answer.
 
 **Your steps, once per factory:**
@@ -808,8 +810,9 @@ As merged today, some rows are not wired yet:
    it until the gaps in `context/security.md` ("Do not turn `access.fromGitHub` on yet") are closed.
    Among them: the console does not show a person's roles; nobody has checked that the factory App's
    token reads roles (if it cannot, your own runs park); a legacy control tree cannot set `access`.
-   Before you merge it, check each repo's collaborators: everyone with write on an app's repo can
-   then decide on that app's items you asked for, and every writer on the control repo can request,
+   Before you merge it, check each repo's collaborators: everyone with triage on an app's repo can
+   then approve that app's plans, everyone with write can decide on its items, and every writer on
+   the control repo can request,
    retry, close and onboard on any app.
 
 **What a person does.**
@@ -1971,7 +1974,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
   cancel, answer). The owner's level needs no forge read, so stopping never waits on GitHub. Host-team
   `levels` are no longer read: an old policy that sets them leaves only the owner acting, and with the
   switch on `levels` is refused. With the switch on, GitHub roles decide (§5.8). A person's run reads
-  their role on the app's repo at each step start, and without write the run waits
+  their role on the app's repo at each step start, and without triage the run waits
   (`waiting (level)`). A person acts as themselves after `factory login`. Every stored actor is an
   opaque ID (`person:<uuid>`).
 - **A client organisation.** With `deploy.organisation` the organisation is the account: its repos

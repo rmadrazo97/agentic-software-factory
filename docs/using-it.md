@@ -159,8 +159,8 @@ person's GitHub role decides:
 | GitHub role | On which repo | What it allows |
 |---|---|---|
 | read | app repo | status, needs-you, history and ask for that app |
-| triage | app repo | request |
-| write | app repo | accept, adjust, cancel, answer, retry, close, kill one item |
+| triage | app repo | request, and approve its plan (accept, adjust) |
+| write | app repo | cancel, answer, retry, close, kill one item |
 | maintain | control repo | pause, resume, replay, machines and slots |
 | maintain | app repo | stop one app (admin on the control repo also may) |
 | admin | app repo or control repo | takeover and undo |
