@@ -29,6 +29,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
+import { rolesOn, standingOnApp } from '../intake/decision-role.js';
 import { handOverOf } from '../review/hand-over.js';
 import { plainFields } from '../run/status.js';
 
@@ -68,10 +69,23 @@ export function personOfFor(ctx: Pick<ServiceContext, 'store'>): (forgeId: numbe
 /**
  * `ChatLinks`' `isMember` (security review 9): a forge login with a level now. A forge outage or an
  * unreadable policy is no member (fail closed: nothing is linked).
+ *
+ * With `access.fromGitHub` on (SW-3): someone who may read `status` on at least one app, their role
+ * read live on each app's repository until one passes. A link only opens per-app actions, each
+ * checked again, so a role on the control repository alone links nobody; an app whose role cannot be
+ * read counts as none.
  */
-export function isMemberFor(ctx: Pick<ServiceContext, 'people' | 'log'>): (forgeId: number) => Promise<boolean> {
+export function isMemberFor(
+  ctx: Pick<ServiceContext, 'people' | 'log' | 'config' | 'factory' | 'forge'>,
+): (forgeId: number) => Promise<boolean> {
   return async (forgeId) => {
     try {
+      if (rolesOn(ctx)) {
+        for (const app of Object.keys(ctx.factory.current()?.apps ?? {})) {
+          if ((await standingOnApp(ctx, 'status', forgeId, app)).ok) return true;
+        }
+        return false;
+      }
       return (await ctx.people.levelOf(forgeId)).kind === 'level';
     } catch {
       ctx.log.warn('chat.member_unreadable');

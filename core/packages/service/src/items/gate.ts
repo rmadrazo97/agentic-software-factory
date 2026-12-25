@@ -2,7 +2,9 @@
 // member item. A polled item is judged by the service only: `Tracker.authorOf` (the forge's record,
 // never the text or the tracker's association field) → `People.authorize(…, 'request')` → level.
 // A bot, an app, a missing or deleted author, a forge error, a person in no levelled team or one
-// whose level cannot be read is a non-member: the item is `gated`, for good.
+// whose level cannot be read is a non-member: the item is `gated`, for good. With `access.fromGitHub`
+// on, the poll passes the author's role on the item's app's repository instead, and a verdict of
+// `unavailable` records nothing: the item is judged again (`poll.ts`).
 //
 // What `gated` means, everywhere it is read:
 // - Triage only (start class `background`: no requester, so v0.7's `stepStartClass` reads `person`),

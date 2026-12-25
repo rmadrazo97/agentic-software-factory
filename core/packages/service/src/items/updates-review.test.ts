@@ -843,6 +843,38 @@ describe('T-L4: /approve and /accept only where they work', () => {
     expect(await updateOf(deps({ config: full }), drafted, ITEM, 'brief', read)).toMatchObject({ acceptHere: false });
   });
 
+  it('SW-3, access.fromGitHub on: an issue filed in the tracker says that the owner accepts; a door’s item, and off, as before', async () => {
+    const drafted = {
+      id: 5,
+      event: 'brief.drafted',
+      data: { briefId: 'b1', version: 1, route: 'direct' },
+      runId: null,
+      workItemId: ITEM.id,
+    } as unknown as RunLogEntry;
+    const high = { byId: async () => brief('high'), latest: async () => brief('high') };
+    const said = async (on: boolean, requesterId: number | null, acceptFromTracker = true) => {
+      const access = on ? { access: { fromGitHub: true } } : {};
+      const c = {
+        ...config({ areas: [], acceptFromTracker, ...access } as Policy),
+        lane: { triggers: ['request'] },
+      } as EffectiveConfig;
+      const u = await updateOf(deps({ config: c }), drafted, { ...ITEM, requesterId } as WorkItem, 'brief', high);
+      if (!u) throw new Error('no update');
+      return renderUpdate(u);
+    };
+    expect(await said(true, null)).toContain(
+      "This needs the owner's approval before the work starts: the owner comments `/accept` here, or accepts it with `factory accept`.",
+    );
+    const cli = await said(true, null, false);
+    expect(cli).toContain("This needs the owner's approval before the work starts: the owner accepts it with `factory");
+    expect(cli).not.toContain('/accept');
+    const open = 'This needs one approval before the work starts: comment `/accept` here, or accept it';
+    expect(await said(true, 1001)).toContain(open);
+    expect(await said(false, null)).toContain(open);
+    expect(renderUpdate({ ...picked, ownerAccepts: true })).toContain('Next, the owner approves the plan;');
+    expect(renderUpdate({ ...picked })).toContain('Next, someone approves the plan;');
+  });
+
   it('the accept line: /accept with acceptFromTracker; else `factory accept <key>`', () => {
     const risk = { line: 'feature, risk high', waits: true };
     expect(renderUpdate({ ...picked, risk })).toContain('comment `/accept` here');

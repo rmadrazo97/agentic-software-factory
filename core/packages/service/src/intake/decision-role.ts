@@ -24,6 +24,8 @@ import {
   type ApiErrorCode,
   type GitHubRole,
   ownerActor,
+  type PeopleRefusal,
+  type PersonLevel,
   personActor,
   type Repo,
   RepoSchema,
@@ -33,6 +35,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
+import { levelOfRole } from '../people/role-gate.js';
 import { refusalActor } from '../people/role-refusal.js';
 import { createRoleReader, type RoleReader } from '../people/roles.js';
 
@@ -156,6 +159,34 @@ export async function decisionRole(
     return { ok: false, refusal: ROLE_REFUSALS.tooLow, access: access(reading.role) };
   }
   return { ok: true, role: reading.role, access: access(reading.role) };
+}
+
+/** What a person may do on one app: their role there and the level it stands for, or why nothing. */
+export type AppStanding = { ok: true; role: GitHubRole; level: PersonLevel } | { ok: false; why: PeopleRefusal };
+
+/**
+ * Switch-on gap SW-3: the readers that asked decision 60's level (the tracker gate, a standing rule's
+ * requester, an accepter at auto-merge, an issue's answers) ask this while `rolesOn(ctx)`. It reads
+ * `forgeId`'s role live on `app`'s own repository, never the control repository's, and checks it
+ * against the table's need for `action`. `level` is `levelOfRole`'s. An app outside the configuration
+ * has no repository, so nobody stands there; an unreadable role is `level-unreadable`.
+ *
+ * It does not say who may accept an item: `decisionRole` does (an item with no requester is the owner's).
+ */
+export async function standingOnApp(
+  ctx: Pick<ServiceContext, 'config' | 'factory' | 'forge' | 'log'>,
+  action: RoleAction,
+  forgeId: number,
+  app: string,
+): Promise<AppStanding> {
+  const apps = ctx.factory.current()?.apps ?? {};
+  const repo = Object.hasOwn(apps, app) ? apps[app]?.repo : undefined;
+  if (repo === undefined) return { ok: false, why: 'not-a-member' };
+  const r = await roleReaderOf(ctx).roleFor(forgeId, repo);
+  if (r.kind === 'none') return { ok: false, why: 'not-a-member' };
+  if (r.kind !== 'role') return { ok: false, why: 'level-unreadable' };
+  if (!roleMeets(roleNeedFor(action), { appRole: r.role })) return { ok: false, why: 'level-too-low' };
+  return { ok: true, role: r.role, level: levelOfRole(forgeId, ctx.config.owner.id, r.role) };
 }
 
 /**

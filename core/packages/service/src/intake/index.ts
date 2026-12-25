@@ -125,7 +125,7 @@ export async function pollsDue(ctx: ServiceContext): Promise<void> {
     last.items = now;
     try {
       const r = await pollTrackerItems(ctx);
-      if (r.recorded > 0 || r.unplaced > 0) ctx.log.info('intake.poll.items', { ...r });
+      if (r.recorded > 0 || r.unplaced > 0 || r.unreadable) ctx.log.info('intake.poll.items', { ...r });
     } catch (e) {
       ctx.log.warn('intake.poll.items-failed', { error: e instanceof Error ? e.name : 'unknown' });
     }

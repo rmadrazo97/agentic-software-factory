@@ -14,6 +14,11 @@
 //   person the people registry allows to accept now (Build or Ship, by forge ID; the App's own acts
 //   carry no actor), at or after the draft was written. Text never acts (§4.5).
 //
+// With `access.fromGitHub` on (SW-3), a person's level is not read from the control repository: who
+// may accept is `decisionRole`'s answer (the item's app's repository, the table's need for `accept`;
+// an item with no requester, every polled issue before its accept included, is the owner's), and the
+// level a rule names is the one the requester's role on that repository stands for (`levelOfRole`).
+//
 // Either way the accept is the one `handleAccept` makes without the forge session: the same store
 // call, the same run fields and hand-over, the same refusals (the app must still take requests,
 // its repo must be in the linked account, the owner must hold an accepting level), with
@@ -54,6 +59,7 @@ import { isReviewFollowUp, startsFromHead } from '../review/needs-person.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
 import { newRunFields, resolveStart, unshownField } from './accept.js';
 import { requestApp } from './common.js';
+import { decisionRole, rolesOn, standingOnApp } from './decision-role.js';
 import { isAgentItem, isEventItem, isTrackerItem, isUnacceptedAgentItem, isUnacceptedGatedItem } from './raised.js';
 
 /**
@@ -193,7 +199,8 @@ export function trackerAcceptFor(i: {
   if (unshown) return { ok: false, refused: unshown };
   if (brief.body.questions.length > 0) return { ok: false, refused: 'questions' };
   if (i.announcedAt === null) return { ok: false, refused: 'not-announced' };
-  const signal = allowedSignal(i);
+  // SW-3: with `access.fromGitHub` on, the accept is recorded as the owner's when they signalled too.
+  const signal = allowedSignal({ ...i, ownerFirst: i.config.policy.access?.fromGitHub === true });
   if (!signal) return { ok: false, refused: 'no-owner-signal' };
   return ownerLoginMismatch(signal, i.owner) ? { ok: true, signal, loginMismatch: true } : { ok: true, signal };
 }
@@ -202,6 +209,7 @@ export function trackerAcceptFor(i: {
  * The first signal on the issue by the owner's forge ID or a forge ID in `accepters`, at or after
  * the draft (and its announcement, when known), in the forge's whole seconds; undefined when none.
  * Pure: `trackerAcceptFor`'s signal rule, also read for a refused draft (issue #42: its reply).
+ * `ownerFirst`: the owner's first such signal, when there is one, before anyone else's earlier one.
  */
 export function allowedSignal(i: {
   brief: Pick<Brief, 'createdAt'>;
@@ -209,6 +217,7 @@ export function allowedSignal(i: {
   signals: readonly TrackerAcceptSignal[];
   accepters?: ReadonlySet<number>;
   announcedAt?: Date | null;
+  ownerFirst?: boolean;
 }): TrackerAcceptSignal | undefined {
   const drafted = i.brief.createdAt ? i.brief.createdAt.getTime() : null;
   // AU fixes S-L3: the later of the draft and its announcement on the issue.
@@ -216,13 +225,14 @@ export function allowedSignal(i: {
   const since = bound !== null ? Math.floor(bound / 1000) * 1000 : null;
   // R-L (owner rename): the forge ID is authoritative; a login that differs from the configured one
   // still accepts (the caller warns `owner.login-mismatch`). A login alone never acts.
-  return i.signals.find(
+  const allowed = i.signals.filter(
     (s) =>
       since !== null &&
       s.at.getTime() >= since &&
       s.actorId !== null &&
       (s.actorId === i.owner.id || i.accepters?.has(s.actorId) === true),
   );
+  return (i.ownerFirst ? allowed.find((s) => s.actorId === i.owner.id) : undefined) ?? allowed[0];
 }
 
 // ---- issue #42: a refused `/accept` gets one reply ----
@@ -384,7 +394,7 @@ async function replyToRefusedAccept(
     ctx.log.warn('intake.tracker-accept.unavailable', { key: item.key });
     return;
   }
-  const accepters = await trackerAccepters(ctx, signals);
+  const accepters = await trackerAccepters(ctx, item, signals);
   if (!allowedSignal({ brief, owner: ctx.config.owner, signals, accepters, announcedAt })) return;
   logOnce(ctx, item.key, brief.version, 'intake.tracker-accept.refused', { rule: refused });
   if (port && !(await port.claimUpdate({ ...claim, at: ctx.clock.now() }).catch(() => false))) return;
@@ -440,7 +450,8 @@ export type ServiceAcceptSkip =
 /**
  * Whether a team member's item still comes from a person at its recorded level: the forge's record
  * of the issue's author, read again, and that person's level now (levels change, inv-78). True for
- * every origin that is not `level:<x>`.
+ * every origin that is not `level:<x>`. With `access.fromGitHub` on, the level is the one their role on
+ * the item's app's repository stands for now: `write` or above for `level:build`, never `triage`.
  */
 async function requesterStillAtLevel(ctx: ServiceContext, item: WorkItem): Promise<boolean> {
   const recorded = originLevel(requestOriginOf(item));
@@ -454,11 +465,26 @@ async function requesterStillAtLevel(ctx: ServiceContext, item: WorkItem): Promi
       forgeId = await ctx.store.forgeIdOf(item.requester);
     }
     if (forgeId === null) return false;
+    if (rolesOn(ctx)) {
+      const s = await standingOnApp(ctx, 'request', forgeId, item.app);
+      return s.ok && levelAtLeast(s.level, recorded);
+    }
     const now = await ctx.people.levelOf(forgeId);
     return now.kind === 'level' && levelAtLeast(now.level, recorded);
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether `forgeId` may accept this item now. `access.fromGitHub` off: Build or Ship. On: as
+ * `factory accept` judges them (`decisionRole`), and a gated item is the owner's whatever the role,
+ * even once it has a requester.
+ */
+async function mayAcceptNow(ctx: ServiceContext, item: WorkItem, forgeId: number): Promise<boolean> {
+  if (!rolesOn(ctx)) return (await ctx.people.authorize(forgeId, 'accept')).ok;
+  if (item.gated === true && forgeId !== ctx.config.owner.id) return false;
+  return (await decisionRole(ctx, 'accept', forgeId, item)).ok;
 }
 
 /**
@@ -481,8 +507,9 @@ export async function acceptOnOwnersBehalf(
   if (!config || !target.ok || !isAcceptableRoute(brief.body.route)) return { ok: false, skip: 'app' };
   // v0.8 (inv-78): the acceptor accepts at the level read just now (decision 60's default: Ship).
   try {
-    const a = await ctx.people.authorize(acceptor, 'accept');
-    if (!a.ok) return { ok: false, skip: 'level' };
+    if (!(await mayAcceptNow(ctx, item, acceptor))) return { ok: false, skip: 'level' };
+    // The level read made the acceptor's opaque ID (the accept's row names it); the role read does not.
+    if (rolesOn(ctx)) await ctx.store.personId(acceptor);
   } catch {
     return { ok: false, skip: 'level' };
   }
@@ -565,16 +592,20 @@ function logOnce(ctx: ServiceContext, key: string, version: number, what: string
 }
 
 /**
- * The forge IDs among `signals` (not the owner's) whom the people registry allows to accept now
- * (Build or Ship). A Propose member, a non-member and an unreadable level are left out.
+ * The forge IDs among `signals` (not the owner's) who may accept `item` now (`mayAcceptNow`). A
+ * Propose member, a non-member and an unreadable level or role are left out.
  */
-async function trackerAccepters(ctx: ServiceContext, signals: readonly TrackerAcceptSignal[]): Promise<Set<number>> {
+async function trackerAccepters(
+  ctx: ServiceContext,
+  item: WorkItem,
+  signals: readonly TrackerAcceptSignal[],
+): Promise<Set<number>> {
   const out = new Set<number>();
   const ids = new Set(signals.map((s) => s.actorId).filter((id): id is number => id !== null));
   ids.delete(ctx.config.owner.id);
   for (const id of ids) {
     try {
-      if ((await ctx.people.authorize(id, 'accept')).ok) out.add(id);
+      if (await mayAcceptNow(ctx, item, id)) out.add(id);
     } catch {
       // Unreadable: not an accepter.
     }
@@ -682,7 +713,7 @@ export async function standingAccepts(ctx: ServiceContext): Promise<StandingAcce
         ctx.log.warn('intake.tracker-accept.unavailable', { key: item.key });
         continue;
       }
-      const accepters = await trackerAccepters(ctx, signals);
+      const accepters = await trackerAccepters(ctx, item, signals);
       const t = trackerAcceptFor({ brief, item, config, owner: ctx.config.owner, signals, accepters, announcedAt });
       if (!t.ok || t.signal.actorId === null) {
         // Signals by anyone else are counted, never acted on (§4.2, §4.5).
@@ -749,21 +780,32 @@ export class AcceptorUnreadable extends Error {}
  * `/approve` reads it). A Build member's accept counts only while a standing rule would accept the
  * same brief had a Build member asked (`requesters: [level:build]`, with its kinds and risk limit).
  * Anyone else, or no accepted brief: no. A level that cannot be read throws `AcceptorUnreadable`.
+ * With `access.fromGitHub` on, the member's level is the one their role on the item's app's repository
+ * stands for, so nobody but the owner is Ship and an accept by `triage` never counts.
  */
 export async function acceptedForAutoMerge(
-  ctx: Pick<ServiceContext, 'store' | 'people' | 'config' | 'factory' | 'clock'>,
+  ctx: Pick<ServiceContext, 'store' | 'people' | 'config' | 'factory' | 'clock' | 'forge' | 'log'>,
   run: Pick<Run, 'briefId' | 'workItemId'>,
 ): Promise<boolean> {
   const brief = await ctx.store.getBrief(run.briefId);
   if (brief === null || brief.status !== 'accepted' || brief.acceptedBy === null) return false;
   if (brief.acceptedBy === ctx.config.owner.id) return true;
-  const level = await ctx.people.levelOf(brief.acceptedBy);
-  if (level.kind === 'unreadable') throw new AcceptorUnreadable(level.why);
-  if (level.kind !== 'level') return false;
-  if (level.level === 'ship') return true;
-  if (level.level !== 'build') return false;
-  const item = await ctx.store.getWorkItem(run.workItemId);
-  if (!item) return false;
+  let item: WorkItem | null;
+  if (rolesOn(ctx)) {
+    item = await ctx.store.getWorkItem(run.workItemId);
+    if (!item) return false;
+    const s = await standingOnApp(ctx, 'accept', brief.acceptedBy, item.app);
+    if (!s.ok && s.why === 'level-unreadable') throw new AcceptorUnreadable('forge');
+    if (!s.ok || s.level !== 'build') return false;
+  } else {
+    const level = await ctx.people.levelOf(brief.acceptedBy);
+    if (level.kind === 'unreadable') throw new AcceptorUnreadable(level.why);
+    if (level.kind !== 'level') return false;
+    if (level.level === 'ship') return true;
+    if (level.level !== 'build') return false;
+    item = await ctx.store.getWorkItem(run.workItemId);
+    if (!item) return false;
+  }
   const d = autoAcceptRuleFor({
     brief,
     item: { ...item, requestOrigin: 'level:build' },

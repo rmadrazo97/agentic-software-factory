@@ -176,6 +176,8 @@ export type Update =
       followUpWait?: string;
       /** T-L4: `/accept` on the issue works (`acceptFromTracker`). Absent: yes (as before). */
       acceptHere?: boolean;
+      /** SW-3, `access.fromGitHub` on: an item with no requester, whose accept is the owner's alone. */
+      ownerAccepts?: true;
     }
   | { kind: 'accepted'; ref: string; key: string; title: string | null; by: Accepter }
   | { kind: 'needs-you'; ref: string; key: string; title: string | null; why: WaitKind; url: string | null }
@@ -252,6 +254,13 @@ function stop(text: string): string {
   return text.endsWith('.') ? text : `${text}.`;
 }
 
+/** SW-3: the accept line of an item only the owner accepts. Fixed words only. */
+function ownerAcceptLine(here: boolean, key: string): string {
+  return here
+    ? "This needs the owner's approval before the work starts: the owner comments `/accept` here, or accepts it with `factory accept`."
+    : `This needs the owner's approval before the work starts: the owner accepts it with \`factory accept ${key}\`.`;
+}
+
 /** V1 plan, item 4: the hand-over's comment on the pull request. Fixed words only. */
 export function renderPrHandOver(text: string, approve = false): string {
   return approve ? `${stop(text)}\n\nA comment \`/approve\` here works too.` : stop(text);
@@ -300,10 +309,12 @@ export function renderUpdate(u: Update): string {
         lead.push(
           '',
           !u.risk
-            ? 'Next, someone approves the plan; then the work starts.'
-            : u.acceptHere === false
-              ? `This needs one approval before the work starts: accept it with \`factory accept ${u.key}\`.`
-              : 'This needs one approval before the work starts: comment `/accept` here, or accept it with `factory accept`.',
+            ? `Next, ${u.ownerAccepts ? 'the owner' : 'someone'} approves the plan; then the work starts.`
+            : u.ownerAccepts
+              ? ownerAcceptLine(u.acceptHere !== false, u.key)
+              : u.acceptHere === false
+                ? `This needs one approval before the work starts: accept it with \`factory accept ${u.key}\`.`
+                : 'This needs one approval before the work starts: comment `/accept` here, or accept it with `factory accept`.',
         );
       }
       tech.push(`- Route: ${u.route}`);
@@ -494,6 +505,7 @@ export async function updateOf(
         risk: draftRisk(config, item, b, d.clock.now()),
         ...(await followUpWaitOf(d, item, acceptHere)),
         acceptHere,
+        ...(config?.policy?.access?.fromGitHub === true && item.requesterId === null ? { ownerAccepts: true } : {}),
         detail:
           mode === 'detailed'
             ? {

@@ -205,8 +205,13 @@ export function readsOnly(action: RoleAction, input: unknown): boolean {
   return isRunReadRoleAction(action) && action !== 'ask' && !roleReadIsLive(action, input);
 }
 
-/** The level handlers still read off `Caller.person`: the owner `ship`, `write` and above `build`. */
-function levelOf(forgeId: number, ownerId: number, role: GitHubRole | null): ActingPerson['level'] {
+/**
+ * The one mapping from a role that passed its need to a level: handlers still read it off
+ * `Caller.person`, and the standing rules off an item's `level:<x>` origin. The configured owner is
+ * `ship`, `write` and above `build`, anything less `propose`; nobody else is ever `ship`. Only for a
+ * person who passed: no role is no level, which this cannot say.
+ */
+export function levelOfRole(forgeId: number, ownerId: number, role: GitHubRole | null): ActingPerson['level'] {
   if (forgeId === ownerId) return 'ship';
   return roleAtLeast(role, 'write') ? 'build' : 'propose';
 }
@@ -234,7 +239,7 @@ export function createRoleGate(deps: RoleGateDeps): RoleGate {
       const read = (repo: Repo): Promise<RoleReading> => deps.reader.roleFor(forgeId, repo, { cached });
       const pass = async (role: GitHubRole | null, visible: AppVisibility): Promise<RoleGateResult> => ({
         ok: true,
-        person: { opaqueId: await deps.personId(forgeId), level: levelOf(forgeId, deps.ownerId, role) },
+        person: { opaqueId: await deps.personId(forgeId), level: levelOfRole(forgeId, deps.ownerId, role) },
         visible,
       });
       if (need.scope === 'person') return pass(null, { kind: 'all' });

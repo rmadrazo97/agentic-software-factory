@@ -417,10 +417,15 @@ describe('CHT team views over the store', () => {
           throw new Error('forge down');
         },
       },
+      factory: { current: () => null },
       log: quiet,
     } as never);
     expect(await down(3201)).toBe(false);
-    const none = isMemberFor({ people: { levelOf: async () => ({ kind: 'non-member' }) }, log: quiet } as never);
+    const none = isMemberFor({
+      people: { levelOf: async () => ({ kind: 'non-member' }) },
+      factory: { current: () => null },
+      log: quiet,
+    } as never);
     expect(await none(3201)).toBe(false);
   });
 });
