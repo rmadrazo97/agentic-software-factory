@@ -773,7 +773,8 @@ As merged today, some rows are not wired yet:
   must answer.
 
 **Your steps, once per factory:**
-1. `factory setup signin` in your own terminal. On an installed factory it keeps the sign-in App you
+1. `factory setup signin` in your own terminal. A first App, or `--replace`, also needs a browser on this
+   computer: GitHub sends it back to `127.0.0.1`. On an installed factory it keeps the sign-in App you
    have. It asks for the App's client secret at a hidden prompt (on the App's page: "Generate a new
    client secret") and saves it to `~/.config/asf/signin-client-secret` (0600). Nothing else changes,
    and nobody signs in again.
@@ -782,7 +783,8 @@ As merged today, some rows are not wired yet:
      start), and everyone runs `factory login` again.
    - `--url https://<host>` (repeatable) lists the console's callback for each https URL people will
      open it on: in a new App's manifest, or printed for you to add by hand. GitHub keeps at most 10
-     callback URLs. Today the console signs in on this computer only.
+     callback URLs. By default the console signs in on this computer only; for its remote address see
+     "Deciding from the console's remote address" below.
 2. **Enable Device Flow** on the App's page (`factory login` needs it). Setup checks it.
 3. **The callbacks:** on the App's page, add the three setup prints: the console's
    `http://127.0.0.1/_console/signin/callback`, and the MCP door's `http://127.0.0.1/callback` and
@@ -790,11 +792,13 @@ As merged today, some rows are not wired yet:
    Only `127.0.0.1` gets GitHub's any-port loopback rule (`localhost` and `[::1]` do not), so the
    console may run on any port. Open the console at `http://127.0.0.1:<port>`: the one-click
    sign-in shows only there, and `localhost` keeps the device-code sign-in. GitHub has no API to edit
-   callbacks, so add each by hand. Keep wildcard matching off.
+   callbacks, so add each by hand. Keep wildcard matching off. Only if you will decide from the
+   console's remote address, add `https://<hostname>/_console/signin/callback` too.
 4. **Make the App public** (its page → Advanced → Make public). An App made by an earlier setup is
    private, and whether another account can sign in through a private App of a personal account is
-   untested. Public costs little: the App holds no permission on any repo, and today the doors
-   that take a GitHub sign-in (the CLI and the console) run on this computer only. A linked chat
+   untested. Public costs little: the App holds no permission on any repo, and the doors
+   that take a GitHub sign-in (the CLI and the console) run on this computer only, but for the
+   console's remote address when you turn that on, which takes the owner only. A linked chat
    account is the other way in (`context/security.md`). An organisation whose people are all members may
    keep it private.
 5. `factory doctor` checks the client ID, the secret file (0600, yours, for that App), device flow,
@@ -821,6 +825,26 @@ As merged today, some rows are not wired yet:
   file) and refreshes silently. Any command that needs you signs you in on demand at a terminal,
   never in an agent's shell. `factory whoami` also says where the sign-in is kept, and your GitHub
   role on the control repo and on each app where you hold one.
+
+**Deciding from the console's remote address.** Off by default: at its Cloudflare Tunnel hostname the
+console is view only. It needs a console version with
+[asf-gui #126](https://github.com/rmadrazo97/asf-gui/pull/126) and
+[#129](https://github.com/rmadrazo97/asf-gui/pull/129), and a `decisions` block in the console's
+git-ignored `.factory/console/remote.yaml`. The block is the only switch for the remote address: the
+policy's `access.remoteDecisions` does not turn this on or off. Accept, adjust, cancel and answer also
+need `console` in the policy's `decisionDoors`, as on this computer. With the block, the configured
+owner, and nobody else, can sign in with GitHub there, then accept, adjust, cancel, answer, request and
+control runs.
+It takes two locks together: Cloudflare Access with the one email the block names, checked on every
+request, and the owner's GitHub sign-in made at that same address (8 hours at most). Reviews, Sync and
+an item's visuals stay on this computer.
+
+The console's README, "Deciding from the remote address", has the block, the steps and what to do if
+you lose a phone. On this side: add the https callback of step 3, keep expiring user tokens on for the
+sign-in App (GitHub's default), and run `factory setup signin` if the secret file is missing. Do not
+give the callback a Cloudflare Access bypass (§5.10 says why). Stop the console before you start it
+again: a second one takes the next free port, and the tunnel keeps reaching the old one.
+`context/security.md` lists the risks that remain.
 
 ### 5.9 A normal Claude chat: the remote MCP door
 
@@ -1019,9 +1043,9 @@ device flow off. It is neither the sign-in App nor the factory App (decision 96)
   remove the secret and send again: the note goes out under the person's name, so the factory does
   not edit it). A repo where the review App is not installed answers `review-app-not-installed`
   with the install link.
-- **Where.** The console on this computer only, opened at `http://127.0.0.1:<port>`. A remote
-  console session is view only ("reviews are only possible on this computer"). Never from the CLI,
-  an MCP client or a chat: there is no approve command or tool.
+- **Where.** The console on this computer only, opened at `http://127.0.0.1:<port>`. At the
+  console's remote address nobody can review, not even the owner signed in there to decide (§5.8):
+  "reviews are only possible on this computer". Never from the CLI, an MCP client or a chat: there is no approve command or tool.
 - **The token.** The console server keeps it in memory, never in the browser, usable for at most 10
   minutes (the string stays on the redaction list for an hour). Right after the review, whatever the
   answer, it tries to revoke it at GitHub, with one retry; a failure logs `review revoke failed`, and
@@ -1083,12 +1107,14 @@ click. They confirm, and the card reads the item again. The review on GitHub car
   ingress rule: the callback is a console path. Check that
   `cloudflared tunnel ingress rule https://<host>/_console/review/callback` names the console's
   service, not the `/mcp` rule of §5.9 step 3.
-- **Cloudflare Access:** no change and no bypass now. Once reviews are served: GitHub's redirect
-  back is a cross-site navigation, so if the Access cookie is `SameSite=Strict` it shows the Access
-  login again. Then add one self-hosted application for exactly `<host>/_console/review/callback`
-  (and `/_console/signin/callback`) with a **Bypass** policy. The page behind it is fixed HTML with no
-  data; the POST it makes is same origin and stays behind Access and the session cookie. The `/mcp`
-  bypass of §5.9 step 4 is separate and unchanged.
+- **Cloudflare Access:** no change, and no **Bypass** policy for any console path. A bypassed request
+  reaches the console without an Access token, and the console refuses every remote request that has
+  none. So a bypass for `/_console/signin/callback` breaks the owner's remote sign-in (§5.8), and one
+  for `/_console/review/callback` would do the same once reviews are served. If you added one, delete
+  it. If GitHub's redirect back shows the Access login again, the Access application's cookie is
+  probably `SameSite=Strict` (the redirect is a cross-site navigation): set it to `Lax`. An Access
+  session that has ended looks the same: log in and sign in once more. The `/mcp` bypass of §5.9 step 4
+  is separate and unchanged.
 - **The claude.ai connector:** nothing to change. It keeps using the remote door App. Never paste
   the review App's client ID or secret into the connector dialog. Ask the chat "approve GH-<n>": the
   answer must be that it has no tool for that.
