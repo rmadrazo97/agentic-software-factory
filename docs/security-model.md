@@ -59,7 +59,9 @@ flowchart LR
 
 ## Remote access
 
-Only the console can sit behind a Cloudflare tunnel, and remote viewers are read-only: decisions, run control and sync answer "only possible on this computer". The API and the MCP door refuse any `Origin` header and any non-loopback host, so a tunnel cannot reach them.
+Only the console can sit behind a Cloudflare tunnel, and by default everyone there is view only: decisions, run control and sync answer "only possible on this computer". The API and the MCP door refuse any `Origin` header and any non-loopback host, so a tunnel cannot reach them.
+
+The owner, and nobody else, can be allowed to decide and control runs at the console's remote address. That is off unless the console's own `remote.yaml` has a `decisions` block, and it needs a console version with [asf-gui #126](https://github.com/rmadrazo97/asf-gui/pull/126) and [#129](https://github.com/rmadrazo97/asf-gui/pull/129). It takes two locks together: the owner's Cloudflare Access email, checked on every request, and the owner's GitHub sign-in made at that address. Reviews, sync and an item's visuals stay on this computer. [The security rules](../context/security.md) list the risks that remain, a stolen signed-in phone first.
 
 ## Reporting a problem
 
@@ -68,5 +70,5 @@ Do not open a public issue for a vulnerability. GitHub private vulnerability rep
 ## Read next
 
 - [The security rules](../context/security.md): what must keep holding, and what is still open.
-- [The console's security notes](https://github.com/rmadrazo97/asf-gui/blob/main/docs/security.md): sign-in, decisions on this computer, cookies and tokens.
+- [The console's security notes](https://github.com/rmadrazo97/asf-gui/blob/main/docs/security.md): sign-in, decisions on this computer and at the remote address, cookies and tokens.
 - [The security design record](security/README.md): the full threat analysis.

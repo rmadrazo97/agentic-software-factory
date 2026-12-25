@@ -25,7 +25,7 @@ plan, and merges once you approve. Merging without a person is off by default.
 flowchart LR
   you([You]) --> cli["CLI: factory"]
   you --> browser[Browser on this computer]
-  remote([Remote viewer]) -- "Cloudflare tunnel: console only, read-only remotely" --> console
+  remote([Remote viewer]) -- "Cloudflare tunnel: console only, view only by default" --> console
   browser --> console["Console server"]
   agent([Your own agent]) --> mcp["MCP door :7462"]
   dm([Slack owner DM]) --> slack["Slack door"]
@@ -96,10 +96,18 @@ of apps, context, skills, pipeline, machines and agents. It refreshes every 15 s
 data as stale, and never shows sample data.
 
 After you sign in with GitHub, you can decide (accept, adjust, cancel), answer questions and control
-runs (request, retry, kill, close, pause, resume) from the console. That works only on this computer.
-A viewer who comes through a Cloudflare tunnel can read; every write answers "only possible on this
-computer". The console holds its own key and refuses the CLI's owner token.
+runs (request, retry, kill, close, pause, resume) from the console. By default that works only on this
+computer: a viewer who comes through a Cloudflare tunnel can read, and every write answers "only
+possible on this computer". The console holds its own key and refuses the CLI's owner token.
 Configuration stays code: the console shows a command to copy, never a settings form.
+
+The owner, and nobody else, can also decide and control runs through the tunnel, for example from a
+phone. It is off until you add a `decisions` block to the console's `remote.yaml`, and it needs a
+console version with [asf-gui #126](https://github.com/rmadrazo97/asf-gui/pull/126) and
+[#129](https://github.com/rmadrazo97/asf-gui/pull/129). You pass Cloudflare Access with your own email,
+then sign in with GitHub at that address. Pull request reviews, Sync and an item's visuals stay on this
+computer. The console README, "Deciding from the remote address", has the steps, and
+[the security rules](../context/security.md) the risks.
 
 ## MCP
 
