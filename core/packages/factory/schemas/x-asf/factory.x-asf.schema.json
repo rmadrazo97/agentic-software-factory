@@ -358,7 +358,7 @@
       "properties": {
         "levels": {
           "title": "Levels",
-          "description": "Removed (sign in with GitHub, decision §5.5): GitHub's five repo roles replace the three levels. Read as before only while access.fromGitHub is off, so an old config keeps loading; with access.fromGitHub true it is refused (guardrail.levels-removed): delete it and add people on GitHub. Do not write it in a new config.",
+          "description": "Removed (sign in with GitHub, decision §5.5): GitHub's five repo roles replace the three levels. Its lists give nobody a right: while access.fromGitHub is off an old config that sets it still loads, and only the configured owner may act; with access.fromGitHub true it is refused (guardrail.levels-removed): delete it and add people on GitHub. Do not write it in a new config.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -634,11 +634,11 @@
           "additionalProperties": false,
           "properties": {
             "fromGitHub": {
-              "description": "The switch. true: a person's GitHub role (read, triage, write, maintain or admin; a custom role counts as its base role) decides what they may do. The role on an app's repo governs that app's actions; the role on the control repo governs factory-wide actions, and the control repo opens no app. A role counts only when GitHub confirms the person is a collaborator, so read on a public repo is nothing. A change reads the role from GitHub at that moment; a read may use a cache of at most 60 s. Merges follow GitHub's own rules (rulesets, CODEOWNERS). The configured owner id keeps only the local stop and pause when GitHub is down. Cannot be set with levels. The service gates read it step by step (sign-in plan items 6 to 9); until they do, true changes no gate. Absent or false: today's rule, unchanged (the configured owner, plus levels holders where levels is set).",
+              "description": "The switch. true: a person's GitHub role (read, triage, write, maintain or admin; a custom role counts as its base role) decides what they may do. The role on an app's repo governs that app's actions; the role on the control repo governs factory-wide actions, and the control repo opens no app. A role counts only when GitHub confirms the person is a collaborator, so read on a public repo is nothing. A change reads the role from GitHub at that moment; a read may use a cache of at most 60 s. Merges follow GitHub's own rules (rulesets, CODEOWNERS). The configured owner id keeps only the local stop and pause when GitHub is down. Cannot be set with levels. The service gates read it step by step (sign-in plan items 6 to 9); until they do, true changes no gate. Absent or false: the configured owner holds every right, and people with write access to the control repo may accept, retry and stop runs. An old config that still sets levels leaves only the owner acting.",
               "type": "boolean"
             },
             "remoteDecisions": {
-              "description": "true: signed-in remote console sessions may also decide, act and review (each person still needs the owner's Cloudflare Access rule and a remote.yaml line). Absent or false: remote sessions read only and every remote action is refused remote. Has effect only with fromGitHub true.",
+              "description": "Reserved: it is checked and kept, and nothing acts on it, whatever its value. Whether anyone may decide at the console's remote address is set on the console's own computer, by the decisions block of its git-ignored remote.yaml, and only for the configured owner.",
               "type": "boolean"
             }
           }

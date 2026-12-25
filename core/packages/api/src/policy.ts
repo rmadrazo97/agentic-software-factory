@@ -120,9 +120,10 @@ export interface PolicySpec {
   /**
    * Operate from the console (docs/console-v2/operate-from-console-prd.md §4, §4.7): `fromGitHub`,
    * the switch (a person's level on an app comes from their base permission on its repo), and
-   * `remoteDecisions` (signed-in remote console sessions may also decide). The control repo's own
-   * policy only (OFS `x-asf.policy.access`; the frozen legacy schema has no home for it). Absent or
-   * false: today's behaviour.
+   * `remoteDecisions`, reserved: nothing acts on it. The owner's decisions at the console's remote
+   * address are switched on by the `decisions` block of the console's own `remote.yaml`. The control
+   * repo's own policy only (OFS `x-asf.policy.access`; the frozen legacy schema has no home for it).
+   * Absent or false: today's behaviour.
    */
   access?: { fromGitHub?: boolean; remoteDecisions?: boolean };
 }
