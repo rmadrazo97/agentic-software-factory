@@ -1,5 +1,7 @@
 # PRD: operate the factory from the console, with GitHub as the source of truth
 
+> **Remote decisions were built differently.** Nothing acts on `access.remoteDecisions`, which this PRD makes the switch for them (§4.6, §4.7, §9 Q2 and the tables after it). The switch is a `decisions` block in the console's own git-ignored `remote.yaml`. It lets the configured owner, and nobody else, decide and control runs at the console's remote address. Reviews there stay off, and entries do not pair an email with a GitHub id. It needs a console version with [asf-gui #126](https://github.com/rmadrazo97/asf-gui/pull/126) and [#129](https://github.com/rmadrazo97/asf-gui/pull/129). See the console's README, "Deciding from the remote address".
+
 ## Owner summary
 
 - **What gets built.** A person with write access to an app's GitHub repo can run that app's work from the web console: accept, adjust, answer, retry, cancel and stop, without the CLI.

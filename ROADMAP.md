@@ -28,7 +28,7 @@ The "Backed by" column links the finding or design doc that backs an item. A das
 |---|---|---|---|
 | **GitHub sign-in and roles.** A person's GitHub role on a repo decides what they may do. | off by default | [F-005](research/findings/F-005-everyone-builds.md) | [Role table](core/packages/api/src/roles.ts) |
 | **Context pull request split.** The service's own notes go to a second pull request that the factory may merge alone. | planned | [Context design](docs/context/README.md) | [Spec](docs/context/context-pr-split.md) |
-| **Decisions and run control from the console.** On this computer, after GitHub sign-in. | works today | [Console audit](docs/console-v2/audit-2026-12-10.md) | [Console README](https://github.com/rmadrazo97/asf-gui#sign-in-to-decide) |
+| **Decisions and run control from the console.** On this computer, after GitHub sign-in. The owner can also switch it on for the console's remote address. | works today | [Console audit](docs/console-v2/audit-2026-12-10.md) | [Console README](https://github.com/rmadrazo97/asf-gui#sign-in-to-decide) |
 | **Approve and request changes from the console.** Each one becomes a GitHub review, so GitHub stays the source of truth. | planned | [Console audit](docs/console-v2/audit-2026-12-10.md) | [Plan](docs/console-v2/operate-from-console-prd.md) |
 | **New product with a design input.** A request carries a design, a saved HTML page, that the plan and build steps read. | planned | [F-017](research/findings/F-017-starting-a-new-product.md) | [Design](docs/new-product/README.md) |
 | **Open Factory Spec format.** `.factory/` loads in the Open Factory Spec format or the old one. | works today | [F-009](research/findings/F-009-factory-as-code.md) | [Release notes](docs/releases/r1-v0.9.0.md) |

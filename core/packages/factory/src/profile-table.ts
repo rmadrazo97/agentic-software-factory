@@ -271,7 +271,10 @@ const factoryXAsfRows: ProfileRow[] = [
     'access.fromGitHub',
     'the control repo only (packs cannot govern); true: GitHub repo roles decide, never with levels; absent or false: today (sign-in §5.5)',
   ),
-  policy('access.remoteDecisions', 'the control repo only; absent or false: remote reads only (operate PRD §4.6)'),
+  policy(
+    'access.remoteDecisions',
+    'the control repo only; reserved, nothing acts on it: the console’s own remote.yaml (decisions) is the switch',
+  ),
   policy('autopilot'),
   policy('autoMergeMaxRisk'),
   e('deployment', 'unvalidated until the code-half schema (WP6a); its leaves: deployment.schema.json'),

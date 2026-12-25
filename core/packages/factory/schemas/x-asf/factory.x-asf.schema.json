@@ -638,7 +638,7 @@
               "type": "boolean"
             },
             "remoteDecisions": {
-              "description": "true: signed-in remote console sessions may also decide, act and review (each person still needs the owner's Cloudflare Access rule and a remote.yaml line). Absent or false: remote sessions read only and every remote action is refused remote. Has effect only with fromGitHub true.",
+              "description": "Reserved: it is checked and kept, and nothing acts on it, whatever its value. Whether anyone may decide at the console's remote address is set on the console's own computer, by the decisions block of its git-ignored remote.yaml, and only for the configured owner.",
               "type": "boolean"
             }
           }

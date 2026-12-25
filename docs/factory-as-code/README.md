@@ -325,7 +325,8 @@ The guardrails. One block now, not several policy files, so nothing combines acr
 | `learn` | The learning switch |
 | `context.autoMerge` | How the curator's context pull requests merge. Absent or `false`: a person merges them. `true`: the factory merges a context-only one when every guard holds (see [the context management system](#the-context-management-system)) |
 | `remoteMcp.text`, `remoteMcp.write` | What the remote MCP door serves to a normal Claude chat. Both absent or `false`: three read tools with fields only. `text`: the read tools answer in full. `write`: the run-control tools too (see `core/README.md` §5.9) |
-| `access.fromGitHub`, `access.remoteDecisions` | Operate from the console (`docs/console-v2/operate-from-console-prd.md` §4). They reach the effective policy only when `true`; the service does not read them yet. Absent or `false` is today's behaviour. OFS only: a legacy tree cannot set them |
+| `access.fromGitHub` | GitHub roles decide who may do what (`core/README.md` §5.8). It reaches the effective policy only when `true`. Absent or `false`: the configured owner decides, plus the holders of `levels` where that is set. OFS only: a legacy tree cannot set it |
+| `access.remoteDecisions` | Reserved: checked and kept, but nothing acts on it. Whether the owner may decide at the console's remote address is set by the `decisions` block of the console's own `remote.yaml`. OFS only: a legacy tree cannot set it |
 
 The detailed rules for `onboarding.secretScan` globs and `ciRunners` labels are unchanged. See
 [onboarding](../onboarding/README.md) §3 and [declared CI runners](../decisions/drafts/declared-ci-runners.md).
