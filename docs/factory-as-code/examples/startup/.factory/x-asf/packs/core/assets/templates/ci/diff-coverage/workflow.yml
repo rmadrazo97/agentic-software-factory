@@ -8,12 +8,16 @@
 #   requirements.txt                      -> .github/diff-coverage/
 # Then edit the two app steps of the `tests` job so that the tests write the coverage file
 # `config.json` names (lcov or Cobertura XML), and list the app's code and test files in
-# `config.json`.
+# `config.json`. An `exclude` entry hides every file it matches from the rule, so product code under
+# a name such as `tests/` or `x.test.ts` would pass unread: replace the short default list with the
+# exact paths of the app's own tests and of config that no test can load.
 #
 # The rule (assumed, pending the short design DC-1) is red when a changed code file has measured
-# changed lines and none was run, is missing from the coverage report, or gains a
-# coverage-ignore comment; green when no changed file is code. The workflow runs on every pull
-# request and always reports: there is no path filter.
+# changed lines and none was run, holds a function the change added or edited that never ran, is
+# missing from the coverage report, or gains a coverage-ignore comment; green when no changed file
+# is code. A report with no function data for a file (no lcov `FN`, no Cobertura `<method>`) is
+# judged by its lines: red when more changed lines were missed than run. The workflow runs on every
+# pull request and always reports: there is no path filter.
 #
 # Two jobs, on two fresh runners (v0.5 review F2). `tests` runs the head's own code (its install
 # and its tests) and hands over the coverage file only, as an artifact. `diff-coverage`, the
@@ -118,6 +122,13 @@ jobs:
         with:
           name: diff-coverage-report
           path: ${{ runner.temp }}/diff-coverage/report
+      # diff-cover reads `git diff`, which shows no lines of a file that an attribute or a NUL byte
+      # makes binary. This file outranks every .gitattributes of the head.
+      - name: Show git every file as text
+        run: |
+          set -euo pipefail
+          mkdir -p .git/info
+          echo '* diff' > .git/info/attributes
       - name: Apply the rule
         run: |
           set -euo pipefail

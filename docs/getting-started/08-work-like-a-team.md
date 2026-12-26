@@ -146,6 +146,8 @@ Only for apps marked `reviews: optional`. Nothing merges by itself without all t
              cargo llvm-cov --workspace --locked --lcov --output-path coverage/lcov.info
    ```
 
+   In `config.json`, add the crates' own test folders to `exclude`, by exact path (for example `crates/engine/tests/**`): the default list holds only a top-level `tests/`, because an entry such as `**/tests/**` would also hide product code in a folder of that name.
+
    Keep the template's other steps (its Node step reads the rule's config). The rule reads lcov or Cobertura XML from the path `config.json` names. A change to `.github/**` never merges by itself, so a PR cannot loosen these jobs on its own.
 
    **A crate that is not at the root.** The commands above assume one crate (or workspace) with its `Cargo.toml` at the repo root. Otherwise, give every `cargo` command `--manifest-path`. For several crates, for example in `rewrites/<slug>/`, loop over them. In `code-health`, replace the two `cargo` steps with:

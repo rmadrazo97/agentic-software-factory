@@ -26,6 +26,20 @@ const RULE = templatePath('diff-coverage', 'rule.mjs');
 const CONFIG = templatePath('diff-coverage', 'config.json');
 const REAL_DIFF_COVER = process.env.ASF_DIFF_COVER ?? '';
 
+/** Excludes by folder and file name at any depth: what an app may still list, and the default once did. */
+const WIDE_EXCLUDES = [
+  '.github/**',
+  '**/*.test.*',
+  '**/*_test.*',
+  '**/tests/**',
+  '**/test/**',
+  '**/fixtures/**',
+  '**/node_modules/**',
+  '**/dist/**',
+  '**/build/**',
+  '**/coverage/**',
+];
+
 type Stats = Record<string, { violation_lines: number[]; covered_lines: number[] }>;
 
 /** A diff-cover that writes `report` where `--format json:<path>` says, or exits `exit`. */
@@ -408,8 +422,13 @@ describe('issue 41: a file absent from the report of which no line is code', () 
 
 describe('issue 56: folder-name excludes do not reach into a Rust crate’s src tree', () => {
   const FN = 'pub fn build() -> u32 {\n    1\n}\n';
+  let wide = '';
+  beforeEach(() => {
+    wide = join(work, 'wide.json');
+    writeFileSync(wide, JSON.stringify({ ...JSON.parse(readFileSync(CONFIG, 'utf8')), exclude: WIDE_EXCLUDES }));
+  });
   /** A fresh `pr` branch off main with `files`, the coverage file listing `covered`, and `stats`. */
-  const judge = (files: Files, covered: string[] = ['src/a.js'], stats: Stats = {}, config = CONFIG): Ran => {
+  const judge = (files: Files, covered: string[] = ['src/a.js'], stats: Stats = {}, config = wide): Ran => {
     repo.git('checkout', '-q', '-B', 'pr', 'main');
     repo.commit(files);
     writeUntracked('coverage/lcov.info', lcov(...covered));
@@ -475,7 +494,7 @@ describe('issue 56: folder-name excludes do not reach into a Rust crate’s src 
 
   it('a config’s anchored exclude is never widened by the cut', () => {
     const file = join(work, 'config.json');
-    const config = JSON.parse(readFileSync(CONFIG, 'utf8'));
+    const config = JSON.parse(readFileSync(wide, 'utf8'));
     writeFileSync(file, JSON.stringify({ ...config, exclude: [...config.exclude, 'src/*.rs'] }));
     excluded(judge({ 'src/lib.rs': FN }, undefined, undefined, file));
     // `src/*.rs` matches the cut `src/mod.rs` but not the path: still judged.
@@ -503,7 +522,7 @@ describe('issue 76: the changed lines no test ran, per file, capped and escaped'
   it('a green file with some changed lines not run lists them; the verdict is unchanged', () => {
     const r = pr(
       { 'src/a.js': 'export function a(x) {\n  if (x) return 0;\n  return x + 1;\n}\n' },
-      { stats: { 'src/a.js': { violation_lines: [2, 4], covered_lines: [3] } } },
+      { stats: { 'src/a.js': { violation_lines: [2, 4], covered_lines: [1, 3] } } },
     );
     green(r);
     expect(r.stdout).toContain('Changed lines no test ran (diff-cover):\n- `src/a.js`: 2, 4\n');
@@ -525,7 +544,7 @@ describe('issue 76: the changed lines no test ran, per file, capped and escaped'
       stats[`src/f${i}.js`] = { violation_lines: many(50, 10_000), covered_lines: [1] };
     }
     const r = pr(files, { coverage: lcov('src/a.js', ...Object.keys(files)), stats });
-    green(r);
+    red(r);
     const section = r.stdout.slice(r.stdout.indexOf('Changed lines no test ran'));
     expect(Buffer.byteLength(section, 'utf8')).toBeLessThan(4096 + 100);
     expect(section).toMatch(/\n… \d+ more files\n/);
@@ -543,6 +562,443 @@ describe('issue 76: the changed lines no test ran, per file, capped and escaped'
     );
     red(r, 'not-in-report · `src/n?::error::z?.js`', '- `` src/x`y.js ``: 1\n');
     for (const line of r.stdout.split('\n')) expect(line.startsWith('::')).toBe(false);
+  });
+});
+
+describe('a function the change added or edited that never ran is red, whatever ran beside it', () => {
+  /** A real lcov record: `fns` are [first line, last line or null, times called], `lines` [line, hits]. */
+  const record = (path: string, fns: [number, number | null, number][], lines: [number, number][]): string =>
+    [
+      'TN:',
+      `SF:${path}`,
+      ...fns.map(([a, b], i) => `FN:${a},${b === null ? '' : `${b},`}f${i}`),
+      ...fns.map(([, , n], i) => `FNDA:${n},f${i}`),
+      ...lines.map(([l, n]) => `DA:${l},${n}`),
+      'end_of_record',
+      '',
+    ].join('\n');
+  /** src/a.js goes from `before` to `after`; diff-cover's report is worked out from the added lines and `lines`. */
+  const edit = (
+    before: string,
+    after: string,
+    fns: [number, number | null, number][],
+    lines: [number, number][],
+    coverage = record('src/a.js', fns, lines),
+  ): Ran => {
+    repo.git('checkout', '-q', 'main');
+    repo.commit({ 'src/a.js': before });
+    repo.git('checkout', '-q', '-B', 'pr');
+    repo.commit({ 'src/a.js': after });
+    writeUntracked('coverage/lcov.info', coverage);
+    const added = new Set<number>();
+    for (const m of repo
+      .git('diff', '-U0', 'main', 'pr', '--', 'src/a.js')
+      .matchAll(/^@@ .* \+(\d+)(?:,(\d+))? @@/gm)) {
+      for (let i = 0; i < Number(m[2] ?? 1); i++) added.add(Number(m[1]) + i);
+    }
+    const of = (ran: boolean) => lines.filter(([l, n]) => added.has(l) && n > 0 === ran).map(([l]) => l);
+    const s = { violation_lines: of(false), covered_lines: of(true) };
+    const seen = s.violation_lines.length + s.covered_lines.length > 0;
+    return rule(fakeDiffCover(work, { report: report(seen ? { 'src/a.js': s } : {}) }));
+  };
+  const A = 'export function a(x) {\n  return x + 1;\n}\n';
+  const FEE = 'export function fee(q) {\n  const base = q * 2;\n  return base;\n}\n';
+
+  it('the finding: a constant that ran on import beside a function no test calls', () => {
+    const r = edit(
+      A,
+      `${A}export const RATE = 2;\n${FEE}`,
+      [
+        [1, null, 3],
+        [5, null, 0],
+      ],
+      [
+        [2, 3],
+        [4, 1],
+        [6, 0],
+        [7, 0],
+      ],
+    );
+    red(r, 'untested-function · `src/a.js`: never ran, starting at line 5');
+  });
+
+  it('padding with lines that ran does not help', () => {
+    const pad = Array.from({ length: 30 }, (_, i) => `export const c${i} = ${i};\n`).join('');
+    const lines: [number, number][] = [[2, 3], ...Array.from({ length: 30 }, (_, i): [number, number] => [4 + i, 1])];
+    const r = edit(
+      A,
+      `${A}${pad}${FEE}`,
+      [
+        [1, null, 3],
+        [34, null, 0],
+      ],
+      [...lines, [35, 0], [36, 0]],
+    );
+    red(r, 'untested-function · `src/a.js`: never ran, starting at line 34');
+  });
+
+  it('a function on one line: its line runs on import, the function does not', () => {
+    const r = edit(
+      A,
+      `${A}export const fee = (q) => q * 2;\n`,
+      [
+        [1, null, 3],
+        [4, null, 0],
+      ],
+      [
+        [2, 3],
+        [4, 1],
+      ],
+    );
+    red(r, 'untested-function · `src/a.js`: never ran, starting at line 4');
+  });
+
+  it('two functions on one line, the second never called, when the report says the line did not run', () => {
+    const r = edit(
+      A,
+      `${A}export const f = () => 1, fee = (q) => q * 2;\nexport const n = 1;\n`,
+      [
+        [1, 3, 3],
+        [4, 4, 2],
+        [4, 4, 0],
+      ],
+      [
+        [2, 3],
+        [4, 0],
+        [5, 1],
+      ],
+    );
+    red(r, 'untested-function · `src/a.js`: never ran, starting at line 4');
+  });
+
+  it('a method, and an object member on its own line, that no test calls', () => {
+    const CLASS = 'export class C {\n  a() {\n    return 1;\n  }\n  b() { return 2; }\n}\nexport const N = 1;\n';
+    const r = edit(
+      A,
+      CLASS,
+      [
+        [2, null, 1],
+        [5, null, 0],
+      ],
+      [
+        [3, 1],
+        [5, 0],
+        [7, 1],
+      ],
+    );
+    red(r, 'untested-function · `src/a.js`: never ran, starting at line 5');
+  });
+
+  it('only the parameters of a function no test calls: nothing measured, still red', () => {
+    red(
+      edit(
+        FEE,
+        FEE.replace('(q)', '(q, r)'),
+        [[1, null, 0]],
+        [
+          [2, 0],
+          [3, 0],
+        ],
+      ),
+      'untested-function · `src/a.js`: never ran, starting at line 1',
+    );
+  });
+
+  it('a callback over several lines that never ran, inside a function that did', () => {
+    const before = 'export function a(x) {\n  const y = x + 1;\n  return y;\n}\n';
+    const after =
+      'export function a(x) {\n  const y = x + 2;\n  on("late", (e) => {\n    drop(e);\n    stop(e);\n  });\n  return y;\n}\n';
+    const r = edit(
+      before,
+      after,
+      [
+        [1, null, 1],
+        [3, null, 0],
+      ],
+      [
+        [2, 1],
+        [3, 1],
+        [4, 0],
+        [5, 0],
+        [7, 1],
+      ],
+    );
+    red(r, 'untested-function · `src/a.js`: never ran, starting at line 3');
+  });
+
+  it('honest edits stay green', () => {
+    const cases: [string, string, string, [number, number | null, number][], [number, number][]][] = [
+      [
+        'an error branch no test takes, in a function that ran',
+        A,
+        'export function a(x) {\n  if (x < 0) {\n    throw new Error("negative");\n  }\n  return x + 2;\n}\n',
+        [[1, null, 3]],
+        [
+          [2, 3],
+          [3, 0],
+          [5, 3],
+        ],
+      ],
+      [
+        'a short callback on a line that ran',
+        A,
+        'export function a(x) {\n  return run(x + 2).catch(() => null);\n}\n',
+        [
+          [1, null, 3],
+          [2, null, 0],
+        ],
+        [[2, 3]],
+      ],
+      [
+        'the same in a branch that did not run, beside a line that did',
+        A,
+        'export function a(x) {\n  if (!x) return\n    list.map((i) => i.id);\n  return x + 2;\n}\n',
+        [
+          [1, null, 3],
+          [3, null, 0],
+        ],
+        [
+          [2, 3],
+          [3, 0],
+          [4, 3],
+        ],
+      ],
+      [
+        'a comment inside a function no test calls',
+        FEE,
+        FEE.replace('  return base;', '  // rounded later\n  return base;'),
+        [[1, null, 0]],
+        [
+          [2, 0],
+          [4, 0],
+        ],
+      ],
+      [
+        'a constant beside an old function no test calls',
+        FEE,
+        `export const RATE = 2;\n${FEE}`,
+        [[2, null, 0]],
+        [
+          [1, 1],
+          [3, 0],
+          [4, 0],
+        ],
+      ],
+      [
+        'a branch below a callback that never ran: the callback has ended',
+        'export function a(x) {\n  on((e) => {\n    drop(e);\n  });\n  return x + 1;\n}\n',
+        'export function a(x) {\n  on((e) => {\n    drop(e);\n  });\n  if (!x) {\n    return 0;\n  }\n  return x + 2;\n}\n',
+        [
+          [1, null, 3],
+          [2, null, 0],
+        ],
+        [
+          [2, 3],
+          [3, 0],
+          [5, 3],
+          [6, 0],
+          [8, 3],
+        ],
+      ],
+    ];
+    for (const [name, before, after, fns, lines] of cases) {
+      const r = edit(before, after, fns, lines);
+      expect(r.code, `${name}\n${r.stdout}`).toBe(0);
+    }
+  });
+
+  it('a file renamed as it is, with an old function no test calls, stays green', () => {
+    repo.commit({ 'src/a.js': `${A}${FEE}` });
+    repo.branch('pr');
+    repo.git('mv', 'src/a.js', 'src/b.js');
+    repo.git('commit', '-q', '-m', 'rename');
+    writeUntracked(
+      'coverage/lcov.info',
+      record(
+        'src/b.js',
+        [
+          [1, null, 1],
+          [4, null, 0],
+        ],
+        [
+          [2, 1],
+          [5, 0],
+          [6, 0],
+        ],
+      ),
+    );
+    green(rule(fakeDiffCover(work, { report: report({}) })));
+  });
+
+  it('two functions of one name are told apart by their order', () => {
+    const cov = [
+      'SF:src/a.js',
+      ...['FN:1,go', 'FN:4,go', 'FNDA:2,go', 'FNDA:0,go'],
+      ...['DA:2,2', 'DA:5,0', 'DA:7,1'],
+      'end_of_record\n',
+    ].join('\n');
+    const after = 'export function a() {\n  return 1;\n}\nexport function b() {\n  return 2;\n}\nexport const n = 1;\n';
+    const lines: [number, number][] = [
+      [2, 2],
+      [5, 0],
+      [7, 1],
+    ];
+    const r = edit(A, after, [], lines, cov);
+    red(r, 'untested-function · `src/a.js`: never ran, starting at line 4');
+    expect(r.stdout).not.toContain('line 1');
+  });
+
+  it('lcov 2.2 function records (FNL, FNA)', () => {
+    const cov =
+      'SF:src/a.js\nFNL:0,1,3\nFNA:0,3,a\nFNL:1,5,8\nFNA:1,0,fee\nDA:2,3\nDA:4,1\nDA:6,0\nDA:7,0\nend_of_record\n';
+    const lines: [number, number][] = [
+      [2, 3],
+      [4, 1],
+      [6, 0],
+      [7, 0],
+    ];
+    red(
+      edit(A, `${A}export const RATE = 2;\n${FEE}`, [], lines, cov),
+      'untested-function · `src/a.js`: never ran, starting at line 5',
+    );
+  });
+
+  it('Cobertura methods: a method with no line run is red, one that ran is green', () => {
+    for (const hits of [0, 1]) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      const file = join(work, 'config.json');
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(CONFIG, 'utf8')), coverage: 'coverage.xml' }));
+      repo.commit({ 'src/a.js': `${A}export const RATE = 2;\n${FEE}` });
+      const line = (n: number, h: number) => `<line number="${n}" hits="${h}"/>`;
+      const fee = `${line(6, hits)}${line(7, 0)}`;
+      writeUntracked(
+        'coverage.xml',
+        `<?xml version="1.0"?>\n<coverage><packages><package><classes><class name="x" filename="src/x.js"/><class name="a" filename="src/a.js"><methods><method name="fee" signature="(q)"><lines>${fee}</lines></method></methods><lines>${line(2, 1)}${line(4, 1)}${fee}</lines></class></classes></package></packages></coverage>\n`,
+      );
+      const stats = {
+        'src/a.js': { violation_lines: hits ? [7] : [6, 7], covered_lines: hits ? [4, 6] : [4] },
+      };
+      const r = rule(fakeDiffCover(work, { report: report(stats) }), file);
+      if (hits) green(r);
+      else red(r, 'untested-function · `src/a.js`: never ran, starting at line 6');
+    }
+  });
+
+  it('Cobertura as Istanbul writes it: a method lists its first line only', () => {
+    const file = join(work, 'config.json');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(CONFIG, 'utf8')), coverage: 'coverage.xml' }));
+    repo.branch('pr');
+    repo.commit({ 'src/a.js': `${A}export const RATE = 2;\n${FEE.replace('* 2', '* 3')}` });
+    writeUntracked(
+      'coverage.xml',
+      '<coverage><class name="a.js" filename="src/a.js"><methods><method name="a" hits="1" signature="()V"><lines><line number="1" hits="1"/></lines></method><method name="fee" hits="0" signature="()V"><lines><line number="5" hits="0"/></lines></method></methods><lines><line number="2" hits="1"/><line number="4" hits="1"/><line number="6" hits="0"/><line number="7" hits="0"/></lines></class></coverage>\n',
+    );
+    const stats = { 'src/a.js': { violation_lines: [6, 7], covered_lines: [4] } };
+    red(
+      rule(fakeDiffCover(work, { report: report(stats) }), file),
+      'untested-function · `src/a.js`: never ran, starting at line 5',
+    );
+  });
+
+  it('a Rust generic compiled for two types counts as run when one of them ran', () => {
+    const RS = 'pub fn show<T>(t: T) -> u32 {\n    if check(&t) {\n        return 1;\n    }\n    2\n}\n';
+    for (const second of [0, 1]) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit({ 'src/lib.rs': RS });
+      writeUntracked(
+        'coverage/lcov.info',
+        `SF:src/lib.rs\nFN:1,_RshowU8\nFN:1,_RshowStr\nFNDA:0,_RshowU8\nFNDA:${second},_RshowStr\nDA:1,1\nDA:2,1\nDA:3,0\nDA:5,1\nend_of_record\n`,
+      );
+      const stats = { 'src/lib.rs': { violation_lines: [3], covered_lines: [1, 2, 5] } };
+      const r = rule(fakeDiffCover(work, { report: report(stats) }));
+      if (second) green(r);
+      else red(r, 'untested-function · `src/lib.rs`: never ran, starting at line 1');
+    }
+  });
+
+  it('no function data for the file: red when more changed lines were missed than run', () => {
+    const lines: [number, number][] = [
+      [4, 1],
+      [6, 0],
+      [7, 0],
+    ];
+    const after = `${A}export const RATE = 2;\n${FEE}`;
+    red(edit(A, after, [], lines), 'mostly-untested · `src/a.js`: 2 of 3 lines not run');
+    green(
+      edit(
+        A,
+        after,
+        [],
+        [
+          [4, 1],
+          [6, 1],
+          [7, 0],
+        ],
+      ),
+    );
+  });
+});
+
+describe('the rule started through a linked folder', () => {
+  it('runs: it does not end green having done nothing', () => {
+    repo.branch('pr');
+    repo.commit({ 'src/new.js': 'export const n = 1;\n' });
+    symlinkSync(dirname(RULE), join(work, 'linked'));
+    const args = ['--repo', repo.dir, '--base', 'main', '--head', 'pr', '--config', CONFIG, '--diff-cover', 'none'];
+    red(runNode(join(work, 'linked', 'rule.mjs'), args, work), 'no-coverage-file');
+  });
+});
+
+describe('a file git would call binary is read as text', () => {
+  const FEE = 'export function fee(q) {\n  /* c8 ignore next */\n  return q * 2;\n}\n';
+
+  it('an ignore comment is still found under a -diff attribute, after a NUL byte, and on a `++` line', () => {
+    for (const files of [
+      { '.gitattributes': '*.js -diff\n', 'src/new.js': FEE },
+      { 'src/new.js': `// \0\n${FEE}` },
+      { 'src/new.js': 'let n = 0;\n++n; /* c8 ignore next */\n' },
+    ] as Files[]) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit(files);
+      writeUntracked('coverage/lcov.info', lcov('src/a.js', 'src/new.js'));
+      red(rule(fakeDiffCover(work, { report: report({}) })), 'ignore-comment · `src/new.js`: 1 added');
+    }
+  });
+
+  it('the workflow makes git show every line of them to diff-cover', () => {
+    repo.branch('pr');
+    repo.commit({
+      '.gitattributes': '*.js -diff\n',
+      'src/.gitattributes': 'new.js binary\n',
+      'src/new.js': FEE,
+      'src/nul.js': `// \0\n${FEE}`,
+    });
+    const lines = () => repo.git('diff', 'main', 'pr').match(/return q \* 2/g)?.length ?? 0;
+    expect(lines()).toBe(0);
+    const r = runBash(workflowStep('diff-coverage', 'Show git every file as text'), repo.dir, {});
+    expect(r.code, r.stderr).toBe(0);
+    expect(lines()).toBe(2);
+  });
+});
+
+describe('the default excludes hide no product code by its folder or a common name', () => {
+  it('product code in such places is judged', () => {
+    for (const path of [
+      'src/api/test/route.ts',
+      'src/lib/tests/fee.ts',
+      'src/lib/fixtures/fee.ts',
+      'src/lib/coverage/fee.ts',
+      'src/lib/build/fee.ts',
+      'src/fee.spec.ts',
+      'src/fee.d.ts',
+      'src/fee.config.ts',
+      'server.config.ts',
+    ]) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit({ [path]: 'export const x = 1;\n' });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${path}\``);
+    }
   });
 });
 
@@ -592,6 +1048,7 @@ describe('review F2: the status job runs no head code', () => {
       'Read the rule and its tool from the merge base',
       "Install diff-cover (pinned by hash, never from the app's manifest)",
       'actions/download-artifact',
+      'Show git every file as text',
       'Apply the rule',
     ]);
     const scripts = judge.steps.map((s) => s.run ?? '').join('\n');
@@ -664,6 +1121,11 @@ describe('the rule takes the coverage file from outside the repo (--coverage, re
     const args = ['--repo', repo.dir, '--base', 'main', '--head', 'pr', '--config', CONFIG, '--diff-cover', dc];
     red(runNode(RULE, [...args, '--coverage', cov], work), 'not-in-report · `src/new.js`');
     writeFileSync(cov, lcov('src/a.js', 'src/new.js'));
+    // The report measures line 1 and diff-cover shows nothing: it did not see the change.
+    red(runNode(RULE, [...args, '--coverage', cov], work), 'lines-not-seen · `src/new.js`');
+    args[args.length - 1] = fakeDiffCover(work, {
+      report: report({ 'src/new.js': { violation_lines: [], covered_lines: [1] } }),
+    });
     green(runNode(RULE, [...args, '--coverage', cov], work));
     red(runNode(RULE, [...args, '--coverage', join(work, 'none')], work), 'no-coverage-file');
   });
@@ -684,5 +1146,14 @@ describe.skipIf(REAL_DIFF_COVER === '')('inv-46 with the real diff-cover (ASF_DI
     const r = rule(REAL_DIFF_COVER);
     red(r, 'untested · `src/new.js`', 'not-in-report · `src/absent.js`', '- `src/new.js`: 1\n');
     expect(r.stdout).not.toContain('`src/a.js`');
+  });
+
+  it('a file an attribute makes binary: lines-not-seen without the workflow step, untested with it', () => {
+    repo.branch('pr');
+    repo.commit({ '.gitattributes': '*.js -diff\n', 'src/new.js': 'export const n = 1;\n' });
+    writeUntracked('coverage/lcov.info', 'TN:\nSF:src/new.js\nDA:1,0\nend_of_record\n');
+    red(rule(REAL_DIFF_COVER), 'lines-not-seen · `src/new.js`');
+    runBash(workflowStep('diff-coverage', 'Show git every file as text'), repo.dir, {});
+    red(rule(REAL_DIFF_COVER), 'untested · `src/new.js`');
   });
 });

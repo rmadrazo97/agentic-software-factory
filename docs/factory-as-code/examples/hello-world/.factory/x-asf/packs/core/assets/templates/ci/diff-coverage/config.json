@@ -27,22 +27,5 @@
     "**/*.h",
     "**/*.hpp"
   ],
-  "exclude": [
-    ".github/**",
-    "**/*.d.ts",
-    "**/*.test.*",
-    "**/*.spec.*",
-    "**/*_test.*",
-    "**/test_*.py",
-    "**/test/**",
-    "**/tests/**",
-    "**/__tests__/**",
-    "**/__mocks__/**",
-    "**/fixtures/**",
-    "**/*.config.*",
-    "**/node_modules/**",
-    "**/dist/**",
-    "**/build/**",
-    "**/coverage/**"
-  ]
+  "exclude": [".github/**", "tests/**", "**/*.test.*", "**/*_test.go", "**/test_*.py"]
 }

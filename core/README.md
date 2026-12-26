@@ -1351,7 +1351,7 @@ file's place:
 | `code-health/{compare.mjs,ratchet.json,biome.json,.jscpd.json}` | `.github/code-health/` | Clones (jscpd) are report-only for a month: set `reportOnly: false` in `ratchet.json` then |
 | `code-health/tools/{package.json,package-lock.json}` | `.github/code-health/tools/` | The pinned Biome and jscpd; never your app's manifest |
 | `diff-coverage/workflow.yml` | `.github/workflows/diff-coverage.yml` | Edit the two app steps of its `tests` job so your tests write the coverage file `config.json` names |
-| `diff-coverage/{rule.mjs,config.json,requirements.txt}` | `.github/diff-coverage/` | List your code and test files in `config.json` |
+| `diff-coverage/{rule.mjs,config.json,requirements.txt}` | `.github/diff-coverage/` | List your code files in `config.json`, and your test files by exact path in its `exclude` |
 
 - **code-health** compares the merge base with the head, per rule: a count that rises, a new rule
   above 0, an added suppression, a tool crash or no merge base is red. The step, its tools and its
@@ -1359,9 +1359,14 @@ file's place:
   base holds them the job is red (commit them first). With `code-health` in `require`, red or
   absent is full review (v0.1's tier function, unchanged). A `failure` is red CI first: the run
   gets a fix step with `code-health` as the failed check.
-- **diff-coverage** is red when a changed code file has measured changed lines and none ran, is
-  missing from the coverage report, or gains a coverage-ignore comment; green when no changed file
-  is code. It never changes the tier: without `success`, a change is never "would auto-merge",
+- **diff-coverage** is red when a changed code file has measured changed lines and none ran, holds
+  a function the change added or edited that never ran, is missing from the coverage report, or
+  gains a coverage-ignore comment; green when no changed file is code. A missed branch inside a
+  function that ran stays green. A report with no function data for a file (no lcov `FN`, no
+  Cobertura `<method>`) is judged by lines: red when more changed lines were missed than run. An
+  `exclude` in `config.json` hides every file it matches, so keep it to the exact paths of your own
+  tests. A repo that copied the job before this rule keeps the old one until you copy the files
+  again. It never changes the tier: without `success`, a change is never "would auto-merge",
   listed in `require` or not (decision 44). Its tests are the head's own code, so green is evidence,
   not proof. They run in a job of their own (`diff-coverage-tests`), which hands over only the
   coverage file; the `diff-coverage` job runs no head code, and reads its rule, config and pinned

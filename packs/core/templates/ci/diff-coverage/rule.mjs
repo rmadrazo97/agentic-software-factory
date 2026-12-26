@@ -10,6 +10,10 @@
 //
 // Red when a changed code file
 //   - has measurable changed lines and none of them was executed (`untested`),
+//   - holds a function that the change added or edited and that never ran (`untested-function`): one
+//     changed line that ran, such as a constant beside it, no longer speaks for the whole file,
+//   - says nothing of its functions and has more changed lines missed than run (`mostly-untested`),
+//   - has changed lines that the report measures and diff-cover did not see (`lines-not-seen`),
 //   - is missing from the coverage report (`not-in-report`), unless the rule can prove that every
 //     line of it is non-executable (below), or
 //   - gains a coverage-ignore comment (`ignore-comment`, code health's suppression rule).
@@ -20,6 +24,13 @@
 // declaration, a known inert attribute on a line of its own. That is the one reason the tool may
 // leave a file out; a file with any other line, in another language, a symlink, or a file the
 // classifier cannot read is still `not-in-report`. No file is ever passed by its name.
+// Why functions and not a share of the lines: a share is passed by adding lines that run on import,
+// and it fails an honest edit whose error branch no test takes. A function that ran is evidence for
+// the lines around its missed branches; a function that never ran has none. So a missed branch inside
+// a function that ran stays green, and so does a callback written on a line that ran. The function
+// data is lcov's `FN`/`FNDA` (or `FNL`/`FNA`) and Cobertura's `<method>`. Most lcov writers give only
+// a function's first line; its last one is then read from the indentation (inferEnd). A report with no
+// function data for the file falls back to the share: it is the best that is left, and it is weaker.
 // The config's excludes take files out of the rule. A folder-name exclude (`**/build/**`) does not
 // apply to the folders below a Rust crate's `src` folder, which are modules (issue 56; isCode).
 // The output also lists, per changed code file, the changed lines diff-cover measured and no test
@@ -117,15 +128,75 @@ export function isCode(config, path) {
   return !config.exclude.some((e) => e.re.test(path) && (cut === null || !e.folder || e.re.test(cut)));
 }
 
-/** Repo-relative paths a coverage file names (lcov `SF:`, or Cobertura XML `filename` under `source`). */
-export function coveredPaths(text, repoDir) {
+/** What the tool says of one file: the lines it measures, and its functions (`end` null: not said). */
+const fileCoverage = () => ({ lines: new Set(), functions: [] });
+
+/** Adds a function; the same one in a second record (a merged report) ran if it ran in either. */
+function addFunction(file, f) {
+  const same = file.functions.find((g) => g.start === f.start && g.end === f.end && g.name === f.name);
+  if (same) same.ran ||= f.ran;
+  else file.functions.push(f);
+}
+
+/** One lcov record's functions. A name used twice is paired in order; a name with no count never ran. */
+function lcovFunctions(record) {
+  const starts = [];
+  const counts = new Map();
+  const count = (name, hits) => counts.set(name, [...(counts.get(name) ?? []), Number(hits) > 0]);
+  const byIndex = new Map();
+  for (const l of record) {
+    let m = /^FN:(\d+),(?:(\d+),)?(.*)$/.exec(l);
+    if (m) starts.push({ start: Number(m[1]), end: m[2] ? Number(m[2]) : null, name: m[3] });
+    m = /^FNDA:(\d+),(.*)$/.exec(l);
+    if (m) count(m[2], m[1]);
+    m = /^FNL:(\d+),(\d+)(?:,(\d+))?$/.exec(l);
+    if (m) byIndex.set(m[1], { start: Number(m[2]), end: m[3] ? Number(m[3]) : null });
+    m = /^FNA:(\d+),(\d+),(.*)$/.exec(l);
+    if (m && byIndex.has(m[1])) {
+      starts.push({ ...byIndex.get(m[1]), name: m[3] });
+      count(m[3], m[2]);
+    }
+  }
+  const used = new Map();
+  return starts.map((f) => {
+    const ran = counts.get(f.name) ?? [];
+    const i = used.get(f.name) ?? 0;
+    used.set(f.name, i + 1);
+    const paired = starts.filter((g) => g.name === f.name).length === ran.length;
+    return { ...f, ran: paired ? ran[i] : ran.length > 0 && ran.every(Boolean) };
+  });
+}
+
+const XML_ATTRS = String.raw`((?:"[^"]*"|[^>"/]|\/(?!>))*)`;
+const xmlElements = (name) => new RegExp(String.raw`<${name}\b${XML_ATTRS}(?:\/>|>([\s\S]*?)<\/${name}>)`, 'g');
+const XML_LINE = /<line\b[^>]*>/g;
+
+/** The `<line number hits>` elements of a piece of Cobertura XML. */
+function xmlLines(text) {
+  return [...text.matchAll(XML_LINE)].flatMap(([l]) => {
+    const n = /\snumber="(\d+)"/.exec(l);
+    return n ? [{ line: Number(n[1]), hits: Number(/\shits="(\d+)"/.exec(l)?.[1] ?? 0) }] : [];
+  });
+}
+
+/**
+ * A coverage file (lcov, or Cobertura XML with `filename` under `source`): repo-relative path to
+ * what it says of that file. Null when the text is neither.
+ */
+export function parseCoverage(text, repoDir) {
   const toRel = (p) => {
     const clean = p.trim().replaceAll('\\', '/');
     if (!isAbsolute(clean)) return clean.replace(/^(\.\/)+/, '');
     const rel = relative(repoDir, clean).replaceAll('\\', '/');
     return rel.startsWith('..') ? null : rel;
   };
-  const out = new Set();
+  const out = new Map();
+  const at = (path) => {
+    const rel = toRel(path);
+    if (rel === null) return fileCoverage(); // outside the repo: read and dropped
+    if (!out.has(rel)) out.set(rel, fileCoverage());
+    return out.get(rel);
+  };
   if (/^\s*</.test(text)) {
     const unxml = (s) =>
       s
@@ -137,23 +208,116 @@ export function coveredPaths(text, repoDir) {
     const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((m) => unxml(m[1]).trim());
     const names = [...text.matchAll(/\sfilename="([^"]*)"/g)].map((m) => unxml(m[1]));
     if (names.length === 0 && !/<coverage[\s>]/.test(text)) return null;
-    for (const name of names) {
+    const paths = (name) => {
       const roots = isAbsolute(name) || sources.length === 0 ? [''] : sources;
-      for (const root of roots) {
-        const rel = toRel(root === '' ? name : `${root.replace(/\/+$/, '')}/${name}`);
-        if (rel !== null) out.add(rel);
+      return roots.map((root) => (root === '' ? name : `${root.replace(/\/+$/, '')}/${name}`));
+    };
+    for (const name of names) for (const path of paths(name)) at(path);
+    for (const [, attrs, body = ''] of text.matchAll(xmlElements('class'))) {
+      const name = /\sfilename="([^"]*)"/.exec(attrs);
+      if (name === null) continue;
+      const lines = xmlLines(body);
+      const functions = [...body.matchAll(xmlElements('method'))].flatMap(([, a, inside = '']) => {
+        const own = xmlLines(inside);
+        if (own.length === 0) return [];
+        const numbers = own.map((l) => l.line);
+        // Istanbul writes a method's first line only, so one line says nothing of where it ends.
+        const end = numbers.length > 1 ? Math.max(...numbers) : null;
+        const label = `${/\sname="([^"]*)"/.exec(a)?.[1]}${/\ssignature="([^"]*)"/.exec(a)?.[1]}`;
+        return [{ start: Math.min(...numbers), end, name: label, ran: own.some((l) => l.hits > 0) }];
+      });
+      for (const path of paths(unxml(name[1]))) {
+        const file = at(path);
+        for (const l of lines) file.lines.add(l.line);
+        for (const f of functions) addFunction(file, { ...f });
       }
     }
     return out;
   }
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
   if (!lines.some((l) => l.startsWith('SF:') || l.startsWith('TN:') || l === 'end_of_record')) return null;
+  let file = null;
+  let record = [];
+  const close = () => {
+    if (file !== null) for (const f of lcovFunctions(record)) addFunction(file, f);
+    file = null;
+    record = [];
+  };
   for (const l of lines) {
-    if (!l.startsWith('SF:')) continue;
-    const rel = toRel(l.slice(3));
-    if (rel !== null) out.add(rel);
+    if (l.startsWith('SF:')) {
+      close();
+      file = at(l.slice(3));
+    } else if (l === 'end_of_record') close();
+    else if (file !== null) {
+      record.push(l);
+      const da = /^DA:(\d+),/.exec(l);
+      if (da) file.lines.add(Number(da[1]));
+    }
   }
+  close();
   return out;
+}
+
+/**
+ * The last line of a function whose report gives only the first: the line before the next one that is
+ * indented no deeper, or that line itself when it closes the function (`}`, `});`, `end`). A bracket
+ * that closes the parameters and opens the body (`) {`, `):`) and a `{` alone are inside it.
+ */
+export function inferEnd(lines, start) {
+  const depth = (l) => l.length - l.trimStart().length;
+  const base = depth(lines[start - 1] ?? '');
+  for (let n = start + 1; n <= lines.length; n++) {
+    const l = lines[n - 1];
+    if (l.trim() === '' || depth(l) > base) continue;
+    const closes = depth(l) === base && /^\s*(?:[)\]}]|end\b|\{\s*$)/.test(l);
+    if (!closes) return n - 1;
+    if (!/(?:[{([:,]|=>)\s*$/.test(l)) return n;
+  }
+  return lines.length;
+}
+
+/** Generics and templates are compiled once per use, and the report may list each: any that ran counts. */
+const COMPILED_PER_USE = /\.(?:rs|swift|cs|c|cc|cpp|cxx|h|hh|hpp|hxx)$/;
+
+/**
+ * First lines of the functions this change added or edited and no test called. `added`: the change's
+ * lines; `missed`: those of them the tool measured and no test ran.
+ *
+ * - A missed line belongs to the innermost function that began above it.
+ * - A changed first line belongs to its function, measured or not (`export const f = () => 1` runs on
+ *   import, f does not), unless a function that ran holds it: then it is one line of that one.
+ */
+export function uncalledFunctions(functions, added, missed, text, compiledPerUse = false) {
+  const lines = text.split('\n');
+  const known = compiledPerUse
+    ? functions
+        .filter((f, i) => functions.findIndex((g) => g.start === f.start) === i)
+        .map((f) => ({ ...f, ran: functions.some((g) => g.start === f.start && g.ran) }))
+    : functions;
+  const spans = known.map((f) => ({ ...f, last: f.end ?? inferEnd(lines, f.start) }));
+  const size = (f) => f.last - f.start;
+  const out = new Set();
+  for (const line of missed) {
+    const above = spans.filter((f) => f.start < line);
+    let own = above.filter((f) => f.last >= line);
+    if (own.length === 0 && !spans.some((f) => f.start === line)) {
+      // No function holds it. If the ends are only read from the indentation, that may be wrong, and a
+      // line outside every function seldom goes unrun: take the function that began last.
+      own = above.filter((f) => f.end === null && f.start === Math.max(...above.map((g) => g.start)));
+    }
+    const least = Math.min(...own.map(size));
+    for (const f of own) if (size(f) === least && !f.ran) out.add(f.start);
+  }
+  for (const [i, f] of spans.entries()) {
+    if (f.ran || !added.has(f.start)) continue;
+    const held = spans.some((g, j) => {
+      if (!g.ran || g.start > f.start || g.last < f.last) return false;
+      // On the very same lines the first one listed is the outer one, if the line ran.
+      return size(g) > size(f) || (j < i && !missed.has(f.start));
+    });
+    if (!held) out.add(f.start);
+  }
+  return [...out].sort((a, b) => a - b);
 }
 
 function isIntList(v) {
@@ -201,11 +365,39 @@ function commit(repo, ref) {
   return out === null ? null : out.trim();
 }
 
-/** Added lines of one file between two commits that hold a coverage-ignore comment. */
-function addedIgnoreLines(repo, base, head, path) {
-  const out = git(repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '-M', base, head, '--', `:(literal)${path}`);
+/**
+ * The lines a change adds to one file, and how many of them hold a coverage-ignore comment. `from` is
+ * the file's old name when it was renamed. `--text`: a file that git would call binary (an attribute,
+ * a NUL byte) is read like any other.
+ */
+function addedLines(repo, base, head, path, from) {
+  const names = [...new Set([from, path])].map((p) => `:(literal)${p}`);
+  const out = git(repo, 'diff', '-U0', '--text', '--no-color', '--no-ext-diff', '-M', base, head, '--', ...names);
   if (out === null) return null;
-  return out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++') && IGNORE_MARKERS.test(l)).length;
+  const lines = new Set();
+  let ignores = 0;
+  let next = null; // the head's line number inside a hunk; null in the headers above the first one
+  for (const l of out.split('\n')) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+    if (hunk) next = Number(hunk[1]);
+    else if (next !== null && l.startsWith('+')) {
+      lines.add(next++);
+      if (IGNORE_MARKERS.test(l)) ignores += 1;
+    }
+  }
+  return { lines, ignores };
+}
+
+/** The changed files (`-z --name-status`): path at the head to path at the base. */
+function changedFiles(out) {
+  const fields = out.split('\0');
+  const files = new Map();
+  for (let i = 0; i + 1 < fields.length; ) {
+    const moved = /^[RC]/.test(fields[i]);
+    files.set(fields[i + (moved ? 2 : 1)], fields[i + 1]);
+    i += moved ? 3 : 2;
+  }
+  return files;
 }
 
 // Rust lines that hold no executable code. Each pattern admits only characters that cannot open a
@@ -310,19 +502,19 @@ export function evaluate(o) {
   if (mbOut === null) return red('no-base', 'no merge base');
   const mb = mbOut.trim();
 
-  const changedOut = git(o.repo, 'diff', '--name-only', '-z', '-M', '--diff-filter=ACMRT', mb, head);
+  const changedOut = git(o.repo, 'diff', '--name-status', '-z', '-M', '--diff-filter=ACMRT', mb, head);
   if (changedOut === null) return red('git', 'the changed files could not be listed');
-  const code = changedOut
-    .split('\0')
-    .filter((p) => p !== '' && isCode(config, p))
-    .sort();
+  const changed = changedFiles(changedOut);
+  const code = [...changed.keys()].filter((p) => isCode(config, p)).sort();
   if (code.length === 0) return { verdict: 'green', files: [], failures: [], note: 'no changed file is code' };
 
   const failures = [];
+  const added = new Map();
   for (const path of code) {
-    const n = addedIgnoreLines(o.repo, mb, head, path);
-    if (n === null) failures.push({ code: 'git', detail: 'the diff could not be read', path });
-    else if (n > 0) failures.push({ code: 'ignore-comment', detail: `${n} added`, path });
+    const a = addedLines(o.repo, mb, head, path, changed.get(path));
+    if (a === null) failures.push({ code: 'git', detail: 'the diff could not be read', path });
+    else if (a.ignores > 0) failures.push({ code: 'ignore-comment', detail: `${a.ignores} added`, path });
+    added.set(path, a?.lines ?? new Set());
   }
 
   const checkedOut = git(o.repo, 'rev-parse', 'HEAD');
@@ -337,7 +529,7 @@ export function evaluate(o) {
       failures: [...failures, { code: 'no-coverage-file', detail: config.coverage }],
     };
   }
-  const listed = coveredPaths(readFileSync(coverageFile, 'utf8'), realpathSync(o.repo));
+  const listed = parseCoverage(readFileSync(coverageFile, 'utf8'), realpathSync(o.repo));
   if (listed === null) {
     return {
       verdict: 'red',
@@ -376,9 +568,26 @@ export function evaluate(o) {
         continue;
       }
       const s = stats?.get(path);
-      if (s && s.missed > 0 && s.run === 0)
-        failures.push({ code: 'untested', detail: `${s.missed} lines, none run`, path });
+      const file = listed.get(path);
+      const lines = added.get(path);
+      if (stats && !s && [...lines].some((l) => file.lines.has(l))) {
+        failures.push({ code: 'lines-not-seen', detail: 'the report measures them, diff-cover does not', path });
+      }
       if (s && s.missed > 0) missing.push({ path, lines: s.lines });
+      if (s && s.missed > 0 && s.run === 0) {
+        failures.push({ code: 'untested', detail: `${s.missed} lines, none run`, path });
+      } else if (file.functions.length > 0) {
+        const text = git(o.repo, 'cat-file', 'blob', `${head}:${path}`) ?? '';
+        const never = uncalledFunctions(file.functions, lines, new Set(s?.lines), text, COMPILED_PER_USE.test(path));
+        if (never.length > 0) {
+          const shown = never.slice(0, FUNCTIONS_PER_FILE).join(', ');
+          const more = never.length - FUNCTIONS_PER_FILE;
+          const at = `${shown}${more > 0 ? ` … ${more} more` : ''}`;
+          failures.push({ code: 'untested-function', detail: `never ran, starting at line ${at}`, path });
+        }
+      } else if (s && s.missed > s.run) {
+        failures.push({ code: 'mostly-untested', detail: `${s.missed} of ${s.missed + s.run} lines not run`, path });
+      }
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -386,6 +595,7 @@ export function evaluate(o) {
   return { verdict: failures.length === 0 ? 'green' : 'red', files: code, failures, unmeasured, missing };
 }
 
+export const FUNCTIONS_PER_FILE = 20;
 export const MISSING_LINES_PER_FILE = 50;
 export const MISSING_MAX_BYTES = 4096;
 
@@ -490,7 +700,9 @@ export function main(argv, io) {
   return r.verdict === 'green' ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves links in `import.meta.url` but not in argv: compared as typed, a rule started through a
+// linked folder would do nothing and exit 0, which reads as green.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     process.exitCode = main(process.argv.slice(2), {
       stdout: (s) => process.stdout.write(s),
