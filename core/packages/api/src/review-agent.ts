@@ -170,6 +170,8 @@ export const CHECK_WEAKENING_KINDS = [
   'outside-app',
   // AU fixes S-M2: a test file edit that removes an assertion or a test, or shrinks the file.
   'weakened-test',
+  // A changed file that git reads as binary and is no known asset: the diff does not show its content.
+  'hidden-content',
 ] as const;
 export type CheckWeakeningKind = (typeof CHECK_WEAKENING_KINDS)[number];
 

@@ -11,9 +11,14 @@
 // it shorter (`weakened-test`), and a `pyproject.toml` change inside one of its check tables
 // (`[tool.pytest|coverage|ruff|mypy]`; a change whose table the diff does not show is flagged too,
 // fail closed: the file is a dependency manifest, full review anyway).
+//
+// Also a file whose content the diff leaves out (`hidden-content`): git shows a file with a NUL byte,
+// or one an attribute makes binary, as `Binary files … differ`. The review agent reads the same diff,
+// so neither it nor this scan saw what changed. Known assets (`isBinaryAssetPath`) and deletions pass.
 import {
   type CheckWeakeningHit,
   type EffectiveConfig,
+  isBinaryAssetPath,
   isCheckConfigPath,
   isTestPath,
   PYPROJECT_CHECK_TABLE_RE,
@@ -118,7 +123,11 @@ export function checkWeakeningHits(i: {
     // `--- x`, not a file name.
     if (!inHunk) {
       if (line.startsWith('deleted file mode')) deleted = true;
-      else if (line.startsWith('--- ')) {
+      else if (line.startsWith('Binary files ') && line.endsWith(' differ')) {
+        if (current !== null && !deleted && !isBinaryAssetPath(current)) {
+          add({ kind: 'hidden-content', path: current });
+        }
+      } else if (line.startsWith('--- ')) {
         // A deleted file's name is on the `---` side (`+++ /dev/null`).
         const p = diffPath(line.slice(4));
         if (p !== null && current === null) current = p;
