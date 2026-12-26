@@ -326,7 +326,23 @@ export const CHECK_CONFIG_PATHS: readonly string[] = [
   'scripts/*test*',
   'scripts/*verify*',
   'bin/test',
+  // Says which files git shows as text: every check and every review that reads a diff depends on it.
+  '.gitattributes',
 ] as const;
+
+/**
+ * Assets a change may hold as binary: pictures, fonts, sound, film and PDF. Any other file whose
+ * diff git leaves out (`Binary files … differ`) hides its content from the review agent and from
+ * the scan of the diff, so it is a `hidden-content` hit (`gates/check-weakening.ts`). Formats that
+ * can hold code (archives, `.wasm`, `.jar`, libraries) are left out on purpose.
+ */
+const BINARY_ASSET_RE =
+  /\.(?:png|jpe?g|gif|webp|avif|heic|bmp|ico|icns|tiff?|psd|woff2?|ttf|otf|eot|mp3|m4a|wav|ogg|flac|mp4|m4v|mov|webm|pdf)$/i;
+
+/** Whether a changed path is an asset that git is expected to show as binary. */
+export function isBinaryAssetPath(path: string): boolean {
+  return BINARY_ASSET_RE.test(path);
+}
 
 /**
  * AU fixes S-M2: `pyproject.toml` is `check-config` only where a change falls in one of its check

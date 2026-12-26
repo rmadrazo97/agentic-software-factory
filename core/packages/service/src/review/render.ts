@@ -94,6 +94,7 @@ const WEAKENING_TEXT: Record<CheckWeakeningHit['kind'], string> = {
   'outside-app': "outside the app's root",
   // AU fixes S-M2
   'weakened-test': 'a test edit that removes an assertion or a test, or shortens the file',
+  'hidden-content': 'a file whose content the diff does not show, so nobody has read it: git takes it for binary',
 };
 
 /** What the comment says about merging: who merges this pull request, if anyone. */

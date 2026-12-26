@@ -799,6 +799,8 @@ and `reviews: optional` on the app (`repositories[].x-asf.apps.my-app`; legacy: 
 - CI, lint, format, type-check and test-runner config (`clippy.toml`, `biome.json`, `tsconfig*.json`, `scripts/ci*`, ...)
 - new suppressions on added lines (`#[allow`, `#[ignore]`, `eslint-disable`, `@ts-ignore`, `biome-ignore`, `.skip(`, `pytest.mark.skip`, ...)
 - deleted test files
+- `.gitattributes`, which says what git shows of a file, and so what every diff-based check reads
+- a file whose content the diff does not show, because git takes it for binary (a NUL byte). Pictures, fonts, sound, film and PDF pass
 - files outside the app's root
 
 A flag makes the tier full review (reason `check-weakening`) and is listed in the review brief. It refuses `agent-reviewed` auto-merge. It never refuses a step or a publish. Every build and fix step's instructions also say never to weaken a check (`kit/checks.md`).

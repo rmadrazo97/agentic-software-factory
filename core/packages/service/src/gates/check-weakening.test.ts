@@ -2,8 +2,13 @@
 // turn a check off without a flag before: a suppression marker, a check-config path, a pyproject
 // check table, and a test edit that removes assertions or shrinks the file. A flag is full review
 // (`check-weakening`) in every mode, and refuses `agent-reviewed` auto-merge (AU-5, unchanged).
-import { isCheckConfigPath, suppressionIn } from '@asf/api';
-import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { isBinaryAssetPath, isCheckConfigPath, suppressionIn } from '@asf/api';
+import { afterEach, describe, expect, it } from 'vitest';
+import { readDiff } from '../review/diff.js';
 import { checkWeakeningHits, weakeningTierReasons } from './check-weakening.js';
 
 const diffOf = (path: string, lines: string[], hunk = '@@ -1,3 +1,3 @@') =>
@@ -81,6 +86,8 @@ describe('S-M2: check-config paths', () => {
     'scripts/preverify.mjs',
     'scripts/ci.sh',
     'bin/test',
+    '.gitattributes',
+    'src/lib/.gitattributes',
   ])('%s is check configuration', (p) => {
     expect(isCheckConfigPath(p)).toBe(true);
   });
@@ -188,5 +195,69 @@ describe('S-M2: a test edit that removes assertions or shrinks the file', () => 
     expect(checkWeakeningHits({ files: ['src/q.test.sql'], diff })).toEqual([
       { kind: 'weakened-test', path: 'src/q.test.sql', detail: 'assertion-removed' },
     ]);
+  });
+});
+
+describe('hidden-content: a file the diff does not show', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  /** The hits of a change, on the diff the service itself reads for the review agent. */
+  const hitsOf = async (before: Record<string, string>, after: Record<string, string | null>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'asf-hidden-'));
+    dirs.push(dir);
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+        cwd: dir,
+        encoding: 'utf8',
+      }).trim();
+    const commit = (files: Record<string, string | null>) => {
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        if (text === null) rmSync(join(dir, path));
+        else writeFileSync(join(dir, path), text);
+      }
+      git('add', '-A');
+      git('commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'x');
+      return git('rev-parse', 'HEAD');
+    };
+    git('init', '-q', '-b', 'main');
+    const base = commit(before);
+    const head = commit(after);
+    const { diff } = await readDiff(join(dir, '.git'), base, head);
+    return checkWeakeningHits({ files: Object.keys(after), diff });
+  };
+  const CODE = 'export const a = 1;\n';
+
+  it('a source file with a NUL byte is flagged, new or edited: full review, never an automatic merge', async () => {
+    const hits = await hitsOf({ 'src/a.ts': CODE }, { 'src/a.ts': `${CODE}// \0\n`, 'src/new file.ts': '\0' });
+    expect(hits).toEqual([
+      { kind: 'hidden-content', path: 'src/a.ts' },
+      { kind: 'hidden-content', path: 'src/new file.ts' },
+    ]);
+    expect(weakeningTierReasons(hits)).toEqual(['check-weakening']);
+  });
+
+  it('so is a file of a kind nobody listed, and one that can hold code', async () => {
+    expect(
+      (await hitsOf({}, { Dockerfile: '\0', 'lib/x.jar': '\0', 'data.unknown': '\0' })).map((h) => h.path),
+    ).toEqual(['Dockerfile', 'data.unknown', 'lib/x.jar']);
+  });
+
+  it('a picture, a font, an empty file and a deleted file are not', async () => {
+    const before = { 'src/old.ts': '\0' };
+    expect(
+      await hitsOf(before, { 'public/a.PNG': '\0', 'f/b.woff2': '\0', 'src/e.ts': '', 'src/old.ts': null }),
+    ).toEqual([]);
+  });
+
+  it('a line of a text file that reads like git’s own is not', () => {
+    const diff = diffOf('src/a.ts', ['+Binary files a/x and b/x differ', ' Binary files a/x and b/x differ']);
+    expect(checkWeakeningHits({ files: ['src/a.ts'], diff })).toEqual([]);
+  });
+
+  it.each(['src/a.ts', 'a.png.ts', 'png', 'x.svg', 'x.zip', 'x.wasm'])('%s is no binary asset', (p) => {
+    expect(isBinaryAssetPath(p)).toBe(false);
   });
 });
