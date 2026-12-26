@@ -939,6 +939,15 @@ describe('a function the change added or edited that never ran is red, whatever 
   });
 });
 
+describe('a path with a line break', () => {
+  it('is still a code file', () => {
+    repo.branch('pr');
+    repo.commit({ 'src/a.md\n/new.js': 'export const n = 1;\n' });
+    writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+    red(rule(fakeDiffCover(work, { report: report({}) })), 'Changed code files: 1.', 'not-in-report');
+  });
+});
+
 describe('the rule started through a linked folder', () => {
   it('runs: it does not end green having done nothing', () => {
     repo.branch('pr');
